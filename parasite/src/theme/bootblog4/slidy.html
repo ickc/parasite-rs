@@ -31,6 +31,9 @@ $endif$
 $if(header-includes)$
   $header-includes$
 $endif$
+$if(graph)$
+  <link rel="stylesheet" href="${root}paragraphic.css" />
+$endif$
   <script src="$slidy-url$/scripts/slidy.js"
     charset="utf-8" type="text/javascript"></script>
 </head>
@@ -58,5 +61,8 @@ $endif$
 </div>
 $endif$
 $body$
+$if(graph)$
+<script src="${root}paragraphic-local.js" data-src="${root}graph.json" data-page="${root}graph/" data-after="article" defer="defer"></script>
+$endif$
 </body>
 </html>

@@ -2,9 +2,10 @@
 
 para.site in Rust: a static site generator on libpandoc. See `DESIGN.md`.
 
-M3a (collections by extension, `{stem}.html` pages, media copied by
-reference, notebooks, drafts, a few fields the bootblog4 sites use) is built
-on M2 (profiles: pages and slides; content per profile; wasm, Lua and
+M4a (search, by Pagefind linked in, and the post graph, by paragraphic's
+viewer) is built on M3a (collections by extension, `{stem}.html` pages,
+media copied by reference, notebooks, drafts, a few fields the bootblog4
+sites use), M2 (profiles: pages and slides; content per profile; wasm, Lua and
 external filters; citeproc; maths by MathJax) and M1 (a blog on the
 built-in bootblog4 theme). The Python generator
 is `ickc/parasite`.
@@ -21,6 +22,8 @@ fetches both when unset, and runs the format check, clippy and the tests.
 
 ## License
 
-The source is BSD-3-Clause (`LICENSE`). A binary linked with libpandoc
+The source is BSD-3-Clause (`LICENSE`), but for paragraphic's viewer
+(`parasite/src/theme/paragraphic/`, copied as data and written into sites
+with the post graph), which is AGPL-3.0-or-later. A binary linked with libpandoc
 (GPL-2.0-or-later, as pandoc is) is distributed under the GPL; a build on
 another engine (the planned "lite" one) need not be.

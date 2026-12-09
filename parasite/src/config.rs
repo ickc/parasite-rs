@@ -39,6 +39,31 @@ pub struct Config {
     /// the site sets it.
     #[serde(default)]
     pub profiles: BTreeMap<String, Profile>,
+    /// The post graph (paragraphic's): `graph.json`, `graph/`, and a local
+    /// graph on every page.
+    pub graph: Option<Graph>,
+    /// Search (Pagefind's): its index in `pagefind/`, its page, and a form
+    /// in every page's header.
+    pub search: Option<Search>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct Graph {
+    /// How many tags the viewer colours at first.
+    #[serde(default = "colours")]
+    pub colours: usize,
+    /// Tags never coloured (they say what form a post takes).
+    #[serde(default)]
+    pub uncoloured: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct Search {
+    /// The search page: a directory's URL (`search/`) or a file's.
+    #[serde(default = "search_page")]
+    pub page: String,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -229,6 +254,14 @@ fn output() -> PathBuf {
 
 fn lang() -> String {
     "en".into()
+}
+
+fn colours() -> usize {
+    7
+}
+
+fn search_page() -> String {
+    "search/".into()
 }
 
 fn newest() -> usize {

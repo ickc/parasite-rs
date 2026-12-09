@@ -1,0 +1,216 @@
+//! The post graph: `graph.json` in paragraphic's format (version 1), from
+//! the records alone, as the Python build made it from its records: the
+//! posts are the nodes, a post's links to another (to any of its outputs)
+//! the edges, counted; its tags its categories; its citations and
+//! external links the sources two posts can share.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::Serialize;
+
+use crate::Record;
+use crate::config::Graph;
+use crate::media::{decode, local};
+use crate::record::{local_page, page_dir};
+
+/// A page as the graph sees it: its source, its record, and its outputs'
+/// files (the first is its node's id).
+pub(crate) struct Page<'a> {
+    pub path: &'a str,
+    pub record: &'a Record,
+    pub outs: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct Json<'a> {
+    version: u8,
+    groups: Vec<&'a str>,
+    colours: usize,
+    nodes: Vec<Node<'a>>,
+    links: Vec<Link<'a>>,
+}
+
+#[derive(Serialize)]
+struct Node<'a> {
+    id: &'a str,
+    title: &'a str,
+    date: &'a str,
+    categories: &'a [String],
+    citations: Vec<String>,
+    external: Vec<String>,
+    sources: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct Link<'a> {
+    source: &'a str,
+    target: &'a str,
+    count: usize,
+}
+
+/// `graph.json` of the posts among `pages`; `site` is the site's URL (a
+/// link to it is a link into the site); `references` the bibliography's
+/// entries and the URLs each names (an external link to one is the work).
+pub(crate) fn graph(
+    pages: &[Page],
+    config: &Graph,
+    site: &str,
+    references: &BTreeMap<String, Vec<String>>,
+) -> Vec<u8> {
+    let site = match site {
+        "" => String::new(),
+        s => format!("{}/", s.trim_end_matches('/')),
+    };
+    let mut nodes: Vec<&Page> = pages.iter().filter(|p| p.record.listed).collect();
+    nodes.sort_by(|a, b| a.outs[0].cmp(&b.outs[0]));
+    // every output of a node stands for it; so does its source
+    let mut alias: BTreeMap<&str, &str> = BTreeMap::new();
+    for n in &nodes {
+        alias.insert(n.path, &n.outs[0]);
+        for o in &n.outs {
+            alias.entry(o).or_insert(&n.outs[0]);
+        }
+    }
+    let mut work: BTreeMap<String, &str> = BTreeMap::new();
+    for (k, urls) in references {
+        for u in urls.iter().filter_map(|u| external(u, &site)) {
+            work.entry(u).or_insert(k);
+        }
+    }
+    let mut counts: BTreeMap<(&str, &str), usize> = BTreeMap::new();
+    let mut groups: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut json = Json {
+        version: 1,
+        groups: vec![],
+        colours: config.colours,
+        nodes: vec![],
+        links: vec![],
+    };
+    for n in &nodes {
+        let id = n.outs[0].as_str();
+        let r = n.record;
+        for url in &r.urls {
+            let target = match local_page(n.path, url) {
+                Some((source, _)) => Some(source),
+                None => resolve(id, url, &site),
+            };
+            if let Some(&q) = target.as_deref().and_then(|t| alias.get(t))
+                && q != id
+            {
+                *counts.entry((id, q)).or_default() += 1;
+            }
+        }
+        for t in r.tags.iter().filter(|t| !config.uncoloured.contains(t)) {
+            *groups.entry(t).or_default() += 1;
+        }
+        let external: BTreeSet<String> = r.urls.iter().filter_map(|u| external(u, &site)).collect();
+        // what the bibliography has of what it cites: what citeproc lists
+        let all = r.cites.iter().any(|c| c == "*");
+        let cited: Vec<String> = (references.keys())
+            .filter(|k| all || r.cites.binary_search(k).is_ok())
+            .cloned()
+            .collect();
+        let works = external.iter().map(|u| match work.get(u) {
+            Some(k) => format!("cite:{k}"),
+            None => format!("url:{u}"),
+        });
+        let sources: BTreeSet<String> = cited.iter().map(|c| format!("cite:{c}")).chain(works).collect();
+        json.nodes.push(Node {
+            id,
+            title: if r.title.is_empty() { id } else { &r.title },
+            date: &r.date,
+            categories: &r.tags,
+            citations: cited,
+            external: external.into_iter().collect(),
+            sources: sources.into_iter().collect(),
+        });
+    }
+    let mut groups: Vec<_> = groups.into_iter().collect();
+    groups.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    json.groups = groups.into_iter().map(|g| g.0).collect();
+    json.links = counts
+        .into_iter()
+        .map(|((source, target), count)| Link {
+            source,
+            target,
+            count,
+        })
+        .collect();
+    let mut out = Vec::new();
+    let pretty = serde_json::ser::PrettyFormatter::with_indent(b" ");
+    let mut ser = serde_json::Serializer::with_formatter(&mut out, pretty);
+    json.serialize(&mut ser).expect("JSON of strings and numbers");
+    out.push(b'\n');
+    out
+}
+
+/// The output file a link on the page `page` (an output file) leads to,
+/// if it stays in the site: `a/` is `a/index.html`.
+fn resolve(page: &str, url: &str, site: &str) -> Option<String> {
+    let url = url.trim();
+    let url = match url.strip_prefix(site).filter(|_| !site.is_empty()) {
+        Some(rest) => format!("/{rest}"),
+        None => url.to_string(),
+    };
+    let path = local(&url)?;
+    let mut parts: Vec<&str> = match path.starts_with('/') {
+        true => vec![],
+        false => page_dir(page).split('/').filter(|p| !p.is_empty()).collect(),
+    };
+    for p in path.split('/') {
+        match p {
+            "" | "." => {}
+            ".." => drop(parts.pop()),
+            p => parts.push(p),
+        }
+    }
+    let dir = matches!(path.rsplit('/').next(), Some("" | "." | "..")) || parts.is_empty();
+    let mut out = decode(&parts.join("/"));
+    if dir {
+        out = match out.is_empty() {
+            true => "index.html".into(),
+            false => format!("{out}/index.html"),
+        };
+    }
+    Some(out)
+}
+
+/// An http(s) link off the site, its scheme and host in lower case,
+/// without its fragment.
+fn external(url: &str, site: &str) -> Option<String> {
+    let (scheme, rest) = url.trim().split_once("://")?;
+    let scheme = scheme.to_ascii_lowercase();
+    if scheme != "http" && scheme != "https" {
+        return None;
+    }
+    let rest = rest.split('#').next().unwrap_or_default();
+    let (host, tail) = rest.split_at(rest.find(['/', '?']).unwrap_or(rest.len()));
+    if host.is_empty() {
+        return None;
+    }
+    let out = format!("{scheme}://{}{tail}", host.to_ascii_lowercase());
+    (site.is_empty() || !format!("{out}/").starts_with(site)).then_some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn links() {
+        let site = "https://x.org/blog/";
+        let at = |url| resolve("a/b/index.html", url, site);
+        assert_eq!(at("../c/").as_deref(), Some("a/c/index.html"));
+        assert_eq!(at("../../").as_deref(), Some("index.html"));
+        assert_eq!(at("/d/e.html#x").as_deref(), Some("d/e.html"));
+        assert_eq!(at("https://x.org/blog/f/").as_deref(), Some("f/index.html"));
+        assert_eq!(at("https://y.org/"), None);
+        assert_eq!(at("#top"), None);
+        assert_eq!(
+            external("HTTPS://Y.org/A#b", site).as_deref(),
+            Some("https://y.org/A")
+        );
+        assert_eq!(external("https://x.org/blog/f/", site), None);
+        assert_eq!(external("mailto:a@b", site), None);
+    }
+}

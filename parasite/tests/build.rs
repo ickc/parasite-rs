@@ -103,6 +103,10 @@ writer = "slidy"
 template = "slidy.html"
 file = "present.html"
 label = "Slides"
+
+[graph]
+
+[search]
 "#;
 
 fn copy(from: &Path, to: &Path) {
@@ -117,7 +121,12 @@ fn copy(from: &Path, to: &Path) {
 }
 
 fn stats(read: usize, render: usize, write: usize) -> Stats {
-    Stats { read, render, write }
+    Stats {
+        read,
+        render,
+        write,
+        search: 0,
+    }
 }
 
 #[test]
@@ -170,10 +179,12 @@ fn nothing_changed_runs_nothing() {
 /// DESIGN's test: one more post in a blog of 10 and of 1,000 runs the
 /// same nodes: it is read, rendered and written, and so are the front
 /// page, the archive's year, its tag's page and year, its category's page
-/// and year, the feed and the sitemap's piece of the year: 1 read, 9
-/// renders, 9 writes. (The newest 5 are shown, so both blogs have a page
-/// a year for the tag and the category.) A post in two profiles (page and
-/// slides) is one read and one more render and write: 1, 10, 10.
+/// and year, the feed, the sitemap's piece of the year and `graph.json`:
+/// 1 read, 10 renders, 10 writes. (The newest 5 are shown, so both blogs
+/// have a page a year for the tag and the category.) A post in two
+/// profiles (page and slides) is one read and one more render and write:
+/// 1, 11, 11. Apart from the nodes, the search step indexes the site again
+/// (Pagefind sees the whole site) and writes the few files that changed.
 #[test]
 fn one_more_post_costs_the_same() {
     let mut counts = Vec::new();
@@ -198,13 +209,20 @@ fn one_more_post_costs_the_same() {
         two.push(f.open(Trust::Untrusted).unwrap().build().unwrap());
     }
     eprintln!("one more post: {counts:?}; in two profiles: {two:?}");
-    assert!(counts.iter().all(|c| *c == stats(1, 9, 9)), "{counts:?}");
-    assert!(two.iter().all(|c| *c == stats(1, 10, 10)), "{two:?}");
+    let nodes = |s: &Stats| Stats { search: 0, ..*s };
+    assert!(counts.iter().all(|c| nodes(c) == stats(1, 10, 10)), "{counts:?}");
+    assert!(two.iter().all(|c| nodes(c) == stats(1, 11, 11)), "{two:?}");
+    // the search step: a few of Pagefind's files (the new page's fragment,
+    // an index chunk or two, its meta and entry, the filters)
+    assert!(
+        counts.iter().chain(&two).all(|c| (1..=8).contains(&c.search)),
+        "{counts:?}"
+    );
 }
 
 /// A post naming a file of the media directory: the file is copied, a
-/// node of its own (a write), and nothing else runs for it: 1 read, 9
-/// renders and 10 writes in a blog of 10 and of 1,000 (the image is new
+/// node of its own (a write), and nothing else runs for it: 1 read, 10
+/// renders and 11 writes in a blog of 10 and of 1,000 (the image is new
 /// with the post).
 #[test]
 fn one_more_post_naming_an_image_costs_the_same() {
@@ -230,7 +248,12 @@ fn one_more_post_naming_an_image_costs_the_same() {
         assert_eq!(f.out(&format!("media/{n}.png")), "PNG");
     }
     eprintln!("one more post naming an image: {counts:?}");
-    assert!(counts.iter().all(|c| *c == stats(1, 9, 10)), "{counts:?}");
+    assert!(
+        counts
+            .iter()
+            .all(|c| Stats { search: 0, ..*c } == stats(1, 10, 11)),
+        "{counts:?}"
+    );
 }
 
 /// A notebook (pannb's transform built in, its image beside its page),
@@ -386,6 +409,11 @@ fn a_blog() {
         site.warnings(),
         ["1 posts have no date (YYYY-MM-DD…): in no listing"]
     );
+    // again: nothing, the search step included
+    assert_eq!(
+        f.open(Trust::Untrusted).unwrap().build().unwrap(),
+        Stats::default()
+    );
     let mut outputs = Vec::new();
     let out = f.site().join("output");
     let mut todo = vec![out.clone()];
@@ -399,6 +427,23 @@ fn a_blog() {
         }
     }
     outputs.sort();
+    // Pagefind's files, named by their content's hash
+    let (search, mut outputs): (Vec<String>, Vec<String>) =
+        outputs.into_iter().partition(|o| o.starts_with("pagefind/"));
+    outputs.sort();
+    for f in [
+        "pagefind-entry.json",
+        "pagefind-ui.js",
+        "pagefind-ui.css",
+        "wasm.en.pagefind",
+    ] {
+        assert!(search.contains(&format!("pagefind/{f}")), "{search:?}");
+    }
+    // a fragment a page: the posts, the dated and the undated, and the pages
+    let fragments = search.iter().filter(|f| f.starts_with("pagefind/fragment/"));
+    assert_eq!(fragments.count(), 12 + 1 + 2, "{search:?}");
+    let entry = f.out("pagefind/pagefind-entry.json");
+    assert!(entry.contains(r#""page_count":15"#), "{entry}");
     let mut want = vec![
         "404.html",
         "about/index.html",
@@ -408,10 +453,16 @@ fn a_blog() {
         "categories/c/2000/index.html",
         "categories/c/index.html",
         "categories/index.html",
+        "graph.json",
+        "graph/index.html",
         "img/x.png",
         "index.html",
+        "paragraphic-local.js",
+        "paragraphic.css",
+        "paragraphic.js",
         "raw.html",
         "rss.xml",
+        "search/index.html",
         "sitemap-2000.xml",
         "sitemap-undated.xml",
         "sitemapindex.xml",
@@ -437,6 +488,29 @@ fn a_blog() {
         "{front}"
     );
     assert!(front.contains("<title>A blog</title>"), "{front}");
+    assert!(front.contains(r#"action="./search/" role="search""#), "{front}");
+    assert!(front.contains(r#"<script src="./paragraphic-local.js" data-src="./graph.json""#));
+    let search = f.out("search/index.html");
+    assert!(search.contains(r#"<link rel="stylesheet" href="../pagefind/pagefind-ui.css" />"#));
+    assert!(
+        search.contains("new URL('../pagefind/', document.baseURI)"),
+        "{search}"
+    );
+    assert!(f.out("graph/index.html").contains(r#"data-src="../graph.json""#));
+    // the post graph: the dated and undated posts, each linking to the one before
+    let graph: serde_json::Value = serde_json::from_str(&f.out("graph.json")).unwrap();
+    let nodes = graph["nodes"].as_array().unwrap();
+    assert_eq!(nodes.len(), 13);
+    assert_eq!(nodes[0]["id"], "c/p0/index.html");
+    assert_eq!(nodes[0]["title"], "Post 0");
+    assert_eq!(nodes[0]["categories"], serde_json::json!(["t"]));
+    assert_eq!(graph["groups"], serde_json::json!(["t", "u"]));
+    let links = graph["links"].as_array().unwrap();
+    assert_eq!(links.len(), 11, "{links:?}");
+    assert_eq!(
+        links[0],
+        serde_json::json!({"source": "c/p1/index.html", "target": "c/p0/index.html", "count": 1})
+    );
     assert!(front.contains("© 2000"), "{front}");
     let post = f.out("c/p3/index.html");
     assert!(post.contains(r#"href="../../tags/t/" rel="tag">t</a>"#), "{post}");
@@ -613,6 +687,12 @@ tex.packages = ["physics"]
     );
     assert!(slides.contains(r#"class="slide"#), "{slides}");
     assert!(f.out("assets/js/mathjax-config.js").contains(r#""physics""#));
+    // the post graph's citations: what the bibliography has (`nocite: @*`)
+    let graph: serde_json::Value = serde_json::from_str(&f.out("graph.json")).unwrap();
+    let two = &graph["nodes"][1];
+    assert_eq!(two["id"], "c/two/index.html");
+    assert_eq!(two["citations"], serde_json::json!(["doe"]));
+    assert_eq!(two["sources"], serde_json::json!(["cite:doe"]));
     // the other post, in its collection's profile only
     assert!(!f.site().join("output/c/p0/present.html").exists());
 

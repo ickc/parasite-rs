@@ -21,10 +21,12 @@ pub mod config;
 mod derive;
 pub mod engine;
 mod files;
+mod graph;
 mod media;
 mod notebook;
 mod profile;
 mod record;
+mod search;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
@@ -81,6 +83,18 @@ const THEME_CSS: (&str, &str) = (
         include_str!("theme/bootblog4/custom.css"),
     ),
 );
+/// paragraphic's viewer, the post graph's (`theme/paragraphic/README.md`).
+const VIEWER: [(&str, &str); 3] = [
+    ("paragraphic.js", include_str!("theme/paragraphic/paragraphic.js")),
+    (
+        "paragraphic-local.js",
+        include_str!("theme/paragraphic/paragraphic-local.js"),
+    ),
+    (
+        "paragraphic.css",
+        include_str!("theme/paragraphic/paragraphic.css"),
+    ),
+];
 /// Where the site's MathJax config is written.
 const MATHJAX: &str = "assets/js/mathjax-config.js";
 /// The reader of every source but notebooks.
@@ -112,6 +126,9 @@ pub struct Stats {
     pub render: usize,
     /// Outputs written: rendered, and different from what was there.
     pub write: usize,
+    /// Files the search step wrote (it runs when a page it indexes
+    /// changed): Pagefind's, whole-site, apart from the nodes.
+    pub search: usize,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -130,6 +147,9 @@ struct Index {
     settings: String,
     sources: BTreeMap<String, Source>,
     outputs: BTreeMap<String, String>,
+    /// The search step's key, and the files it wrote in `pagefind/`.
+    #[serde(default)]
+    search: (String, Vec<String>),
 }
 
 /// A profile as this build makes it: its template a file, its filters
@@ -156,6 +176,9 @@ pub struct Site {
     /// citeproc's bibliography and style: it runs at the render, after the
     /// profile's filters.
     citeproc: [Option<PathBuf>; 2],
+    /// The bibliography's entries and the URLs each names, for the post
+    /// graph: read once, at open.
+    references: BTreeMap<String, Vec<String>>,
     profiles: BTreeMap<String, Profile>,
     /// What opening left out, and why: the first warnings of each build.
     left_out: Vec<String>,
@@ -333,10 +356,11 @@ impl Site {
             .unwrap_or_default();
         let mut skip = vec![output.clone(), theme.clone()];
         skip.extend(config.files.keys().map(|d| root.join(d)));
-        Ok(Site {
+        let mut site = Site {
             skip,
             reader,
             citeproc,
+            references: BTreeMap::new(),
             profiles,
             left_out,
             builtin: config.site.theme.is_none(),
@@ -350,7 +374,56 @@ impl Site {
             engine: Box::new(engine),
             index,
             warnings: Vec::new(),
-        })
+        };
+        if site.config.graph.is_some() && site.citeproc[0].is_some() {
+            site.references = site.references()?;
+        }
+        Ok(site)
+    }
+
+    /// Every entry of the bibliography, by key, with the URLs it names:
+    /// citeproc's own list, all cited (`nocite: '@*'`), in one call.
+    fn references(&self) -> Result<BTreeMap<String, Vec<String>>> {
+        let reader = Reader {
+            format: FROM.into(),
+            filters: vec![],
+            default_image_extension: None,
+            ipynb_output: None,
+        };
+        let doc = (self.engine).read(b"---\nnocite: '@*'\n---\n", &reader, self.trust)?;
+        let writer = Writer {
+            format: "json".into(),
+            template: self.profiles[HTML].template.clone(),
+            variables: BTreeMap::new(),
+            filters: vec![],
+            toc: None,
+            bibliography: self.citeproc[0].clone(),
+            csl: self.citeproc[1].clone(),
+        };
+        let json = self.engine.write(&doc, &writer, self.trust)?;
+        let doc: Document = panir::from_slice(&json).map_err(|e| Error(e.to_string()))?;
+        struct Entries(BTreeMap<String, Vec<String>>, Option<String>);
+        impl panir::Visit for Entries {
+            fn visit_block(&mut self, x: &panir::Block) {
+                if let panir::Block::Div(d) = x
+                    && let Some(k) = d.attr.identifier.strip_prefix("ref-")
+                {
+                    self.0.entry(k.into()).or_default();
+                    self.1 = Some(k.into());
+                }
+                panir::walk_block_ref(self, x);
+            }
+            fn visit_inline(&mut self, x: &Inline) {
+                if let (Inline::Link(l), Some(k)) = (x, &self.1) {
+                    let urls = self.0.entry(k.clone()).or_default();
+                    urls.push(l.target.url.to_string());
+                }
+                panir::walk_inline_ref(self, x);
+            }
+        }
+        let mut entries = Entries(BTreeMap::new(), None);
+        panir::Visit::visit_pandoc(&mut entries, &doc);
+        Ok(entries.0)
     }
 
     /// What the last build left out, and why: one line each.
@@ -556,9 +629,38 @@ impl Site {
         let sources = &self.index.sources;
         let records = sources.values().map(|s| &s.record).filter(|r| !r.draft);
         let mut warnings = Vec::new();
-        let derived = derive(records, &self.config.site, &mut warnings);
+        let mut derived = derive(records, &self.config.site, &mut warnings);
         self.warnings.extend(warnings);
         let sources = &self.index.sources;
+        if let Some(g) = &self.config.graph {
+            let mut pages = Vec::new();
+            for (path, s) in sources.iter().filter(|s| !s.1.record.draft) {
+                let outputs = self.outputs(&s.record);
+                let outs: Vec<_> = outputs
+                    .iter()
+                    .map(|o| out_file(&s.record.url, &o.1.file))
+                    .collect();
+                if !outs.is_empty() {
+                    let record = &s.record;
+                    pages.push(graph::Page { path, record, outs });
+                }
+            }
+            let json = graph::graph(&pages, g, &self.config.site.url, &self.references);
+            derived.push(("graph.json".into(), Derived::Bytes(json)));
+            for (name, text) in VIEWER {
+                derived.push((name.into(), Derived::Bytes(text.into())));
+            }
+            let d3 = "https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js";
+            let html = format!(
+                "<div class=\"paragraphic\" data-src=\"../graph.json\"></div>\n<script src=\"{d3}\"></script>\n<script src=\"../paragraphic.js\"></script>"
+            );
+            derived.push(raw_page("graph/", "Graph", html, None));
+        }
+        if let Some(s) = &self.config.search {
+            let root = relative(&s.page, "");
+            let css = format!("{root}pagefind/pagefind-ui.css");
+            derived.push(raw_page(&s.page, "Search", search::page(&root), Some(css)));
+        }
         let mut jobs: Vec<(String, String, Job)> = Vec::new();
         for (p, s) in sources.iter().filter(|s| !s.1.record.draft) {
             for (out, src) in s.record.files.values().filter(|f| !f.1.is_empty()) {
@@ -689,6 +791,12 @@ impl Site {
         }
         self.index.outputs = written;
         self.index.settings = self.settings.clone();
+        if self.config.search.is_some() {
+            match self.search(&docs) {
+                Ok(n) => stats.search = n,
+                Err(e) => errors.push(e.to_string()),
+            }
+        }
 
         let index = serde_json::to_vec(&self.index).map_err(|e| Error(e.to_string()))?;
         write_file(&self.cache.join("index.json"), &index)?;
@@ -836,16 +944,77 @@ impl Site {
     /// A source's output in the profile `name`, from its document if just
     /// read, else the cache's.
     fn source_page(&self, path: &str, name: &str, doc: Option<&Document>) -> Result<Vec<u8>> {
-        let s = &self.index.sources[path];
-        let doc = match doc {
-            Some(d) => d.clone(),
-            None => {
-                let p = self.doc_path(&s.read);
-                let json = fs::read(&p).map_err(io(&p))?;
-                panir::from_slice(&json).map_err(|e| Error(format!("{}: {e}", p.display())))?
+        self.page(
+            path,
+            &self.index.sources[path].record,
+            self.document(path, doc)?,
+            name,
+        )
+    }
+
+    /// A source's document: `doc` if just read, else the cache's.
+    fn document(&self, path: &str, doc: Option<&Document>) -> Result<Document> {
+        if let Some(d) = doc {
+            return Ok(d.clone());
+        }
+        let p = self.doc_path(&self.index.sources[path].read);
+        let json = fs::read(&p).map_err(io(&p))?;
+        panir::from_slice(&json).map_err(|e| Error(format!("{}: {e}", p.display())))
+    }
+
+    /// The search step, after the build: Pagefind's index of every page
+    /// that is built, made again when its key (each page's URL, read and
+    /// the record's fields it uses) changed; its files written where they
+    /// differ, and those it no longer makes removed. The number written.
+    fn search(&mut self, docs: &HashMap<String, Document>) -> Result<usize> {
+        // each page at its first output's URL (`a/b/present.html` for a
+        // page in slides alone)
+        let mut pages = Vec::new();
+        for (p, s) in self.index.sources.iter().filter(|s| !s.1.record.draft) {
+            if let Some((_, o)) = self.outputs(&s.record).first() {
+                let url = match o.file == "index.html" {
+                    true => s.record.url.clone(),
+                    false => out_file(&s.record.url, &o.file),
+                };
+                pages.push((p, s, url));
             }
+        }
+        let mut k = vec![self.settings.clone(), self.config.site.lang.clone()];
+        for (_, s, url) in &pages {
+            let r = &s.record;
+            k.extend([url, &s.read, &r.title, &r.tags.join("\n"), &r.category].map(String::from));
+        }
+        let k = key(&k);
+        let (old, names) = &self.index.search;
+        let there = |f: &String| self.output.join("pagefind").join(f).is_file();
+        if *old == k && names.iter().all(there) {
+            return Ok(0);
+        }
+        let entry = |(p, s, url): &(&String, &Source, String)| {
+            let doc = self.document(p, docs.get(*p))?;
+            let text: Vec<String> = doc.blocks.iter().map(panir::stringify).collect();
+            Ok(search::Entry {
+                url: url.clone(),
+                title: s.record.title.clone(),
+                text: text.join("\n"),
+                tags: s.record.tags.clone(),
+                category: s.record.category.clone(),
+            })
         };
-        self.page(path, &s.record, doc, name)
+        let entries = pages.par_iter().map(entry).collect::<Result<Vec<_>>>()?;
+        let files = search::index(entries, &self.config.site.lang)?;
+        let written = (files.par_iter())
+            .map(|(f, bytes)| self.write(&format!("pagefind/{f}"), bytes))
+            .collect::<Result<Vec<bool>>>()?;
+        let made: BTreeSet<String> = files.into_iter().map(|f| f.0).collect();
+        for f in names.iter().filter(|f| !made.contains(*f)) {
+            let out = format!("pagefind/{f}");
+            if self.below_output(&out).is_ok() {
+                let _ = fs::remove_file(self.output.join(out));
+            }
+        }
+        self.index.search = (k, made.into_iter().collect());
+        Ok(written.into_iter().filter(|w| *w).count())
     }
 
     /// A source's output in the profile `name`: the content meant for it,
@@ -936,9 +1105,20 @@ impl Site {
         if !doc.meta.contains_key("title") && !doc.meta.contains_key("pagetitle") {
             doc.meta.insert("pagetitle".into(), meta(fallback_title));
         }
-        if !profile.css.is_empty() {
-            let css = profile.css.iter().map(|c| meta(c)).collect();
+        // the page's style sheets (the search page's), then the profile's
+        let mut css = match doc.meta.remove("css") {
+            Some(MetaValue::MetaList(l)) => l,
+            Some(v) => vec![v],
+            None => vec![],
+        };
+        css.extend(profile.css.iter().map(|c| meta(c)));
+        if !css.is_empty() {
             doc.meta.insert("css".into(), MetaValue::MetaList(css));
+        }
+        // the built-in theme has its style: none of pandoc's own (the
+        // Python build gave every page a style sheet, which turns it off)
+        if self.builtin {
+            doc.meta.insert("document-css".into(), MetaValue::MetaBool(false));
         }
         let nav: Vec<_> = self.config.nav.iter().map(|n| nav(n, &root)).collect();
         if !nav.is_empty() {
@@ -956,6 +1136,12 @@ impl Site {
         }
         if site.feed {
             variables.insert("feed".into(), "true".into());
+        }
+        if self.config.graph.is_some() {
+            variables.insert("graph".into(), "true".into());
+        }
+        if let Some(s) = &self.config.search {
+            variables.insert("search".into(), s.page.clone());
         }
         variables.retain(|_, v| !v.is_empty());
         let writer = Writer {
@@ -1083,6 +1269,20 @@ enum Job<'a> {
     Derived(String, Derived),
     /// A static file, from there.
     Copy(PathBuf),
+}
+
+/// A derived page of raw HTML (the graph's, the search's), with a style
+/// sheet.
+fn raw_page(url: &str, title: &str, html: String, css: Option<String>) -> (String, Derived) {
+    let text = panir::RawBlock {
+        format: "html".into(),
+        text: html.into(),
+    };
+    let (url, mut page) = derive::article(url, title, vec![panir::Block::RawBlock(Box::new(text))], "");
+    if let (Derived::Page(doc, _), Some(c)) = (&mut page, css) {
+        doc.meta.insert("css".into(), MetaValue::MetaList(vec![meta(&c)]));
+    }
+    (url, page)
 }
 
 fn meta(s: &str) -> MetaValue {
