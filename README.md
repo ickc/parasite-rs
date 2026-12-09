@@ -2,7 +2,8 @@
 
 para.site in Rust: a static site generator on libpandoc. See `DESIGN.md`.
 
-M3c (the site's years as one value, programs in two classes, email
+M3d (five more sites on `para`: `auto` sidebars, sections in sections,
+mermaid, Open Graph, includes by panclude) adds to M3c (the site's years as one value, programs in two classes, email
 obfuscation, bootblog4's card grid, translations and OpenCC) adds to
 M3b (the small built-in theme `para`, with a sidebar and callouts, and
 the accessibility test of the built-in themes) and M4a (search, by

@@ -117,6 +117,10 @@ pub struct Read {
     pub csl: Option<PathBuf>,
     /// pandoc's `--default-image-extension`: for an image named without one.
     pub default_image_extension: Option<String>,
+    /// The include step (panclude's `include`, and Quarto's `{{< include
+    /// FILE >}}`) on every source, reading inside the site and these
+    /// directories, from the site's root (outside it, trusted only).
+    pub include_roots: Option<Vec<String>>,
     /// How notebooks (`.ipynb`) are read.
     #[serde(default)]
     pub ipynb: Ipynb,
@@ -243,6 +247,10 @@ pub struct SiteConfig {
     /// An empty `.nojekyll` at the output's root, for GitHub Pages.
     #[serde(default)]
     pub nojekyll: bool,
+    /// Open Graph's tags in each page's head (the `para` theme): its
+    /// title, description (else the site's) and first image (with `url`).
+    #[serde(default)]
+    pub open_graph: bool,
 }
 
 impl Default for SiteConfig {
@@ -291,6 +299,10 @@ pub struct NavItem {
     pub href: Option<String>,
     #[serde(default)]
     pub menu: Vec<NavItem>,
+    /// Instead of the rest: the pages under this directory (from the
+    /// site's root, `""`: all), as Quarto's `auto` makes them (DESIGN,
+    /// "The navigation").
+    pub auto: Option<String>,
 }
 
 fn html() -> Vec<String> {

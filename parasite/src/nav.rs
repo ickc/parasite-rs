@@ -1,8 +1,8 @@
 //! The navigation: the bar's links and menus and the sidebar's tree, from
 //! the config, resolved once a build (a link to a source is its page's, an
-//! entry without text says that page's title); on each page, relative to
-//! it, with its own entry current and, from the sidebar's order, its
-//! previous and next.
+//! entry without text says that page's title, an `auto` entry is the pages
+//! under a directory); on each page, relative to it, with its own entry
+//! current and, from the sidebar's order, its previous and next.
 
 use std::collections::BTreeMap;
 
@@ -10,6 +10,9 @@ use panir::MetaValue;
 
 use crate::config::NavItem;
 use crate::record::relative;
+
+/// The pages: each source's URL and title (`""`: none), by its path.
+pub(crate) type Pages<'a> = BTreeMap<&'a str, (&'a str, &'a str)>;
 
 /// An entry, resolved: its link from the output's root (`local`) or a URL.
 #[derive(Debug, Default)]
@@ -29,14 +32,8 @@ pub(crate) struct Nav {
 }
 
 impl Nav {
-    /// `page` gives a source's URL and title, if it is one.
-    pub fn new<'a>(
-        bar: &[NavItem],
-        side: &[NavItem],
-        page: impl Fn(&str) -> Option<(&'a str, &'a str)>,
-    ) -> Nav {
-        let resolve = |items: &[NavItem]| items.iter().map(|i| item(i, &page)).collect();
-        let (bar, side) = (resolve(bar), resolve(side));
+    pub fn new(bar: &[NavItem], side: &[NavItem], pages: &Pages) -> Nav {
+        let (bar, side) = (items(bar, pages), items(side, pages));
         let key = crate::key(&[format!("{bar:?}{side:?}")]);
         Nav { bar, side, key }
     }
@@ -47,7 +44,7 @@ impl Nav {
         let mut m = BTreeMap::new();
         for (name, items, open) in [("nav", &self.bar, false), ("sidebar", &self.side, true)] {
             if !items.is_empty() {
-                m.insert(name.into(), list(items, url, open));
+                m.insert(name.into(), list(items, url, open, "menu"));
             }
         }
         let mut order = Vec::new();
@@ -63,10 +60,25 @@ impl Nav {
         }
         m
     }
+
+    /// The sidebar's first page, from the root.
+    pub fn first(&self) -> Option<&str> {
+        let mut order = Vec::new();
+        pages(&self.side, &mut order);
+        order.first().map(|o| o.0)
+    }
 }
 
-fn item<'a>(i: &NavItem, page: &impl Fn(&str) -> Option<(&'a str, &'a str)>) -> Item {
-    let menu = i.menu.iter().map(|m| item(m, page)).collect();
+fn items(list: &[NavItem], pages: &Pages) -> Vec<Item> {
+    let one = |i: &NavItem| match &i.auto {
+        Some(dir) => auto(dir.trim_matches('/'), pages),
+        None => vec![item(i, pages)],
+    };
+    list.iter().flat_map(one).collect()
+}
+
+fn item(i: &NavItem, pages: &Pages) -> Item {
+    let menu = items(&i.menu, pages);
     let mut text = i.text.clone();
     let href = match i.href.as_deref() {
         None => None,
@@ -74,10 +86,10 @@ fn item<'a>(i: &NavItem, page: &impl Fn(&str) -> Option<(&'a str, &'a str)>) -> 
         Some(href) => {
             let (path, fragment) = href.split_at(href.find('#').unwrap_or(href.len()));
             let path = path.trim_start_matches("./");
-            match page(path) {
+            match pages.get(path) {
                 Some((url, title)) => {
                     if text.is_empty() {
-                        text = title.into();
+                        text = if title.is_empty() { path } else { title }.into();
                     }
                     Some((format!("{url}{fragment}"), true))
                 }
@@ -86,6 +98,97 @@ fn item<'a>(i: &NavItem, page: &impl Fn(&str) -> Option<(&'a str, &'a str)>) -> 
         }
     };
     Item { text, href, menu }
+}
+
+/// Quarto's `auto`: the pages under `dir` (`""`: all) as a tree, a
+/// directory a section linking to its `index` page if it has one (the
+/// root's is left out); in each, pages then sections, by name in upper
+/// case, a section with an index by `index` (Quarto's order). An entry is
+/// called by its page's title, else by its name.
+fn auto(dir: &str, pages: &Pages) -> Vec<Item> {
+    #[derive(Default)]
+    struct Tree<'a> {
+        pages: Vec<(&'a str, (&'a str, &'a str))>,
+        dirs: BTreeMap<&'a str, Tree<'a>>,
+    }
+    let stem = |n: &str| n.rsplit_once('.').map_or(n, |s| s.0).to_string();
+    let page = |n: &str, (url, title): (&str, &str)| Item {
+        text: if title.is_empty() {
+            name(&stem(n))
+        } else {
+            title.into()
+        },
+        href: Some((url.into(), true)),
+        menu: vec![],
+    };
+    fn entries(t: &Tree, page: &dyn Fn(&str, (&str, &str)) -> Item) -> Vec<Item> {
+        let index = |n: &&str| n.rsplit_once('.').is_some_and(|s| s.0 == "index");
+        let mut out = Vec::new();
+        for (n, p) in t.pages.iter().filter(|p| !index(&p.0)) {
+            let stem = n.rsplit_once('.').map_or(*n, |s| s.0);
+            out.push((false, stem.to_uppercase(), page(n, *p)));
+        }
+        for (n, sub) in &t.dirs {
+            let menu = entries(sub, page);
+            let (key, mut item) = match sub.pages.iter().find(|p| index(&p.0)) {
+                Some((i, p)) => ("INDEX".into(), page(i, *p)),
+                None => (
+                    n.to_uppercase(),
+                    Item {
+                        text: name(n),
+                        ..Item::default()
+                    },
+                ),
+            };
+            let section = !menu.is_empty() || item.href.is_none();
+            item.menu = menu;
+            out.push((section, key, item));
+        }
+        out.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
+        out.into_iter().map(|e| e.2).collect()
+    }
+    let mut tree = Tree::default();
+    for (path, p) in pages {
+        let Some(rel) = (match dir {
+            "" => Some(*path),
+            d => path.strip_prefix(d).and_then(|r| r.strip_prefix('/')),
+        }) else {
+            continue;
+        };
+        let (dirs, file) = rel.rsplit_once('/').map_or(("", rel), |s| s);
+        let mut node = &mut tree;
+        for d in dirs.split('/').filter(|d| !d.is_empty()) {
+            node = node.dirs.entry(d).or_default();
+        }
+        node.pages.push((file, *p));
+    }
+    entries(&tree, &page)
+}
+
+/// A title from a file's or directory's name, as Quarto makes one:
+/// `1-intro_call` is `1 Intro Call`, the small words of a title in lower
+/// case but the first and the last; a name with a space is kept.
+fn name(n: &str) -> String {
+    const SMALL: [&str; 18] = [
+        "a", "an", "the", "for", "and", "nor", "but", "or", "yet", "so", "with", "at", "by", "to", "in",
+        "from", "of", "on",
+    ];
+    if n.contains(' ') {
+        return n.into();
+    }
+    let words: Vec<&str> = n.split(['-', '_']).filter(|w| !w.is_empty()).collect();
+    let word = |(i, w): (usize, &&str)| match i == 0 || i + 1 == words.len() || !SMALL.contains(w) {
+        true => {
+            let mut c = w.chars();
+            c.next()
+                .into_iter()
+                .flat_map(char::to_uppercase)
+                .chain(c)
+                .collect()
+        }
+        false => w.to_string(),
+    };
+    words.iter().enumerate().map(word).collect::<Vec<_>>().join(" ")
 }
 
 /// The sidebar's pages, in order: (URL from the root, text).
@@ -100,7 +203,12 @@ fn pages<'a>(items: &'a [Item], out: &mut Vec<(&'a str, &'a str)>) {
     }
 }
 
-fn list(items: &[Item], url: &str, open: bool) -> MetaValue {
+/// The entries `items` for the template, their own entries under `key`:
+/// `menu`, and in those `items`, and so on by turns (pandoc's templates,
+/// iterating `it.menu`, set the entry's own `menu` to the entry: so the
+/// theme's partials, `item.html` and `item2.html`, take turns).
+fn list(items: &[Item], url: &str, open: bool, key: &str) -> MetaValue {
+    let next = if key == "menu" { "items" } else { "menu" };
     let one = |i: &Item| {
         let mut m = BTreeMap::from([("text".to_string(), s(&i.text))]);
         match &i.href {
@@ -113,7 +221,7 @@ fn list(items: &[Item], url: &str, open: bool) -> MetaValue {
             None => {}
         }
         if !i.menu.is_empty() {
-            m.insert("menu".into(), list(&i.menu, url, open));
+            m.insert(key.into(), list(&i.menu, url, open, next));
             m.insert("open".into(), MetaValue::MetaBool(open));
         }
         MetaValue::MetaMap(m.into_iter().map(|(k, v)| (k.into(), v)).collect())
@@ -142,12 +250,8 @@ mod tests {
             .clone()
             .try_into()
             .unwrap();
-        let page = |p: &str| match p {
-            "a.md" => Some(("a.html", "A")),
-            "b/c.md" => Some(("b/c.html", "C!")),
-            _ => None,
-        };
-        let nav = Nav::new(&[], &side, page);
+        let pages = Pages::from([("a.md", ("a.html", "A")), ("b/c.md", ("b/c.html", "C!"))]);
+        let nav = Nav::new(&[], &side, &pages);
         let m = nav.meta("b/c.html");
         let text = |k: &str| m.get(k).map(panir::stringify);
         assert_eq!(text("prev").as_deref(), Some("../a.htmlA"));
@@ -158,5 +262,31 @@ mod tests {
         assert_eq!(panir::stringify(&l[0]), "false../a.htmlA");
         assert_eq!(panir::stringify(&l[1]), "true../b/c.htmlCtrue---HtrueS");
         assert_eq!(panir::stringify(&l[2]), "https://x.orgX");
+    }
+
+    /// `auto`: pages, then sections; a directory's index its section's
+    /// link; the root's index left out; a name for a page without a title.
+    #[test]
+    fn auto_as_quarto() {
+        let pages = Pages::from([
+            ("index.md", ("index.html", "Home")),
+            ("CONTEXT.md", ("CONTEXT.html", "")),
+            ("b-of-the-c.md", ("b-of-the-c.html", "")),
+            ("notes/x.md", ("notes/x.html", "X")),
+            ("notes/1-intro_call/y.md", ("notes/1-intro_call/y.html", "Y")),
+            ("p/index.md", ("p/index.html", "P")),
+            ("p/z.md", ("p/z.html", "Z")),
+            ("q/index.md", ("q/index.html", "Q")),
+        ]);
+        let side: Vec<NavItem> = vec![toml::from_str("auto = \"\"").unwrap()];
+        let nav = Nav::new(&[], &side, &pages);
+        let text = |items: &[Item]| items.iter().map(|i| i.text.clone()).collect::<Vec<_>>();
+        assert_eq!(text(&nav.side), ["B of the C", "CONTEXT", "Q", "P", "Notes"]);
+        assert_eq!(nav.side[3].href, Some(("p/index.html".into(), true)));
+        assert_eq!(text(&nav.side[3].menu), ["Z"]);
+        assert_eq!(text(&nav.side[4].menu), ["X", "1 Intro Call"]);
+        assert_eq!(nav.first(), Some("b-of-the-c.html"));
+        let side: Vec<NavItem> = vec![toml::from_str("auto = \"p\"").unwrap()];
+        assert_eq!(text(&Nav::new(&[], &side, &pages).side), ["Z"]);
     }
 }

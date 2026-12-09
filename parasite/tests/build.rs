@@ -121,6 +121,13 @@ fn copy(from: &Path, to: &Path) {
     }
 }
 
+/// The last build's warnings but that this build has no search (without
+/// the feature `search`).
+fn warned(site: &Site) -> Vec<String> {
+    let lite = |w: &&String| w.as_str() != "search: this build has none: skipped";
+    site.warnings().iter().filter(lite).cloned().collect()
+}
+
 fn stats(read: usize, render: usize, write: usize) -> Stats {
     Stats {
         read,
@@ -215,8 +222,9 @@ fn one_more_post_costs_the_same() {
     assert!(two.iter().all(|c| nodes(c) == stats(1, 11, 11)), "{two:?}");
     // the search step: a few of Pagefind's files (the new page's fragment,
     // an index chunk or two, its meta and entry, the filters)
+    let search = if cfg!(feature = "search") { 1..=8 } else { 0..=0 };
     assert!(
-        counts.iter().chain(&two).all(|c| (1..=8).contains(&c.search)),
+        counts.iter().chain(&two).all(|c| search.contains(&c.search)),
         "{counts:?}"
     );
 }
@@ -460,7 +468,7 @@ fn a_blog() {
     site.build().unwrap();
     assert_eq!(site.check().unwrap(), vec![]);
     assert_eq!(
-        site.warnings(),
+        warned(&site),
         ["1 posts have no date (YYYY-MM-DD…): in no listing"]
     );
     // again: nothing, the search step included
@@ -485,19 +493,29 @@ fn a_blog() {
     let (search, mut outputs): (Vec<String>, Vec<String>) =
         outputs.into_iter().partition(|o| o.starts_with("pagefind/"));
     outputs.sort();
+    let searched = cfg!(feature = "search");
     for f in [
         "pagefind-entry.json",
         "pagefind-ui.js",
         "pagefind-ui.css",
         "wasm.en.pagefind",
-    ] {
+    ]
+    .into_iter()
+    .filter(|_| searched)
+    {
         assert!(search.contains(&format!("pagefind/{f}")), "{search:?}");
     }
     // a fragment a page: the posts, the dated and the undated, and the pages
     let fragments = search.iter().filter(|f| f.starts_with("pagefind/fragment/"));
-    assert_eq!(fragments.count(), 12 + 1 + 2, "{search:?}");
-    let entry = f.out("pagefind/pagefind-entry.json");
-    assert!(entry.contains(r#""page_count":15"#), "{entry}");
+    assert_eq!(
+        fragments.count(),
+        if searched { 12 + 1 + 2 } else { 0 },
+        "{search:?}"
+    );
+    if searched {
+        let entry = f.out("pagefind/pagefind-entry.json");
+        assert!(entry.contains(r#""page_count":15"#), "{entry}");
+    }
     let mut want = vec![
         "404.html",
         "about/index.html",
@@ -526,6 +544,7 @@ fn a_blog() {
         "undated/index.html",
         "undated/present.html",
     ];
+    want.retain(|o| searched || *o != "search/index.html");
     let posts: Vec<String> = (0..12).map(|i| format!("c/p{i}/index.html")).collect();
     want.extend(posts.iter().map(String::as_str));
     want.sort();
@@ -542,14 +561,16 @@ fn a_blog() {
         "{front}"
     );
     assert!(front.contains("<title>A blog</title>"), "{front}");
-    assert!(front.contains(r#"action="./search/" role="search""#), "{front}");
     assert!(front.contains(r#"<script src="./paragraphic-local.js" data-src="./graph.json""#));
-    let search = f.out("search/index.html");
-    assert!(search.contains(r#"<link rel="stylesheet" href="../pagefind/pagefind-ui.css" />"#));
-    assert!(
-        search.contains("new URL('../pagefind/', document.baseURI)"),
-        "{search}"
-    );
+    if searched {
+        assert!(front.contains(r#"action="./search/" role="search""#), "{front}");
+        let search = f.out("search/index.html");
+        assert!(search.contains(r#"<link rel="stylesheet" href="../pagefind/pagefind-ui.css" />"#));
+        assert!(
+            search.contains("new URL('../pagefind/', document.baseURI)"),
+            "{search}"
+        );
+    }
     assert!(f.out("graph/index.html").contains(r#"data-src="../graph.json""#));
     // the post graph: the dated and undated posts, each linking to the one before
     let graph: serde_json::Value = serde_json::from_str(&f.out("graph.json")).unwrap();
@@ -704,7 +725,7 @@ tex.packages = ["physics"]
     let mut site = f.open(Trust::Untrusted).unwrap();
     site.build().unwrap();
     assert_eq!(site.check().unwrap(), vec![]);
-    let mut warnings = site.warnings().to_vec();
+    let mut warnings = warned(&site);
     warnings.sort();
     let programs = match cfg!(feature = "subprocess") {
         true => "an untrusted site cannot run programs",
@@ -766,7 +787,7 @@ tex.packages = ["physics"]
     if cfg!(all(unix, feature = "subprocess")) {
         assert!(page.contains("EXTMARK"), "{page}");
         assert_eq!(
-            site.warnings(),
+            warned(&site),
             ["profile `pdf`: PDF: not built by this version: skipped"]
         );
     }
@@ -831,6 +852,15 @@ fn both_themes_build_the_a11y_fixture() {
                 "{home}"
             );
             assert!(home.contains(r#"<li class="sep"><hr /></li>"#), "{home}");
+            // a section in a section, a section that is a page; a mermaid
+            // block for the browser; an included block
+            assert!(
+                home.contains(r#"<summary>A section in a section</summary><ul>"#)
+                    && home.contains(r#"<li><a href="../more/">A section that is a page</a><ul>"#),
+                "{home}"
+            );
+            assert!(home.contains(r#"<pre class="mermaid">flowchart LR"#), "{home}");
+            assert!(home.contains("An included paragraph with"), "{home}");
             assert!(
                 f.out("more/other/index.html")
                     .contains(r#"rel="prev" href="../../home/""#)
@@ -897,6 +927,64 @@ fn a_sidebar_is_a_site_input() {
         fs::write(f.site().join("parasite.toml"), config(", { href = \"p2.md\" }")).unwrap();
         assert_eq!(build(), stats(0, n + 1, n + 1));
     }
+}
+
+/// The include step (panclude's `include`, Quarto's `{{< include FILE >}}`
+/// too): a page depends on what it includes, so a change to an included
+/// file reads that page again and nothing else, 1 read, 1 render, 1 write,
+/// found by the walk and through the editor's door. A root outside the
+/// site (`..`) is read for a trusted site only.
+#[test]
+fn an_included_file_is_a_dependency() {
+    let f = Fixture::new();
+    let site = f.site();
+    fs::write(
+        site.join("parasite.toml"),
+        "[[collections]]\ndir = \"\"\nexclude = [\"parts\"]\n\n[read]\ninclude-roots = [\"..\"]\n",
+    )
+    .unwrap();
+    fs::create_dir(site.join("parts")).unwrap();
+    fs::write(site.join("parts/p.md"), "Part *one*.\n").unwrap();
+    fs::write(f.tmp.path().join("shared.md"), "Shared *one*.\n").unwrap();
+    fs::write(
+        site.join("sub/inc.md"),
+        "# Inc\n\n{{< include ../../shared.md >}}\n\n::: {include=\"../parts/p.md\"}\n:::\n\n```{include=\"../parts/p.md\"}\n```\n",
+    )
+    .unwrap();
+    let mut site = f.open(Trust::Trusted).unwrap();
+    site.build().unwrap();
+    let inc = f.out("sub/inc/index.html");
+    assert!(
+        inc.contains("Shared <em>one</em>.") && inc.contains("Part <em>one</em>."),
+        "{inc}"
+    );
+    assert!(
+        inc.contains("<code>Part *one*.</code>") && !inc.contains("include"),
+        "{inc}"
+    );
+    fs::write(f.tmp.path().join("shared.md"), "Shared *two*.\n").unwrap();
+    assert_eq!(f.open(Trust::Trusted).unwrap().build().unwrap(), stats(1, 1, 1));
+    assert!(f.out("sub/inc/index.html").contains("Shared <em>two</em>."));
+    fs::write(f.site().join("parts/p.md"), "Part *two*.\n").unwrap();
+    let mut site = f.open(Trust::Trusted).unwrap();
+    assert_eq!(site.update(&["parts/p.md".into()]).unwrap(), stats(1, 1, 1));
+    assert!(f.out("sub/inc/index.html").contains("Part <em>two</em>."));
+    assert_eq!(site.build().unwrap(), Stats::default());
+    // untrusted: the site's own file only
+    let mut site = f.open(Trust::Untrusted).unwrap();
+    site.build().unwrap();
+    assert!(
+        site.warnings()[0].contains("outside the site directory: left out"),
+        "{:?}",
+        site.warnings()
+    );
+    let inc = f.out("sub/inc/index.html");
+    assert!(
+        !inc.contains("Shared") && inc.contains("Part <em>two</em>."),
+        "{inc}"
+    );
+    assert!(inc.contains(r#"<div data-include="../../shared.md">"#), "{inc}");
+    assert_eq!(site.check().unwrap(), vec![]);
 }
 
 /// A multilingual blog (kcic.github.io's): a post's version written by

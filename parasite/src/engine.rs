@@ -86,6 +86,9 @@ pub struct Reader {
     /// pandoc's `--default-image-extension` and `--ipynb-output`.
     pub default_image_extension: Option<String>,
     pub ipynb_output: Option<String>,
+    /// The include step (panclude), first, reading inside these roots; and
+    /// the source's directory, from which an `include` is read.
+    pub include: Option<(Vec<PathBuf>, PathBuf)>,
 }
 
 /// How a document is written.
@@ -143,11 +146,17 @@ impl Libpandoc {
 
     /// Every pandoc call passes here, so the trust mode holds by
     /// construction. `filters` have passed [`may_run`].
-    fn pandoc(&self, mut options: Value, input: &[u8], filters: &[Filter], trust: Trust) -> Result<Vec<u8>> {
+    fn pandoc<'a>(
+        &self,
+        mut options: Value,
+        input: &[u8],
+        mut run: Vec<libpandoc::Filter<'a>>,
+        filters: &[Filter],
+        trust: Trust,
+    ) -> Result<Vec<u8>> {
         if trust == Trust::Untrusted {
             options["sandbox"] = json!({ "read": self.dirs });
         }
-        let mut run = Vec::new();
         for f in filters {
             run.push(match f {
                 Filter::Wasm(p) => libpandoc::Filter::Wasm(self.wasm[p].clone()),
@@ -236,7 +245,16 @@ impl Engine for Libpandoc {
             let (first, rest) = o.split_at(o.len().min(1));
             options["ipynb-output"] = json!(format!("IpynbOutput{}{rest}", first.to_uppercase()));
         }
-        let json = self.pandoc(options, source, &from.filters, trust)?;
+        let mut first = Vec::new();
+        if let Some((roots, dir)) = &from.include {
+            first.push(libpandoc::Filter::func(move |doc, _| {
+                crate::quarto::includes(doc, dir);
+                Ok(())
+            }));
+            let roots = roots.iter().map(|r| r.to_string_lossy().into_owned());
+            first.push(libpandoc::Filter::panclude_roots(roots));
+        }
+        let json = self.pandoc(options, source, first, &from.filters, trust)?;
         panir::from_slice(&json).map_err(|e| Error(e.to_string()))
     }
 
@@ -266,7 +284,13 @@ impl Engine for Libpandoc {
             options["table-of-contents"] = json!(true);
             options["toc-depth"] = json!(depth);
         }
-        self.pandoc(options, panir::to_string(doc).as_bytes(), &to.filters, trust)
+        self.pandoc(
+            options,
+            panir::to_string(doc).as_bytes(),
+            vec![],
+            &to.filters,
+            trust,
+        )
     }
 
     fn version(&self) -> String {
