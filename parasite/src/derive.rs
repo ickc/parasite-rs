@@ -14,15 +14,17 @@ use crate::{Document, Record};
 
 /// A derived output: a page rendered with the site's template, or bytes.
 pub(crate) enum Derived {
-    Page(Document, String),
+    Page(Document),
     Bytes(Vec<u8>),
 }
 
 /// The derived outputs of a site, by URL, from its records; and the
-/// warnings (a post without a date is in no listing).
+/// warnings (a post without a date is in no listing). `years` is the
+/// site's (the feed's copyright).
 pub(crate) fn derive<'a>(
     records: impl Iterator<Item = &'a Record>,
     site: &SiteConfig,
+    years: &str,
     warnings: &mut Vec<String>,
 ) -> Vec<(String, Derived)> {
     let records: Vec<&Record> = records.collect();
@@ -44,7 +46,7 @@ pub(crate) fn derive<'a>(
         out.push(head("", &site.title, &posts, k, older, vec![]));
         let years = by_year(&posts);
         let links = years.keys().rev().map(|y| (format!("{y}/"), y.to_string()));
-        out.push(article("archive/", "Archive", vec![list(links)], ""));
+        out.push(article("archive/", "Archive", vec![list(links)]));
         for (y, posts) in &years {
             out.push(year_page(&format!("archive/{y}/"), y, posts));
         }
@@ -69,7 +71,7 @@ pub(crate) fn derive<'a>(
         }
         for (kind, title, groups) in [("categories", "Categories", categories), ("tags", "Tags", tags)] {
             let links = groups.keys().map(|g| (format!("{g}/"), g.to_string()));
-            out.push(article(&format!("{kind}/"), title, vec![list(links)], ""));
+            out.push(article(&format!("{kind}/"), title, vec![list(links)]));
             for (g, posts) in groups {
                 out.extend(listing(&format!("{kind}/{g}/"), g, &posts, k));
             }
@@ -82,7 +84,7 @@ pub(crate) fn derive<'a>(
     if site.feed && !posts.is_empty() {
         out.push((
             "rss.xml".into(),
-            Derived::Bytes(feed(&posts[..k.min(posts.len())], site, &base)),
+            Derived::Bytes(feed(&posts[..k.min(posts.len())], site, years, &base)),
         ));
     }
     if site.sitemap {
@@ -183,16 +185,15 @@ fn head(
         doc.meta.insert("older-url".into(), s(&relative(url, &o)));
     }
     doc.blocks = body;
-    let ys = years(shown.iter().map(|r| r.date.as_str()));
-    (url.into(), Derived::Page(doc, ys))
+    (url.into(), Derived::Page(doc))
 }
 
 /// A page of the theme's article markup, titled.
-pub(crate) fn article(url: &str, title: &str, blocks: Vec<Block>, years: &str) -> (String, Derived) {
+pub(crate) fn article(url: &str, title: &str, blocks: Vec<Block>) -> (String, Derived) {
     let mut doc = Document::default();
     doc.meta.insert("title".into(), s(title));
     doc.blocks = blocks;
-    (url.into(), Derived::Page(doc, years.into()))
+    (url.into(), Derived::Page(doc))
 }
 
 /// A year's posts, newest first, under their months.
@@ -210,7 +211,7 @@ fn year_page(url: &str, title: &str, posts: &[&Record]) -> (String, Derived) {
         items.push((p.url.clone(), format!("{} — {title}", p.date)));
     }
     blocks.extend(month_list(url, month, items));
-    article(url, title, blocks, year(&posts[0].date).unwrap_or_default())
+    article(url, title, blocks)
 }
 
 const MONTHS: [&str; 12] = [
@@ -265,7 +266,7 @@ fn list(items: impl Iterator<Item = (String, String)>) -> Block {
 
 /// RSS 2.0 of `posts`: title, link, date and description, from the
 /// records.
-fn feed(posts: &[&Record], site: &SiteConfig, base: &str) -> Vec<u8> {
+fn feed(posts: &[&Record], site: &SiteConfig, years: &str, base: &str) -> Vec<u8> {
     let description = if site.description.is_empty() {
         &site.title
     } else {
@@ -281,8 +282,7 @@ fn feed(posts: &[&Record], site: &SiteConfig, base: &str) -> Vec<u8> {
         escape(&site.lang)
     );
     if !site.copyright.is_empty() {
-        let years = years(posts.iter().map(|p| p.date.as_str()));
-        let c = site.copyright.replace("{years}", &years);
+        let c = site.copyright.replace("{years}", years);
         x += &format!("<copyright>{}</copyright>\n", escape(&c));
     }
     for p in posts {

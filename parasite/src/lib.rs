@@ -42,7 +42,7 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use config::{Collection, Config};
-use derive::{Derived, derive, segment, years};
+use derive::{Derived, derive, segment, year, years};
 pub use engine::{Document, Engine, Filter, Libpandoc, Reader, Trust, Writer, may_run, programs};
 use files::{confined, copy_file, io, output_dir, walk, write_file};
 pub use record::Record;
@@ -212,6 +212,10 @@ pub struct Site {
     /// The reader's settings and the site inputs, hashed.
     settings: String,
     inputs: String,
+    /// The site's years, from the first to the last of its pages' dates:
+    /// a derived value, so what shows it renders again only when it
+    /// changes.
+    years: String,
     engine: Box<dyn Engine>,
     index: Index,
     warnings: Vec<String>,
@@ -408,6 +412,7 @@ impl Site {
             cache,
             settings,
             inputs,
+            years: String::new(),
             engine: Box::new(engine),
             index,
             warnings: Vec::new(),
@@ -650,6 +655,7 @@ impl Site {
                 .map(|s| &s.record)
                 .filter(|r| !r.draft)
         };
+        self.years = years(records().map(|r| r.date.as_str()));
         let drafts = self.index.sources.len() - records().count();
         if drafts > 0 {
             self.warnings.push(format!("{drafts} drafts: not built"));
@@ -682,7 +688,7 @@ impl Site {
         let sources = &self.index.sources;
         let records = sources.values().map(|s| &s.record).filter(|r| !r.draft);
         let mut warnings = Vec::new();
-        let mut derived = derive(records, &self.config.site, &mut warnings);
+        let mut derived = derive(records, &self.config.site, &self.years, &mut warnings);
         self.warnings.extend(warnings);
         let sources = &self.index.sources;
         if let Some(g) = &self.config.graph {
@@ -729,11 +735,13 @@ impl Site {
             }
             // a render a profile: its output links to the others
             let outputs = self.outputs(&s.record);
+            let years = self.years_of(&s.record);
             let mut k = vec![
                 self.inputs.as_bytes(),
                 self.nav.key.as_bytes(),
                 s.read.as_bytes(),
                 s.record.url.as_bytes(),
+                years.as_bytes(),
             ];
             k.extend(outputs.iter().map(|o| o.0.as_bytes()));
             for l in &s.record.links {
@@ -748,14 +756,14 @@ impl Site {
         }
         for (url, d) in derived {
             let k = match &d {
-                Derived::Page(doc, years) => {
+                Derived::Page(doc) => {
                     let doc = panir::to_string(doc);
                     key(&[
                         self.inputs.as_bytes(),
                         self.nav.key.as_bytes(),
                         url.as_bytes(),
                         doc.as_bytes(),
-                        years.as_bytes(),
+                        self.years.as_bytes(),
                     ])
                 }
                 Derived::Bytes(b) => key(&[url.as_bytes(), b]),
@@ -811,8 +819,8 @@ impl Site {
                 }
                 let bytes = match job {
                     Job::Page(p, name) => self.source_page(p, name, docs.get(*p)),
-                    Job::Derived(url, Derived::Page(doc, years)) => {
-                        self.render(doc.clone(), url, url, years, &self.profiles[HTML], None)
+                    Job::Derived(url, Derived::Page(doc)) => {
+                        self.render(doc.clone(), url, url, &self.years, &self.profiles[HTML], None)
                     }
                     Job::Derived(_, Derived::Bytes(b)) => Ok(b.clone()),
                     Job::Copy(src) => {
@@ -1131,7 +1139,7 @@ impl Site {
             doc.meta
                 .insert("output-links".into(), MetaValue::MetaList(others));
         }
-        let years = years(std::iter::once(record.date.as_str()));
+        let years = self.years_of(record);
         let profile = self
             .profiles
             .get(name)
@@ -1150,6 +1158,11 @@ impl Site {
             depth.and_then(|d| d.parse().ok()).unwrap_or(3)
         });
         self.render(doc, &record.url, path, &years, profile, Some(toc))
+    }
+
+    /// The years a page shows: its date's, else the site's.
+    fn years_of(&self, record: &Record) -> String {
+        year(&record.date).map_or_else(|| self.years.clone(), String::from)
     }
 
     /// Render a page at `url` in `profile` with the site's template;
@@ -1372,8 +1385,8 @@ fn raw_page(url: &str, title: &str, html: String, css: Option<String>) -> (Strin
         format: "html".into(),
         text: html.into(),
     };
-    let (url, mut page) = derive::article(url, title, vec![panir::Block::RawBlock(Box::new(text))], "");
-    if let (Derived::Page(doc, _), Some(c)) = (&mut page, css) {
+    let (url, mut page) = derive::article(url, title, vec![panir::Block::RawBlock(Box::new(text))]);
+    if let (Derived::Page(doc), Some(c)) = (&mut page, css) {
         doc.meta.insert("css".into(), MetaValue::MetaList(vec![meta(&c)]));
     }
     (url, page)

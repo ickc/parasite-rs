@@ -175,8 +175,9 @@ pub struct SiteConfig {
     /// Raw HTML in every page's head.
     #[serde(default)]
     pub header_includes: String,
-    /// Raw HTML at the foot of every page; `{years}` is the years of what
-    /// the page shows, from their own dates.
+    /// Raw HTML at the foot of every page; `{years}` is a dated page's
+    /// year, else the site's years (the first to the last of its pages'
+    /// dates).
     #[serde(default)]
     pub footer: String,
     /// How many posts the front page, a tag's and a category's page, and
@@ -189,7 +190,7 @@ pub struct SiteConfig {
     /// A sitemap (`sitemapindex.xml`, a piece a year); needs `url`.
     #[serde(default)]
     pub sitemap: bool,
-    /// The feed's copyright; `{years}` is the years of its posts.
+    /// The feed's copyright; `{years}` is the site's years.
     #[serde(default)]
     pub copyright: String,
     /// An image in the header instead of the title: a URL from the

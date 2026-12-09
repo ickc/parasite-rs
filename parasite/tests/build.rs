@@ -221,6 +221,57 @@ fn one_more_post_costs_the_same() {
     );
 }
 
+/// The site's years (`{years}` in the footer) are one value derived from
+/// the records: an undated page and every derived page show it, a dated
+/// post its own year. A post inside the range costs the constant (above);
+/// one in a new year renders and writes, besides itself and the nodes a
+/// post always wakes, every page showing the range. In a blog of `y`
+/// years, a post of a new year in its category (no tag): the undated page,
+/// the front page, the archive and its `y + 1` years, the categories, the
+/// category and its `y + 1` years, the tags, the tag and its `y` years,
+/// the graph's and the search's pages; with the post itself, the feed, the
+/// sitemap's new piece and its index and `graph.json`: `3y + 16` renders
+/// and writes (19 in a blog of 10, of one year; 28 in one of 1,000, of
+/// four), against 10 for a post inside the range. Removing it: the same
+/// but for its page and its years' pages and sitemap piece, `3y + 12`.
+#[test]
+fn the_site_years_are_one_value() {
+    for (n, y) in [(10, 1), (1000, 4)] {
+        let f = Fixture::blog(n);
+        let build = || f.open(Trust::Untrusted).unwrap().build().unwrap();
+        build();
+        let range = |page: &str| {
+            let text = f.out(page);
+            let at = text.find("© ").unwrap();
+            text[at + "© ".len()..]
+                .split('\n')
+                .next()
+                .unwrap()
+                .trim()
+                .to_string()
+        };
+        let all = if y == 1 {
+            "2000".into()
+        } else {
+            format!("2000–{}", 1999 + y)
+        };
+        assert_eq!(range("about/index.html"), all);
+        assert_eq!(range("archive/2000/index.html"), all);
+        assert_eq!(range("c/p1/index.html"), "2000");
+        let post = f.site().join("posts/c/new.md");
+        fs::write(&post, "---\ntitle: New\ndate: 2100-01-01\n---\n").unwrap();
+        let wide = 3 * y + 16;
+        assert_eq!(build(), stats(1, wide, wide));
+        assert_eq!(range("about/index.html"), "2000–2100");
+        assert_eq!(range("c/new/index.html"), "2100");
+        // the post holding the extreme gone: the range as it was
+        fs::remove_file(&post).unwrap();
+        let shown = 3 * y + 12;
+        assert_eq!(build(), stats(0, shown, shown));
+        assert_eq!(range("about/index.html"), all);
+    }
+}
+
 /// A post naming a file of the media directory: the file is copied, a
 /// node of its own (a write), and nothing else runs for it: 1 read, 10
 /// renders and 11 writes in a blog of 10 and of 1,000 (the image is new
@@ -716,11 +767,19 @@ fn a_change_stops_where_its_value_does() {
     let f = Fixture::new();
     f.open(Trust::Untrusted).unwrap().build().unwrap();
     // the text: that page alone (its record is the same)
-    fs::write(f.site().join("a.md"), "---\ntitle: First\n---\n\nOther words.\n").unwrap();
+    let a = |title: &str, date: &str| {
+        let text = format!("---\ntitle: {title}\n{date}---\n\nOther words.\n");
+        fs::write(f.site().join("a.md"), text).unwrap();
+    };
+    a("First", "date: 2026-12-09\n");
     assert_eq!(f.open(Trust::Untrusted).unwrap().build().unwrap(), stats(1, 1, 1));
     // the title: not the pages linking to it
-    fs::write(f.site().join("a.md"), "---\ntitle: Second\n---\n\nOther words.\n").unwrap();
+    a("Second", "date: 2026-12-09\n");
     assert_eq!(f.open(Trust::Untrusted).unwrap().build().unwrap(), stats(1, 1, 1));
+    // the date, the site's only one: the site's years, shown by the
+    // others (rendered; no footer here, so the same bytes)
+    a("Second", "");
+    assert_eq!(f.open(Trust::Untrusted).unwrap().build().unwrap(), stats(1, 3, 1));
     // a site input: every page, nothing read
     fs::write(f.site().join("parasite.toml"), "[site]\ntitle = \"New\"\n").unwrap();
     assert_eq!(f.open(Trust::Untrusted).unwrap().build().unwrap(), stats(0, 3, 3));
