@@ -1,0 +1,17 @@
+[package]
+name = "para"
+description = "para.site, a static site generator on pandoc: the command"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+parasite.workspace = true
+# for DEP_PANDOC_RPATH in build.rs
+libpandoc-sys.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

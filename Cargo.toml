@@ -1,0 +1,27 @@
+[workspace]
+resolver = "3"
+members = ["parasite", "para"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+# libpandoc-rs's (wasmtime's minimum)
+rust-version = "1.97"
+license = "BSD-3-Clause"
+repository = "https://github.com/ickc/parasite-rs"
+authors = ["Kolen Cheung <christian.kolen@gmail.com>"]
+
+[workspace.dependencies]
+parasite = { path = "parasite" }
+# libpandoc-rs's main (ickc/libpandoc-rs#31, libpandoc 1.17); `wasm` for the
+# directory sandbox, which untrusted sites build in
+libpandoc = { git = "https://github.com/ickc/libpandoc-rs", rev = "16efc7934415c5452ebd755c6604a1a265d20166", features = ["wasm"] }
+# for DEP_PANDOC_RPATH in the build scripts (Cargo passes it only to a
+# package depending on the `links` crate itself)
+libpandoc-sys = { git = "https://github.com/ickc/libpandoc-rs", rev = "16efc7934415c5452ebd755c6604a1a265d20166" }
+# the same panir as libpandoc-rs's
+panir = { git = "https://github.com/ickc/panir", rev = "e79c69b37cd4e7cd4eb49b0c0459d628b2f5f4a5" }
+
+# libpandoc.wasm (60 MB) compiles in about 20 s optimised, minutes not
+[profile.dev.package."*"]
+opt-level = 3
