@@ -48,8 +48,8 @@ pub struct Read {
     /// profile.
     #[serde(default)]
     pub filters: Vec<Filter>,
-    /// A bibliography from the site's root: citeproc runs after the
-    /// filters.
+    /// A bibliography from the site's root: citeproc runs at the render,
+    /// after the read's filters and the profile's.
     pub bibliography: Option<PathBuf>,
     /// Its citation style (default: pandoc's, Chicago author-date).
     pub csl: Option<PathBuf>,
