@@ -1,7 +1,7 @@
 //! Quarto's spellings the sites use, each the smallest transform: a
 //! ```` ```{mermaid} ```` fence (as pandoc's ```` ```mermaid ````), a
-//! mermaid block drawn in the browser (`<pre class="mermaid">`), and
-//! `{{< include FILE >}}` (panclude's `include`).
+//! mermaid block drawn in the browser (`<pre class="mermaid">`), an
+//! image's `fig-alt`, and `{{< include FILE >}}` (panclude's `include`).
 
 use std::borrow::Cow;
 use std::path::Path;
@@ -40,10 +40,12 @@ pub(crate) fn fences(text: &[u8]) -> Cow<'_, [u8]> {
     )
 }
 
-/// Each code block of class `mermaid` as mermaid's script finds it, its
-/// text in a `<pre class="mermaid">` alone (pandoc's writer would put it
-/// in a `<code>`, which mermaid would read as part of the diagram).
-pub(crate) fn mermaid(doc: &mut Document) {
+/// At the render (the `para` theme): each code block of class `mermaid`
+/// as mermaid's script finds it, its text in a `<pre class="mermaid">`
+/// alone (pandoc's writer would put it in a `<code>`, which mermaid would
+/// read as part of the diagram); an image's `fig-alt` its alternative text
+/// (pandoc's writer takes the image's own).
+pub(crate) fn render(doc: &mut Document) {
     struct M;
     impl VisitMut for M {
         fn visit_block(&mut self, x: &mut Block) {
@@ -62,6 +64,15 @@ pub(crate) fn mermaid(doc: &mut Document) {
                 }));
             }
             panir::walk_block(self, x);
+        }
+        fn visit_inline(&mut self, x: &mut Inline) {
+            if let Inline::Image(i) = x
+                && let Some(alt) = i.attr.get("fig-alt").map(String::from)
+            {
+                i.attr.attributes.retain(|a| a.0 != "fig-alt");
+                i.content = vec![Inline::Str(alt.into())];
+            }
+            panir::walk_inline(self, x);
         }
     }
     M.visit_pandoc(doc);
@@ -163,7 +174,7 @@ mod tests {
         )
         .unwrap();
         includes(&mut doc, Path::new("/s/d"));
-        mermaid(&mut doc);
+        render(&mut doc);
         let Block::Div(d) = &doc.blocks[0] else { panic!() };
         assert_eq!(d.attr.get("include"), Some("/s/d/../C.md"));
         let Block::RawBlock(r) = &doc.blocks[1] else {

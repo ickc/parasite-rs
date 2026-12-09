@@ -1423,7 +1423,7 @@ impl Site {
             .ok_or_else(|| Error(format!("{name}: no such profile")))?;
         if self.para() {
             callout::callouts(&mut doc);
-            quarto::mermaid(&mut doc);
+            quarto::render(&mut doc);
         }
         // `toc: true` in its front matter (in `para`, unless `toc: false`):
         // a table of contents, `toc-depth` deep (pandoc's default, 3)
