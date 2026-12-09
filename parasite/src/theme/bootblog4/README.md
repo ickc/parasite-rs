@@ -1,0 +1,15 @@
+# bootblog4
+
+para.site's built-in theme: the look of Nikola's bootblog4 theme (Bootstrap 4),
+as the Python generator (`ickc/parasite`, `src/para/themes/bootblog4`) carries
+it. Embedded in the binary.
+
+- `page.html`: the one pandoc template, for pages and listings alike, from
+  pandoc's `default.html5` (BSD-3-Clause) and Nikola's bootblog4 markup (MIT).
+  The Python theme's `post.html` and `index.html` in one: a listing
+  (`listing` set) shows its posts in bootblog4's index markup.
+- The style sheets, bundled in this order into `assets/css/all-nocdn.css`:
+  - `bootstrap.css`: Bootstrap 4 (MIT);
+  - `rst_base.css`: docutils' base style sheet, by Günter Milde (BSD-2-Clause);
+  - `nikola_rst.css`, `code.css`, `theme.css`, `bootblog.css`: Nikola's (MIT);
+  - `custom.css`: the sites' additions.

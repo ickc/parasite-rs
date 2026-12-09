@@ -8,15 +8,15 @@ use std::process::ExitCode;
 use parasite::{Options, Site, Trust};
 
 const USAGE: &str = "\
-usage: para build [DIR] [--sandbox] [-o OUTPUT]
-       para check [DIR] [--sandbox] [-o OUTPUT]
+usage: para build [DIR] [--sandbox] [-o OUTPUT] [--config FILE]
+       para check [DIR] [--sandbox] [-o OUTPUT] [--config FILE]
        para trust [DIR]
        para untrust [DIR]
 
 DIR is the site directory (default: the working directory). A site is built
 untrusted unless `para trust` recorded it; --sandbox builds it untrusted
 whatever the record says. -o writes the pages there instead of the config's
-output.";
+output; --config reads that file instead of the site's parasite.toml.";
 
 fn main() -> ExitCode {
     match run(std::env::args().skip(1).collect()) {
@@ -31,11 +31,12 @@ fn main() -> ExitCode {
 fn run(args: Vec<String>) -> Result<ExitCode, String> {
     let mut args = args.into_iter();
     let command = args.next().unwrap_or_default();
-    let (mut dir, mut sandbox, mut output) = (None, false, None);
+    let (mut dir, mut sandbox, mut output, mut config) = (None, false, None, None);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--sandbox" => sandbox = true,
             "-o" | "--output" => output = Some(PathBuf::from(args.next().ok_or("-o: no directory given")?)),
+            "--config" => config = Some(PathBuf::from(args.next().ok_or("--config: no file given")?)),
             "-h" | "--help" => {
                 println!("{USAGE}");
                 return Ok(ExitCode::SUCCESS);
@@ -53,6 +54,7 @@ fn run(args: Vec<String>) -> Result<ExitCode, String> {
         let options = Options {
             output: output.clone(),
             cache: None,
+            config: config.clone(),
         };
         let site = Site::open(&dir, trust, options).map_err(|e| e.to_string())?;
         Ok::<_, String>((site, trust))
@@ -60,7 +62,11 @@ fn run(args: Vec<String>) -> Result<ExitCode, String> {
     match command.as_str() {
         "build" => {
             let (mut site, trust) = open()?;
-            let s = site.build().map_err(|e| e.to_string())?;
+            let built = site.build();
+            for w in site.warnings() {
+                eprintln!("para: warning: {w}");
+            }
+            let s = built.map_err(|e| e.to_string())?;
             let mode = format!("{trust:?}").to_lowercase();
             eprintln!(
                 "{mode}: read {}, rendered {}, wrote {}",

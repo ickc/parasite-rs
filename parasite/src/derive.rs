@@ -1,0 +1,360 @@
+//! The derived pages: what crosses pages, from the records alone (DESIGN,
+//! "The graph"). The listings are a front page of the newest posts and
+//! buckets by year; so are a category's and a tag's. The feed carries the
+//! newest posts; the sitemap is a piece a year behind an index.
+
+use std::collections::BTreeMap;
+
+use panir::{Attr, Block, Header, Inline, Link, MetaValue, Target};
+use quick_xml::escape::escape;
+
+use crate::config::SiteConfig;
+use crate::record::relative;
+use crate::{Document, Record};
+
+/// A derived output: a page rendered with the site's template, or bytes.
+pub(crate) enum Derived {
+    Page(Document, String),
+    Bytes(Vec<u8>),
+}
+
+/// The derived outputs of a site, by URL, from its records; and the
+/// warnings (a post without a date is in no listing).
+pub(crate) fn derive<'a>(
+    records: impl Iterator<Item = &'a Record>,
+    site: &SiteConfig,
+    warnings: &mut Vec<String>,
+) -> Vec<(String, Derived)> {
+    let records: Vec<&Record> = records.collect();
+    let mut posts: Vec<&Record> = records.iter().copied().filter(|r| r.listed).collect();
+    let undated = posts.len();
+    posts.retain(|r| year(&r.date).is_some());
+    if posts.len() < undated {
+        warnings.push(format!(
+            "{} posts have no date (YYYY-MM-DD…): in no listing",
+            undated - posts.len()
+        ));
+    }
+    // newest first; posts of a day by URL
+    posts.sort_by(|a, b| b.date.cmp(&a.date).then(a.url.cmp(&b.url)));
+    let k = site.newest;
+    let mut out = Vec::new();
+    if !posts.is_empty() {
+        let older = (posts.len() > k).then(|| "archive/".to_string());
+        out.push(head("", &site.title, &posts, k, older, vec![]));
+        let years = by_year(&posts);
+        let links = years.keys().rev().map(|y| (format!("{y}/"), y.to_string()));
+        out.push(article("archive/", "Archive", vec![list(links)], ""));
+        for (y, posts) in &years {
+            out.push(year_page(&format!("archive/{y}/"), y, posts));
+        }
+        let mut categories: BTreeMap<&str, Vec<&Record>> = BTreeMap::new();
+        let mut tags: BTreeMap<&str, Vec<&Record>> = BTreeMap::new();
+        let mut bad = 0;
+        for p in &posts {
+            if !p.category.is_empty() {
+                categories.entry(&p.category).or_default().push(p);
+            }
+            for t in &p.tags {
+                match segment(t) {
+                    true => tags.entry(t).or_default().push(p),
+                    false => bad += 1,
+                }
+            }
+        }
+        if bad > 0 {
+            warnings.push(format!(
+                "{bad} tags are empty, hold a `/` or start with `.`: left out"
+            ));
+        }
+        for (kind, title, groups) in [("categories", "Categories", categories), ("tags", "Tags", tags)] {
+            let links = groups.keys().map(|g| (format!("{g}/"), g.to_string()));
+            out.push(article(&format!("{kind}/"), title, vec![list(links)], ""));
+            for (g, posts) in groups {
+                out.extend(listing(&format!("{kind}/{g}/"), g, &posts, k));
+            }
+        }
+    }
+    let base = match site.url.ends_with('/') {
+        true => site.url.clone(),
+        false => format!("{}/", site.url),
+    };
+    if site.feed && !posts.is_empty() {
+        out.push((
+            "rss.xml".into(),
+            Derived::Bytes(feed(&posts[..k.min(posts.len())], site, &base)),
+        ));
+    }
+    if site.sitemap {
+        out.extend(sitemap(&records, &base));
+    }
+    out
+}
+
+/// The year of a date `YYYY-MM-DD…` (or `YYYY`).
+pub(crate) fn year(date: &str) -> Option<&str> {
+    let y = date.get(..4)?;
+    let ok = y.bytes().all(|b| b.is_ascii_digit()) && (date.len() == 4 || date[4..].starts_with('-'));
+    ok.then_some(y)
+}
+
+/// The years from the first to the last of `dates`: `2021`, `2021–2022`.
+pub(crate) fn years<'a>(dates: impl Iterator<Item = &'a str>) -> String {
+    let ys: Vec<&str> = dates.filter_map(year).collect();
+    match (ys.iter().min(), ys.iter().max()) {
+        (Some(a), Some(b)) if a != b => format!("{a}–{b}"),
+        (Some(a), _) => a.to_string(),
+        _ => String::new(),
+    }
+}
+
+/// A name that is one URL segment of its own.
+pub(crate) fn segment(name: &str) -> bool {
+    !name.is_empty() && !name.starts_with('.') && !name.contains(['/', '\\'])
+}
+
+fn by_year<'a>(posts: &[&'a Record]) -> BTreeMap<&'a str, Vec<&'a Record>> {
+    let mut years: BTreeMap<&str, Vec<&Record>> = BTreeMap::new();
+    for p in posts {
+        years
+            .entry(year(&p.date).unwrap_or_default())
+            .or_default()
+            .push(p);
+    }
+    years
+}
+
+/// A category's or a tag's pages: its newest `k` posts, and when it has
+/// more, links to a page a year (and those pages).
+fn listing(url: &str, title: &str, posts: &[&Record], k: usize) -> Vec<(String, Derived)> {
+    if posts.len() <= k {
+        return vec![head(url, title, posts, k, None, vec![])];
+    }
+    let years = by_year(posts);
+    let links = years.keys().rev().map(|y| (format!("{y}/"), y.to_string()));
+    let mut out = vec![head(url, title, posts, k, None, vec![list(links)])];
+    for (y, posts) in &years {
+        out.push(year_page(&format!("{url}{y}/"), &format!("{title}, {y}"), posts));
+    }
+    out
+}
+
+fn s(x: &str) -> MetaValue {
+    MetaValue::MetaString(x.into())
+}
+
+/// A listing's front page: its newest `k` posts in the theme's listing
+/// markup, then `body`.
+fn head(
+    url: &str,
+    title: &str,
+    posts: &[&Record],
+    k: usize,
+    older: Option<String>,
+    body: Vec<Block>,
+) -> (String, Derived) {
+    let shown = &posts[..k.min(posts.len())];
+    let item = |r: &&Record| {
+        let mut m = BTreeMap::new();
+        for (key, v) in [
+            ("url", relative(url, &r.url)),
+            ("title", r.title.clone()),
+            ("date", r.date.clone()),
+            ("author", r.author.clone()),
+            ("description", r.description.clone()),
+        ] {
+            if !v.is_empty() {
+                m.insert(key.into(), s(&v));
+            }
+        }
+        MetaValue::MetaMap(m)
+    };
+    let mut doc = Document::default();
+    doc.meta.insert(
+        "pagetitle".into(),
+        s(if title.is_empty() { "Home" } else { title }),
+    );
+    doc.meta.insert("listing".into(), MetaValue::MetaBool(true));
+    doc.meta.insert(
+        "index".into(),
+        MetaValue::MetaList(shown.iter().map(item).collect()),
+    );
+    if let Some(o) = older {
+        doc.meta.insert("older-url".into(), s(&relative(url, &o)));
+    }
+    doc.blocks = body;
+    let ys = years(shown.iter().map(|r| r.date.as_str()));
+    (url.into(), Derived::Page(doc, ys))
+}
+
+/// A page of the theme's article markup, titled.
+fn article(url: &str, title: &str, blocks: Vec<Block>, years: &str) -> (String, Derived) {
+    let mut doc = Document::default();
+    doc.meta.insert("title".into(), s(title));
+    doc.blocks = blocks;
+    (url.into(), Derived::Page(doc, years.into()))
+}
+
+/// A year's posts, newest first, under their months.
+fn year_page(url: &str, title: &str, posts: &[&Record]) -> (String, Derived) {
+    let mut blocks = Vec::new();
+    let mut month = None;
+    let mut items = Vec::new();
+    for p in posts {
+        let m = p.date.get(5..7).and_then(|m| m.parse::<usize>().ok());
+        if m != month && !items.is_empty() {
+            blocks.extend(month_list(url, month, std::mem::take(&mut items)));
+        }
+        month = m;
+        let title = if p.title.is_empty() { &p.url } else { &p.title };
+        items.push((p.url.clone(), format!("{} — {title}", p.date)));
+    }
+    blocks.extend(month_list(url, month, items));
+    article(url, title, blocks, year(&posts[0].date).unwrap_or_default())
+}
+
+const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+
+fn month_name(m: usize) -> Option<&'static str> {
+    MONTHS.get(m.checked_sub(1)?).copied()
+}
+
+/// A month's heading (none for a date without one) and the list of its
+/// posts, `(url, text)`, on the page at `url`.
+fn month_list(url: &str, month: Option<usize>, items: Vec<(String, String)>) -> Vec<Block> {
+    let heading = month.and_then(month_name).map(|m| {
+        let content = vec![Inline::Str(m.into())];
+        Block::Header(Box::new(Header {
+            level: 2,
+            attr: Attr::default(),
+            content,
+        }))
+    });
+    let items = items.into_iter().map(|(to, text)| (relative(url, &to), text));
+    heading.into_iter().chain([list(items)]).collect()
+}
+
+/// A bullet list of links, each `(url, text)`.
+fn list(items: impl Iterator<Item = (String, String)>) -> Block {
+    let item = |(url, text): (String, String)| {
+        let link = Link {
+            attr: Attr::default(),
+            content: vec![Inline::Str(text.into())],
+            target: Target {
+                url: url.into(),
+                title: "".into(),
+            },
+        };
+        vec![Block::Plain(vec![Inline::Link(Box::new(link))])]
+    };
+    Block::BulletList(items.map(item).collect())
+}
+
+/// RSS 2.0 of `posts`: title, link, date and description, from the
+/// records.
+fn feed(posts: &[&Record], site: &SiteConfig, base: &str) -> Vec<u8> {
+    let description = if site.description.is_empty() {
+        &site.title
+    } else {
+        &site.description
+    };
+    let mut x =
+        String::from("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<rss version=\"2.0\">\n<channel>\n");
+    x += &format!(
+        "<title>{}</title>\n<link>{}</link>\n<description>{}</description>\n<language>{}</language>\n",
+        escape(&site.title),
+        escape(base),
+        escape(description),
+        escape(&site.lang)
+    );
+    for p in posts {
+        let link = escape(format!("{base}{}", p.url)).into_owned();
+        x += &format!(
+            "<item>\n<title>{}</title>\n<link>{link}</link>\n<guid>{link}</guid>\n",
+            escape(&p.title)
+        );
+        if let Some(d) = rfc822(&p.date) {
+            x += &format!("<pubDate>{d}</pubDate>\n");
+        }
+        if !p.description.is_empty() {
+            x += &format!("<description>{}</description>\n", escape(&p.description));
+        }
+        x += "</item>\n";
+    }
+    x += "</channel>\n</rss>\n";
+    x.into_bytes()
+}
+
+/// `YYYY-MM-DD…` as RFC 822 wants it, at midnight UTC.
+fn rfc822(date: &str) -> Option<String> {
+    let (y, m, d) = (year(date)?, date.get(5..7)?, date.get(8..10)?);
+    let month = month_name(m.parse().ok()?)?.get(..3)?;
+    d.parse::<u8>().ok()?;
+    Some(format!("{d} {month} {y} 00:00:00 +0000"))
+}
+
+/// The sitemap: a piece a year (by the pages' own dates; `undated` for
+/// the rest) behind an index, so that one more page changes one piece.
+fn sitemap(records: &[&Record], base: &str) -> Vec<(String, Derived)> {
+    let mut pieces: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for r in records {
+        pieces
+            .entry(year(&r.date).unwrap_or("undated"))
+            .or_default()
+            .push(&r.url);
+    }
+    let mut out = Vec::new();
+    let mut index = String::from(
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<sitemapindex xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n",
+    );
+    for (piece, mut urls) in pieces {
+        urls.sort();
+        let name = format!("sitemap-{piece}.xml");
+        index += &format!(
+            "<sitemap><loc>{}</loc></sitemap>\n",
+            escape(format!("{base}{name}"))
+        );
+        let mut x = String::from(
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n",
+        );
+        for u in urls {
+            x += &format!("<url><loc>{}</loc></url>\n", escape(format!("{base}{u}")));
+        }
+        x += "</urlset>\n";
+        out.push((name, Derived::Bytes(x.into_bytes())));
+    }
+    index += "</sitemapindex>\n";
+    out.push(("sitemapindex.xml".into(), Derived::Bytes(index.into_bytes())));
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dates() {
+        assert_eq!(year("2021-07-28"), Some("2021"));
+        assert_eq!(year("2021"), Some("2021"));
+        assert_eq!(year("July 2021"), None);
+        assert_eq!(years(["2022-01-01", "2021-07-28", ""].into_iter()), "2021–2022");
+        assert_eq!(
+            rfc822("2021-07-28").as_deref(),
+            Some("28 Jul 2021 00:00:00 +0000")
+        );
+        assert!(!segment("../x") && !segment("") && segment("site-07"));
+    }
+}

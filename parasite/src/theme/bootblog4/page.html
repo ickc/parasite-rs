@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="$lang$" xml:lang="$lang$">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+$for(author-meta)$
+  <meta name="author" content="$author-meta$" />
+$endfor$
+$if(date-meta)$
+  <meta name="dcterms.date" content="$date-meta$" />
+$endif$
+$if(description-meta)$
+  <meta name="description" content="$description-meta$" />
+$endif$
+  <title>$pagetitle$$if(listing)$$elseif(site-title)$ | $site-title$$endif$</title>
+  <style>
+    $styles.html()$
+  </style>
+  <link rel="stylesheet" href="${root}assets/css/all-nocdn.css" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Playfair+Display:700,900" />
+$if(feed)$
+  <link rel="alternate" type="application/rss+xml" title="RSS" href="${root}rss.xml" />
+$endif$
+$if(math)$
+  $math$
+$endif$
+$if(header-includes)$
+  $header-includes$
+$endif$
+</head>
+<body>
+<a href="#content" class="sr-only sr-only-focusable">Skip to main content</a>
+<div class="container">
+  <header class="blog-header py-3">
+    <div class="row nbb-header align-items-center">
+      <div class="col-md-3 col-xs-2 col-sm-2" style="width: auto;">
+        <button class="navbar-toggler navbar-light bg-light nbb-navbar-toggler" type="button" data-toggle="collapse" data-target=".bs-nav-collapsible" aria-controls="bs-navbar" aria-expanded="false" aria-label="Toggle navigation">
+          <span class="navbar-toggler-icon"></span>
+        </button>
+      </div>
+      $if(site-title)$
+      <div class="col-md-6 col-xs-10 col-sm-10 bootblog4-brand" style="width: auto;">
+        <a class="navbar-brand blog-header-logo text-dark" href="$root$"><span id="blog-title">$site-title$</span></a>
+      </div>
+      $endif$
+    </div>
+  </header>
+  $if(nav)$
+  <nav class="navbar navbar-expand-md navbar-light bg-white static-top">
+    <div class="collapse navbar-collapse bs-nav-collapsible" id="bs-navbar">
+      <ul class="navbar-nav nav-fill d-flex w-100">
+      $for(nav)$
+      $if(nav.menu)$
+        <li class="nav-item dropdown"><a href="#" class="nav-link dropdown-toggle" data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">$nav.text$</a>
+          <ul class="dropdown-menu">
+          $for(nav.menu)$
+            <li class="dropdown-item"><a href="$it.href$" class="dropdown-item">$it.text$</a></li>
+          $endfor$
+          </ul>
+        </li>
+      $else$
+        <li class="nav-item"><a href="$nav.href$" class="nav-link">$nav.text$</a></li>
+      $endif$
+      $endfor$
+      </ul>
+    </div>
+  </nav>
+  $endif$
+</div>
+
+<div class="container" id="content" role="main">
+  <div class="body-content">
+    <div class="row">
+      <div class="col-md-8 blog-main">
+$if(listing)$
+        $for(index)$
+        <div class="postindex">
+          <article class="h-entry post-text" itemscope="itemscope" itemtype="http://schema.org/Article">
+            <header>
+              <h1 class="p-name entry-title"><a href="$index.url$" class="u-url">$index.title$</a></h1>
+              <div class="metadata">
+                $if(index.author)$
+                <p class="byline author vcard"><span class="byline-name fn" itemprop="author">$index.author$</span></p>
+                $endif$
+                <p class="dateline"><a href="$index.url$" rel="bookmark"><time class="published dt-published" datetime="$index.date$" itemprop="datePublished" title="$index.date$">$index.date$</time></a></p>
+              </div>
+            </header>
+            <div class="p-summary entry-summary">
+              $if(index.description)$<p>$index.description$</p>$endif$
+              <p class="more"><a href="$index.url$">Read more…</a></p>
+            </div>
+          </article>
+        </div>
+        $endfor$
+        $if(older-url)$
+        <nav aria-label="Page navigation">
+          <ul class="pager">
+            <li class="next"><a href="$older-url$" rel="next">Older posts</a></li>
+          </ul>
+        </nav>
+        $endif$
+        $body$
+$else$
+        <article class="post-text h-entry hentry postpage" itemscope="itemscope" itemtype="http://schema.org/Article">
+          <header>
+            $if(title)$
+            <h1 class="p-name entry-title" itemprop="headline name"><a href="." class="u-url">$title$</a></h1>
+            $endif$
+            $if(subtitle)$
+            <p class="subtitle">$subtitle$</p>
+            $endif$
+            $if(description)$
+            <p class="description p-summary">$description$</p>
+            $endif$
+            <div class="metadata">
+              $for(author)$
+              <p class="byline author vcard p-author h-card"><span class="byline-name fn p-name" itemprop="author">$author$</span></p>
+              $endfor$
+              $if(date)$
+              <p class="dateline"><a href="." rel="bookmark"><time class="published dt-published" datetime="$date$" itemprop="datePublished" title="$date$">$date$</time></a></p>
+              $endif$
+            </div>
+          </header>
+          <div class="e-content entry-content" itemprop="articleBody text">
+            $if(toc)$
+            <nav id="TOC" role="doc-toc">
+              $table-of-contents$
+            </nav>
+            $endif$
+            $body$
+          </div>
+          $if(tag-links)$
+          <aside class="postpromonav">
+            <nav>
+              <ul itemprop="keywords" class="tags">
+                $for(tag-links)$
+                <li><a class="tag p-category" href="$tag-links.href$" rel="tag">$tag-links.name$</a></li>
+                $endfor$
+              </ul>
+            </nav>
+          </aside>
+          $endif$
+        </article>
+$endif$
+      </div>
+      <aside class="col-md-4 blog-sidebar">
+        <div class="js-toc is-position-fixed"></div>
+      </aside>
+    </div>
+    $if(footer)$
+    <footer id="footer">
+      $footer$
+    </footer>
+    $endif$
+  </div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/jquery@3/dist/jquery.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@4/dist/js/bootstrap.bundle.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/tocbot@4/dist/tocbot.min.js"></script>
+<script>
+  tocbot.init({
+    tocSelector: '.js-toc',
+    contentSelector: '.entry-content',
+    headingSelector: 'h1, h2, h3, h4, h5, h6',
+    collapseDepth: 1,
+  });
+</script>
+</body>
+</html>
