@@ -47,7 +47,7 @@ $endif$
       </div>
       $if(site-title)$
       <div class="col-md-6 col-xs-10 col-sm-10 bootblog4-brand" style="width: auto;">
-        <a class="navbar-brand blog-header-logo text-dark" href="$root$"><span id="blog-title">$site-title$</span></a>
+        <a class="navbar-brand blog-header-logo text-dark" href="$root$">$if(logo)$<img alt="$site-title$" class="d-inline-block align-top" id="logo" src="${root}$logo$" />$else$<span id="blog-title">$site-title$</span>$endif$</a>
       </div>
       $endif$
     </div>
@@ -175,5 +175,8 @@ $endif$
     collapseDepth: 1,
   });
 </script>
+$if(include-after)$
+$include-after$
+$endif$
 </body>
 </html>

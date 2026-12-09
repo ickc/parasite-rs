@@ -67,9 +67,9 @@ pub struct Reader {
     pub format: String,
     /// Run on the document read, in order.
     pub filters: Vec<Filter>,
-    /// citeproc runs after the filters, with this bibliography and style.
-    pub bibliography: Option<PathBuf>,
-    pub csl: Option<PathBuf>,
+    /// pandoc's `--default-image-extension` and `--ipynb-output`.
+    pub default_image_extension: Option<String>,
+    pub ipynb_output: Option<String>,
 }
 
 /// How a document is written.
@@ -83,6 +83,11 @@ pub struct Writer {
     pub variables: BTreeMap<String, String>,
     /// Run on the document before it is written, in order.
     pub filters: Vec<Filter>,
+    /// A table of contents, this deep (pandoc's `--toc-depth`).
+    pub toc: Option<u8>,
+    /// citeproc runs after the filters, with this bibliography and style.
+    pub bibliography: Option<PathBuf>,
+    pub csl: Option<PathBuf>,
 }
 
 pub trait Engine: Send + Sync {
@@ -177,21 +182,44 @@ fn external<'a>(_: &Path, _: &Path) -> Result<libpandoc::Filter<'a>> {
     Err(Error(programs(Trust::Trusted).unwrap_err().into()))
 }
 
+/// A PDF as SVG, by the program pdf2svg (installed, so trusted): what a
+/// page shows of a PDF image, as browsers show no PDF in `<img>`. Only
+/// where [`programs`] allows.
+#[cfg(feature = "subprocess")]
+pub(crate) fn pdf2svg(pdf: &Path, svg: &Path) -> Result<()> {
+    let out = std::process::Command::new("pdf2svg")
+        .arg(pdf)
+        .arg(svg)
+        .output()
+        .map_err(|e| Error(format!("pdf2svg: {e}")))?;
+    match out.status.success() {
+        true => Ok(()),
+        false => Err(Error(format!("pdf2svg {}: {}", pdf.display(), out.status))),
+    }
+}
+
+#[cfg(not(feature = "subprocess"))]
+pub(crate) fn pdf2svg(_: &Path, _: &Path) -> Result<()> {
+    Err(Error(programs(Trust::Trusted).unwrap_err().into()))
+}
+
 impl Engine for Libpandoc {
     fn read(&self, source: &[u8], from: &Reader, trust: Trust) -> Result<Document> {
         let mut options = json!({"from": from.format, "to": "json"});
-        if let Some(b) = &from.bibliography {
-            options["bibliography"] = json!([b]);
+        if let Some(e) = &from.default_image_extension {
+            options["default-image-extension"] = json!(e);
         }
-        if let Some(c) = &from.csl {
-            options["csl"] = json!(c);
+        if let Some(o) = &from.ipynb_output {
+            // (pandoc's options as JSON name it by its constructor)
+            let (first, rest) = o.split_at(o.len().min(1));
+            options["ipynb-output"] = json!(format!("IpynbOutput{}{rest}", first.to_uppercase()));
         }
         let json = self.pandoc(options, source, &from.filters, trust)?;
         panir::from_slice(&json).map_err(|e| Error(e.to_string()))
     }
 
     fn write(&self, doc: &Document, to: &Writer, trust: Trust) -> Result<Vec<u8>> {
-        let options = json!({
+        let mut options = json!({
             "from": "json",
             "to": to.format,
             "standalone": true,
@@ -201,6 +229,16 @@ impl Engine for Libpandoc {
             "template": to.template,
             "variables": to.variables,
         });
+        if let Some(b) = &to.bibliography {
+            options["bibliography"] = json!([b]);
+        }
+        if let Some(c) = &to.csl {
+            options["csl"] = json!(c);
+        }
+        if let Some(depth) = to.toc {
+            options["table-of-contents"] = json!(true);
+            options["toc-depth"] = json!(depth);
+        }
         self.pandoc(options, panir::to_string(doc).as_bytes(), &to.filters, trust)
     }
 

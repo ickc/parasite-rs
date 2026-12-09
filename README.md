@@ -2,8 +2,10 @@
 
 para.site in Rust: a static site generator on libpandoc. See `DESIGN.md`.
 
-M2 (profiles: pages and slides; content per profile; wasm, Lua and
-external filters; citeproc; maths by MathJax) is built on M1 (a blog on the
+M3a (collections by extension, `{stem}.html` pages, media copied by
+reference, notebooks, drafts, a few fields the bootblog4 sites use) is built
+on M2 (profiles: pages and slides; content per profile; wasm, Lua and
+external filters; citeproc; maths by MathJax) and M1 (a blog on the
 built-in bootblog4 theme). The Python generator
 is `ickc/parasite`.
 

@@ -202,6 +202,170 @@ fn one_more_post_costs_the_same() {
     assert!(two.iter().all(|c| *c == stats(1, 10, 10)), "{two:?}");
 }
 
+/// A post naming a file of the media directory: the file is copied, a
+/// node of its own (a write), and nothing else runs for it: 1 read, 9
+/// renders and 10 writes in a blog of 10 and of 1,000 (the image is new
+/// with the post).
+#[test]
+fn one_more_post_naming_an_image_costs_the_same() {
+    let mut counts = Vec::new();
+    for n in [10, 1000] {
+        let f = Fixture::blog(n);
+        let config = fs::read_to_string(f.site().join("parasite.toml")).unwrap();
+        fs::write(
+            f.site().join("parasite.toml"),
+            format!("{config}\n[media]\nmedia = \"media\"\n"),
+        )
+        .unwrap();
+        fs::create_dir(f.site().join("media")).unwrap();
+        f.open(Trust::Untrusted).unwrap().build().unwrap();
+        f.post(n);
+        let post = f.site().join(format!("posts/c/p{n}.md"));
+        let text = fs::read_to_string(&post).unwrap();
+        fs::write(&post, format!("{text}\n![x](../../media/{n}.png)\n")).unwrap();
+        fs::write(f.site().join(format!("media/{n}.png")), "PNG").unwrap();
+        counts.push(f.open(Trust::Untrusted).unwrap().build().unwrap());
+        let page = f.out(&format!("c/p{n}/index.html"));
+        assert!(page.contains(&format!(r#"src="../../media/{n}.png""#)), "{page}");
+        assert_eq!(f.out(&format!("media/{n}.png")), "PNG");
+    }
+    eprintln!("one more post naming an image: {counts:?}");
+    assert!(counts.iter().all(|c| *c == stats(1, 9, 10)), "{counts:?}");
+}
+
+/// A notebook (pannb's transform built in, its image beside its page),
+/// media by reference, a draft, and the small fields: toc, logo,
+/// include-after, copyright, .nojekyll, MathJax's macros-file.
+#[test]
+fn notebooks_media_and_drafts() {
+    let f = Fixture::blog(1);
+    let site = f.site();
+    let config = fs::read_to_string(site.join("parasite.toml"))
+        .unwrap()
+        .replace(
+            "dir = \"posts\"\nlisted = true",
+            "dir = \"posts\"\nlisted = true\next = [\".md\", \".ipynb\"]",
+        )
+        .replace(
+            "[site]\n",
+            "[site]\ncopyright = \"(c) {years}\"\nlogo = \"logo.svg\"\nnojekyll = true\n",
+        );
+    let config = format!(
+        "{config}\n[media]\nmedia = \"media\"\nmedia_html = \"media\"\n\n[read.ipynb]\noutput = \"all\"\n\n[mathjax]\nmacros-file = \"macros.json\"\n\n[profiles.html]\ninclude-after = '<script src=\"https://example.org/a.js\"></script>'\n"
+    );
+    fs::write(site.join("parasite.toml"), config).unwrap();
+    fs::write(site.join("macros.json"), r#"{"R": "{\\mathbb{R}}"}"#).unwrap();
+    for d in ["media", "media_html", "img"] {
+        fs::create_dir(site.join(d)).unwrap();
+    }
+    fs::write(site.join("media/a.png"), "A").unwrap();
+    fs::write(site.join("media_html/b.html"), "<p>B</p>").unwrap();
+    fs::write(site.join("media/unused.png"), "U").unwrap();
+    fs::write(site.join("img/c.png"), "C").unwrap();
+    fs::write(
+        site.join("posts/c/m.md"),
+        "---\ntitle: M\ndate: 2000-02-01\ntoc: true\n---\n\n# One\n\n![a](../../media/a.png) ![a](/media/a.png) [b](../../media/b.html) ![c](../../img/c.png)\n\n<video src=\"media/a.png\"></video>\n",
+    )
+    .unwrap();
+    fs::write(
+        site.join("posts/c/d.md"),
+        "---\ntitle: D\ndate: 2000-03-01\ndraft: true\n---\n",
+    )
+    .unwrap();
+    let png =
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+    let nb = serde_json::json!({
+        "nbformat": 4, "nbformat_minor": 5, "metadata": {},
+        "cells": [
+            {"cell_type": "raw", "metadata": {}, "source": "---\ntitle: Notebook\ndate: 2000-04-01\n---"},
+            {"cell_type": "code", "execution_count": 1, "metadata": {}, "source": "print(1)", "outputs": [
+                {"output_type": "execute_result", "execution_count": 1, "metadata": {},
+                 "data": {"text/html": "<table><tr><td>cellvalue</td></tr></table>", "text/plain": "x"}},
+                {"output_type": "display_data", "metadata": {}, "data": {"image/png": png, "text/plain": "fig"}}
+            ]}
+        ]
+    });
+    fs::write(site.join("posts/c/nb.ipynb"), nb.to_string()).unwrap();
+
+    let mut site = f.open(Trust::Untrusted).unwrap();
+    site.build().unwrap();
+    assert_eq!(site.check().unwrap(), vec![]);
+    assert!(
+        site.warnings().contains(&"1 drafts: not built".to_string()),
+        "{:?}",
+        site.warnings()
+    );
+    let out = f.site().join("output");
+    assert!(!out.join("c/d").exists());
+    assert!(!f.out("index.html").contains(">D<"));
+    // media: by reference, from the page; an image elsewhere, by its hash
+    assert_eq!(f.out("media/a.png"), "A");
+    assert_eq!(f.out("media/b.html"), "<p>B</p>");
+    assert!(!out.join("media/unused.png").exists());
+    let m = f.out("c/m/index.html");
+    assert!(
+        m.contains(r#"src="../../media/a.png""#) && m.contains(r#"href="../../media/b.html""#),
+        "{m}"
+    );
+    let c = format!("{}.png", "32096c2e0eff33d844ee6d675407ace18289357d");
+    assert!(m.contains(&format!(r#"src="{c}""#)), "{m}");
+    assert_eq!(f.out(&format!("c/m/{c}")), "C");
+    assert!(m.contains(r#"id="TOC""#), "{m}");
+    assert!(
+        m.contains(r#"<img alt="A blog" class="d-inline-block align-top" id="logo" src="../../logo.svg" />"#),
+        "{m}"
+    );
+    assert!(
+        m.contains(r#"<script src="https://example.org/a.js"></script>"#),
+        "{m}"
+    );
+    // the notebook: jupytext's front matter, the result read as HTML, the
+    // code dropped, the image beside the page
+    let nb = f.out("c/nb/index.html");
+    assert!(nb.contains("<title>Notebook | A blog</title>"), "{nb}");
+    assert!(
+        nb.contains("<td>cellvalue</td>") && !nb.contains("print(1)"),
+        "{nb}"
+    );
+    let img = fs::read_dir(out.join("c/nb")).unwrap().filter_map(|e| {
+        let n = e.unwrap().file_name().into_string().unwrap();
+        n.ends_with(".png").then_some(n)
+    });
+    let img: Vec<String> = img.collect();
+    assert_eq!(img.len(), 1, "{img:?}");
+    assert!(nb.contains(&format!(r#"src="{}""#, img[0])), "{nb}");
+    assert!(f.out("rss.xml").contains("<copyright>(c) 2000</copyright>"));
+    assert!(
+        f.out("assets/js/mathjax-config.js")
+            .contains(r#""R": "{\\mathbb{R}}""#)
+    );
+    assert!(out.join(".nojekyll").is_file());
+    // nothing changed: nothing runs, nothing is copied again
+    assert_eq!(
+        f.open(Trust::Untrusted).unwrap().build().unwrap(),
+        Stats::default()
+    );
+}
+
+/// A profile whose pages are files, `{stem}.html` (site-05).
+#[test]
+fn pages_at_stem_html() {
+    let f = Fixture::blog(2);
+    let config = fs::read_to_string(f.site().join("parasite.toml")).unwrap();
+    fs::write(
+        f.site().join("parasite.toml"),
+        format!("{config}\n[profiles.html]\nfile = \"{{stem}}.html\"\n"),
+    )
+    .unwrap();
+    let mut site = f.open(Trust::Untrusted).unwrap();
+    site.build().unwrap();
+    assert_eq!(site.check().unwrap(), vec![]);
+    let p1 = f.out("c/p1.html");
+    assert!(p1.contains(r#"href="../c/p0.html""#), "{p1}");
+    assert!(f.site().join("output/about.html").is_file());
+    assert!(f.out("index.html").contains(r#"href="c/p1.html""#));
+}
+
 #[test]
 fn a_blog() {
     let f = Fixture::blog(12);
