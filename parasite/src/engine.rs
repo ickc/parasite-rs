@@ -67,9 +67,6 @@ pub struct Reader {
     pub format: String,
     /// Run on the document read, in order.
     pub filters: Vec<Filter>,
-    /// citeproc runs after the filters, with this bibliography and style.
-    pub bibliography: Option<PathBuf>,
-    pub csl: Option<PathBuf>,
     /// pandoc's `--default-image-extension` and `--ipynb-output`.
     pub default_image_extension: Option<String>,
     pub ipynb_output: Option<String>,
@@ -88,6 +85,9 @@ pub struct Writer {
     pub filters: Vec<Filter>,
     /// A table of contents, this deep (pandoc's `--toc-depth`).
     pub toc: Option<u8>,
+    /// citeproc runs after the filters, with this bibliography and style.
+    pub bibliography: Option<PathBuf>,
+    pub csl: Option<PathBuf>,
 }
 
 pub trait Engine: Send + Sync {
@@ -206,17 +206,13 @@ pub(crate) fn pdf2svg(_: &Path, _: &Path) -> Result<()> {
 impl Engine for Libpandoc {
     fn read(&self, source: &[u8], from: &Reader, trust: Trust) -> Result<Document> {
         let mut options = json!({"from": from.format, "to": "json"});
-        if let Some(b) = &from.bibliography {
-            options["bibliography"] = json!([b]);
-        }
-        if let Some(c) = &from.csl {
-            options["csl"] = json!(c);
-        }
         if let Some(e) = &from.default_image_extension {
             options["default-image-extension"] = json!(e);
         }
         if let Some(o) = &from.ipynb_output {
-            options["ipynb-output"] = json!(o);
+            // (pandoc's options as JSON name it by its constructor)
+            let (first, rest) = o.split_at(o.len().min(1));
+            options["ipynb-output"] = json!(format!("IpynbOutput{}{rest}", first.to_uppercase()));
         }
         let json = self.pandoc(options, source, &from.filters, trust)?;
         panir::from_slice(&json).map_err(|e| Error(e.to_string()))
@@ -233,6 +229,12 @@ impl Engine for Libpandoc {
             "template": to.template,
             "variables": to.variables,
         });
+        if let Some(b) = &to.bibliography {
+            options["bibliography"] = json!([b]);
+        }
+        if let Some(c) = &to.csl {
+            options["csl"] = json!(c);
+        }
         if let Some(depth) = to.toc {
             options["table-of-contents"] = json!(true);
             options["toc-depth"] = json!(depth);

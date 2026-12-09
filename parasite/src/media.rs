@@ -16,8 +16,9 @@ pub(crate) type Dir<'a> = (&'a str, &'a str, bool);
 
 /// The files `doc`, read from `source`, names (DESIGN, "Media"): as
 /// written → (where in the output, the site's file copied there by
-/// reference or `""`). A URL is resolved from the source's directory,
-/// else from the site's root (`/x`: from the root only). A file in a
+/// reference or `""`). A URL (percent-decoded) is resolved from the
+/// source's directory, else from the site's root, else from the page's
+/// directory in the output, `page` (`/x`: from the root only). A file in a
 /// directory of `dirs` is at its place there; a file named by its place
 /// in the output of a `[media]` directory is found in that directory; an
 /// image elsewhere is given to `own` (its bytes and extension), whose
@@ -26,6 +27,7 @@ pub(crate) type Dir<'a> = (&'a str, &'a str, bool);
 pub(crate) fn find(
     doc: &mut Document,
     source: &str,
+    page: &str,
     root: &Path,
     trust: Trust,
     dirs: &[Dir],
@@ -35,15 +37,18 @@ pub(crate) fn find(
     let mut files = BTreeMap::new();
     let mut renamed = BTreeMap::new();
     for (url, image) in named(doc) {
-        let Some(path) = local(&url) else { continue };
+        let Some(path) = local(&url).map(decode) else {
+            continue;
+        };
         if path.ends_with(".md") || files.contains_key(&url) || renamed.contains_key(&url) {
             continue;
         }
         let candidates = match path.strip_prefix('/') {
             Some(p) => vec![normal("", p)],
             None => vec![
-                normal(source.rsplit_once('/').map_or("", |s| s.0), path),
-                normal("", path),
+                normal(source.rsplit_once('/').map_or("", |s| s.0), &path),
+                normal("", &path),
+                normal(page, &path),
             ],
         };
         'found: for c in candidates.into_iter().flatten() {
@@ -145,6 +150,27 @@ pub(crate) fn local(url: &str) -> Option<&str> {
     (!path.is_empty() && !scheme && !path.starts_with("//")).then_some(path)
 }
 
+/// `%XX` decoded (as pandoc's reader encodes `>` in `a->b.svg`).
+pub(crate) fn decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let hex = s.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok());
+        match (b[i], hex) {
+            (b'%', Some(x)) => {
+                out.push(x);
+                i += 3;
+            }
+            (c, _) => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|_| s.into())
+}
+
 /// `path` from the directory `dir` (both from the site's root), `.` and
 /// `..` resolved; none if it leaves the root.
 fn normal(dir: &str, path: &str) -> Option<String> {
@@ -194,6 +220,7 @@ mod tests {
         assert_eq!(normal("posts", "../../x.png"), None);
         assert_eq!(under("media/a/b.png", "media"), Some("a/b.png"));
         assert_eq!(under("media_html/a", "media"), None);
+        assert_eq!(decode("a-%3Eb%C3%B7.svg%"), "a->b÷.svg%");
         let mut n = Named(vec![]);
         n.raw(r#"<video data-src="no" src="media/v.mp4"></video><a href="m.html">"#);
         assert_eq!(n.0, [("media/v.mp4".into(), true), ("m.html".into(), false)]);

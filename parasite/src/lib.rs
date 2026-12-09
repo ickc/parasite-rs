@@ -153,6 +153,9 @@ pub struct Site {
     /// The built-in theme (its style sheets are written), or the site's.
     builtin: bool,
     reader: Reader,
+    /// citeproc's bibliography and style: it runs at the render, after the
+    /// profile's filters.
+    citeproc: [Option<PathBuf>; 2],
     profiles: BTreeMap<String, Profile>,
     /// What opening left out, and why: the first warnings of each build.
     left_out: Vec<String>,
@@ -236,11 +239,9 @@ impl Site {
         let read = &config.read;
         let mut filters =
             |fs: &[Filter], whose: &str| runnable(fs, whose, &root, trust, &mut left_out, &mut code);
-        let mut reader = Reader {
+        let reader = Reader {
             format: FROM.into(),
             filters: filters(&read.filters, "read")?,
-            bibliography: None,
-            csl: None,
             default_image_extension: read.default_image_extension.clone(),
             ipynb_output: read.ipynb.output.clone(),
         };
@@ -276,10 +277,8 @@ impl Site {
             left_out.push(format!("profile `{name}`: PDF: {why}: skipped"));
         }
         // citeproc's files, read inside the site when untrusted
-        for (field, path) in [
-            (&mut reader.bibliography, &read.bibliography),
-            (&mut reader.csl, &read.csl),
-        ] {
+        let mut citeproc = [None, None];
+        for (field, path) in citeproc.iter_mut().zip([&read.bibliography, &read.csl]) {
             if let Some(p) = path {
                 let real = confined(&root, &root.join(p), trust)?;
                 code.push(fs::read(&real).map_err(io(&real))?);
@@ -337,6 +336,7 @@ impl Site {
         Ok(Site {
             skip,
             reader,
+            citeproc,
             profiles,
             left_out,
             builtin: config.site.theme.is_none(),
@@ -761,8 +761,6 @@ impl Site {
                 let reader = Reader {
                     format: from.into(),
                     filters: vec![],
-                    bibliography: None,
-                    csl: None,
                     default_image_extension: None,
                     ipynb_output: None,
                 };
@@ -793,9 +791,14 @@ impl Site {
                 .map(|d| (d.0.as_str(), d.1.as_str(), false)),
         )
         .collect();
-        let files = media::find(&mut doc, path, &self.root, self.trust, &dirs, &mut keep)?;
-        write_file(&self.doc_path(&read), panir::to_string(&doc).as_bytes())?;
+        // (where the page is: its URL is set again each build, from the
+        // records; a file named from there is found from where it is now)
         let mut record = record(path, &doc);
+        let stems = |p: &str| self.stem_html(p);
+        place(&mut record, path, self.collection(path), stems);
+        let page = page_dir(&record.url).to_string();
+        let files = media::find(&mut doc, path, &page, &self.root, self.trust, &dirs, &mut keep)?;
+        write_file(&self.doc_path(&read), panir::to_string(&doc).as_bytes())?;
         record.files = files;
         record.own = own.into_iter().collect();
         Ok((
@@ -819,11 +822,12 @@ impl Site {
     }
 
     /// The profiles a page is made in: those it names that this build
-    /// makes; at a file's URL (`404.html`), its `index.html` only.
+    /// makes; at a file's URL (`404.html`, `a/b.html`), its `index.html`
+    /// or `{stem}.html` only, and at a directory's not the latter.
     fn outputs(&self, record: &Record) -> Vec<(&str, &Profile)> {
         let made = |n: &String| self.profiles.get_key_value(n).map(|(n, p)| (n.as_str(), p));
         let mut outputs: Vec<_> = record.profiles.iter().filter_map(made).collect();
-        outputs.retain(|o| is_dir(&record.url) || o.1.file == "index.html");
+        outputs.retain(|o| is_dir(&record.url) == (o.1.file != STEM_HTML) || o.1.file == "index.html");
         outputs.dedup_by_key(|o| o.0);
         outputs
     }
@@ -864,6 +868,7 @@ impl Site {
                     *url = format!("{}{fragment}", relative(here, &t.record.url)).into();
                 } else if let Some(path) = media::local(url)
                     && let Some((out, _)) = self.2.files.get(url.as_str())
+                    && media::decode(path) != relative(here, out)
                 {
                     let rest = &url[path.len()..];
                     *url = format!("{}{rest}", relative(here, out)).into();
@@ -906,11 +911,12 @@ impl Site {
             let depth = doc.meta.get("toc-depth").map(panir::stringify);
             depth.and_then(|d| d.parse().ok()).unwrap_or(3)
         });
-        self.render(doc, &record.url, path, &years, profile, toc)
+        self.render(doc, &record.url, path, &years, profile, Some(toc))
     }
 
     /// Render a page at `url` in `profile` with the site's template;
-    /// `{years}` in the footer is `years`.
+    /// `{years}` in the footer is `years`; a source's page is `page`, and
+    /// says how deep a table of contents it has, if any.
     fn render(
         &self,
         mut doc: Document,
@@ -918,7 +924,7 @@ impl Site {
         fallback_title: &str,
         years: &str,
         profile: &Profile,
-        toc: Option<u8>,
+        page: Option<Option<u8>>,
     ) -> Result<Vec<u8>> {
         let site = &self.config.site;
         let root = relative(url, "");
@@ -956,7 +962,10 @@ impl Site {
             template: profile.template.clone(),
             variables,
             filters: profile.filters.clone(),
-            toc,
+            toc: page.flatten(),
+            // a source's page: citeproc (a derived page cites nothing)
+            bibliography: page.and(self.citeproc[0].clone()),
+            csl: page.and(self.citeproc[1].clone()),
         };
         self.engine.write(&doc, &writer, self.trust)
     }
