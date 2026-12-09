@@ -167,6 +167,11 @@ pub struct Ipynb {
     /// pannb's `main`).
     #[serde(default)]
     pub keep_inputs: bool,
+    /// A displayed output (`display_data`) is read from its Markdown, HTML
+    /// or LaTeX form too, as a result is (Quarto shows it so; pannb did
+    /// not). Needs `output = "all"`, which keeps those forms.
+    #[serde(default)]
+    pub display: bool,
 }
 
 /// An output of a source: a writer, a template, typed options, filters,

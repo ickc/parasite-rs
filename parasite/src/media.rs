@@ -42,8 +42,7 @@ pub(crate) fn find(
         let Some(path) = local(&url).map(decode) else {
             continue;
         };
-        if path.ends_with(".md")
-            || path.ends_with(".qmd")
+        if crate::record::names_page(&path)
             || files.contains_key(&url)
             || renamed.contains_key(&url)
         {

@@ -54,7 +54,7 @@ pub(crate) fn images(source: &[u8]) -> BTreeMap<String, Vec<u8>> {
 /// unless `keep_inputs`; code cells lose their classes `cell` and `code`.
 pub(crate) fn pannb(
     doc: &mut Document,
-    keep_inputs: bool,
+    ipynb: &crate::config::Ipynb,
     read: impl Fn(&str, &str) -> Result<Document>,
 ) -> Result<()> {
     let has = |a: &panir::Attr, cs: &[&str]| cs.iter().all(|c| a.classes.iter().any(|x| x == c));
@@ -76,11 +76,11 @@ pub(crate) fn pannb(
         let mut content = Vec::new();
         for b in std::mem::take(&mut cell.content) {
             match b {
-                Block::Div(o) if has(&o.attr, &["output", "execute_result"]) => match result(&o.content) {
+                Block::Div(o) if has(&o.attr, &["output", "execute_result"]) || (ipynb.display && has(&o.attr, &["output", "display_data"])) => match result(&o.content) {
                     Some((text, from)) => content.extend(read(text, from)?.blocks),
                     None => content.push(Block::Div(o)),
                 },
-                Block::CodeBlock(c) if !keep_inputs && c.attr.classes == ["python"] => {}
+                Block::CodeBlock(c) if !ipynb.keep_inputs && c.attr.classes == ["python"] => {}
                 b => content.push(b),
             }
         }
@@ -91,9 +91,10 @@ pub(crate) fn pannb(
 }
 
 /// An output's text holding ANSI escapes (a program's colours, as a
-/// terminal shows them): its colours and bold as spans of classes
-/// `ansi-red`… and `ansi-bold` (the theme's, each pair tested for
-/// contrast), every other escape left out.
+/// terminal shows them; pandoc's reader keeps them with `output = "all"`,
+/// else drops them): its colours and bold as spans of classes `ansi-red`…
+/// and `ansi-bold` (the theme's, each pair tested for contrast), every
+/// other escape left out.
 pub(crate) fn ansi(doc: &mut Document) {
     struct A;
     impl panir::VisitMut for A {
@@ -115,6 +116,7 @@ pub(crate) fn ansi(doc: &mut Document) {
 
 const COLOURS: [&str; 8] = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"];
 
+/// `text` as HTML, its escapes made spans or left out.
 fn ansi_html(text: &str) -> String {
     let (mut out, mut colour, mut bold) = (String::new(), None, false);
     for (i, part) in text.split('\x1b').enumerate() {
@@ -178,7 +180,8 @@ fn result(blocks: &[Block]) -> Option<(&str, &'static str)> {
 mod tests {
     #[test]
     fn ansi() {
-        let html = super::ansi_html("a \x1b[97mB\x1b[0m[x] \x1b[1;31mC\x1b[38;5;1md\x1b[0m <e>\x1b[2K");
+        let text = "a \x1b[97mB\x1b[0m[x] \x1b[1;31mC\x1b[38;5;1md\x1b[0m <e>\x1b[2K";
+        let html = super::ansi_html(text);
         assert_eq!(
             html,
             "a <span class=\"ansi-white\">B</span>[x] <span class=\"ansi-red ansi-bold\">C</span><span class=\"ansi-red ansi-bold\">d</span> &lt;e&gt;"

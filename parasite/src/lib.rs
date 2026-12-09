@@ -1160,7 +1160,7 @@ impl Site {
         };
         if path.ends_with(".ipynb") {
             let read = |text: &str, from: &str| self.engine.read(text.as_bytes(), &Reader::plain(from), self.trust);
-            notebook::pannb(&mut doc, self.config.read.ipynb.keep_inputs, read)?;
+            notebook::pannb(&mut doc, &self.config.read.ipynb, read)?;
             let shown: BTreeSet<String> = media::named(&doc).into_iter().map(|n| n.0).collect();
             let mut names = BTreeMap::new();
             for (name, bytes) in notebook::images(&bytes) {

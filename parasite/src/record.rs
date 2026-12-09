@@ -242,9 +242,14 @@ pub(crate) fn is_dir(url: &str) -> bool {
     url.is_empty() || url.ends_with('/')
 }
 
+/// Whether a link's path names a source, a page: a `.md` file (Quarto's
+/// `.qmd`), a notebook.
+pub(crate) fn names_page(path: &str) -> bool {
+    [".md", ".qmd", ".ipynb"].iter().any(|e| path.ends_with(e))
+}
+
 /// The source a link from the source `from` names, and the link's
-/// fragment (`#x` or empty): a relative link to a `.md` file (or Quarto's
-/// `.qmd`).
+/// fragment (`#x` or empty): a relative link to a page ([`names_page`]).
 pub(crate) fn local_page(from: &str, url: &str) -> Option<(String, String)> {
     if url.contains(':') || url.starts_with('/') {
         return None;
@@ -253,7 +258,7 @@ pub(crate) fn local_page(from: &str, url: &str) -> Option<(String, String)> {
         Some((p, f)) => (p, format!("#{f}")),
         None => (url, String::new()),
     };
-    if !path.ends_with(".md") && !path.ends_with(".qmd") {
+    if !names_page(path) {
         return None;
     }
     let mut parts: Vec<&str> = from.split('/').collect();
