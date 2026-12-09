@@ -12,7 +12,8 @@ repository = "https://github.com/ickc/parasite-rs"
 authors = ["Kolen Cheung <christian.kolen@gmail.com>"]
 
 [workspace.dependencies]
-parasite = { path = "parasite" }
+# `subprocess` is chosen by `para` (DESIGN, "Trust": programs are one feature)
+parasite = { path = "parasite", default-features = false }
 # libpandoc-rs's main (ickc/libpandoc-rs#31, libpandoc 1.17); `wasm` for the
 # directory sandbox, which untrusted sites build in
 libpandoc = { git = "https://github.com/ickc/libpandoc-rs", rev = "16efc7934415c5452ebd755c6604a1a265d20166", features = ["wasm"] }

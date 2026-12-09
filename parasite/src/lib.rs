@@ -21,6 +21,7 @@ pub mod config;
 mod derive;
 pub mod engine;
 mod files;
+mod profile;
 mod record;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -35,10 +36,10 @@ use serde::{Deserialize, Serialize};
 
 use config::{Collection, Config};
 use derive::{Derived, derive, segment, years};
-pub use engine::{Document, Engine, Libpandoc, Reader, Trust, Writer};
+pub use engine::{Document, Engine, Filter, Libpandoc, Reader, Trust, Writer, may_run, programs};
 use files::{confined, copy_file, io, output_dir, walk, write_file};
 pub use record::Record;
-use record::{collection, local_page, out_file, place, record, relative};
+use record::{collection, is_dir, local_page, out_file, place, record, relative};
 
 /// What went wrong, said for a person.
 #[derive(Debug)]
@@ -60,9 +61,12 @@ impl From<libpandoc::Error> for Error {
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
-/// The built-in theme, bootblog4: its template, and its style sheets in
+/// The built-in theme, bootblog4: its templates, and its style sheets in
 /// one file.
-const THEME: &str = include_str!("theme/bootblog4/page.html");
+const THEME: [(&str, &str); 2] = [
+    ("page.html", include_str!("theme/bootblog4/page.html")),
+    ("slidy.html", include_str!("theme/bootblog4/slidy.html")),
+];
 const THEME_CSS: (&str, &str) = (
     "assets/css/all-nocdn.css",
     concat!(
@@ -75,8 +79,13 @@ const THEME_CSS: (&str, &str) = (
         include_str!("theme/bootblog4/custom.css"),
     ),
 );
+/// Where the site's MathJax config is written.
+const MATHJAX: &str = "assets/js/mathjax-config.js";
 /// The reader of every source, for now.
 const FROM: &str = "markdown";
+/// The profile of the derived pages, and of a page at a file's URL
+/// (`404.html`).
+const HTML: &str = "html";
 
 /// What the builder decides, outside the site.
 #[derive(Clone, Debug, Default)]
@@ -113,8 +122,21 @@ struct Source {
 /// The cache's index: each source's last read, each output's last render.
 #[derive(Default, Serialize, Deserialize)]
 struct Index {
+    /// The reads' settings they were made with: others, all are read again.
+    settings: String,
     sources: BTreeMap<String, Source>,
     outputs: BTreeMap<String, String>,
+}
+
+/// A profile as this build makes it: its template a file, its filters
+/// those it may run.
+struct Profile {
+    writer: String,
+    template: PathBuf,
+    file: String,
+    label: String,
+    css: Vec<String>,
+    filters: Vec<Filter>,
 }
 
 pub struct Site {
@@ -125,7 +147,10 @@ pub struct Site {
     config: Config,
     /// The built-in theme (its style sheets are written), or the site's.
     builtin: bool,
-    template: PathBuf,
+    reader: Reader,
+    profiles: BTreeMap<String, Profile>,
+    /// What opening left out, and why: the first warnings of each build.
+    left_out: Vec<String>,
     /// Directories in the site that hold no sources (the output, the theme).
     skip: Vec<PathBuf>,
     /// The reader's settings and the site inputs, hashed.
@@ -161,6 +186,7 @@ impl Site {
                 dir: String::new(),
                 out: String::new(),
                 listed: false,
+                profiles: vec![HTML.into()],
             });
         }
         for c in &mut config.collections {
@@ -184,7 +210,9 @@ impl Site {
             None => {
                 let theme = cache.join("theme");
                 fs::create_dir_all(&theme).map_err(io(&theme))?;
-                write_file(&theme.join("page.html"), THEME.as_bytes())?;
+                for (name, text) in THEME {
+                    write_file(&theme.join(name), text.as_bytes())?;
+                }
                 theme
             }
         };
@@ -194,14 +222,75 @@ impl Site {
                 theme.display()
             )));
         }
-        let engine = Libpandoc {
-            dirs: vec![root.clone(), theme.clone()],
+
+        // the filters this build runs, and the profiles it makes
+        let mut left_out = Vec::new();
+        let mut code = Vec::new();
+        config.profiles.entry(HTML.into()).or_default();
+        let read = &config.read;
+        let mut filters =
+            |fs: &[Filter], whose: &str| runnable(fs, whose, &root, trust, &mut left_out, &mut code);
+        let mut reader = Reader {
+            format: FROM.into(),
+            filters: filters(&read.filters, "read")?,
+            bibliography: None,
+            csl: None,
         };
-        let settings = key(&[
-            env!("CARGO_PKG_VERSION").as_bytes(),
-            engine.version().as_bytes(),
-            format!("{trust:?}").as_bytes(),
-        ]);
+        let mut profiles = BTreeMap::new();
+        let mut pdf = Vec::new();
+        for (name, p) in &config.profiles {
+            if p.writer == "pdf" {
+                pdf.push(name);
+                continue;
+            }
+            if !segment(&p.file) {
+                return Err(Error(format!(
+                    "profiles.{name}.file: {}: not a file name",
+                    p.file
+                )));
+            }
+            let profile = Profile {
+                writer: p.writer.clone(),
+                template: theme.join(&p.template),
+                file: p.file.clone(),
+                label: p.label.clone().unwrap_or_else(|| name.clone()),
+                css: p.css.clone(),
+                filters: filters(&p.filters, &format!("profile `{name}`"))?,
+            };
+            profiles.insert(name.clone(), profile);
+        }
+        if !profiles.contains_key(HTML) {
+            return Err(Error("profiles.html: the pages' profile, not a PDF".into()));
+        }
+        for name in pdf {
+            let why = programs(trust).err().unwrap_or("not built by this version");
+            left_out.push(format!("profile `{name}`: PDF: {why}: skipped"));
+        }
+        // citeproc's files, read inside the site when untrusted
+        for (field, path) in [
+            (&mut reader.bibliography, &read.bibliography),
+            (&mut reader.csl, &read.csl),
+        ] {
+            if let Some(p) = path {
+                let real = confined(&root, &root.join(p), trust)?;
+                code.push(fs::read(&real).map_err(io(&real))?);
+                *field = Some(real);
+            }
+        }
+        let all = reader
+            .filters
+            .iter()
+            .chain(profiles.values().flat_map(|p| &p.filters));
+        let engine = Libpandoc::new(vec![root.clone(), theme.clone()], all)?;
+        // the reads' settings: the versions, the mode, the filters and
+        // citeproc's files
+        let mut settings = vec![
+            env!("CARGO_PKG_VERSION").as_bytes().to_vec(),
+            engine.version().into_bytes(),
+            format!("{trust:?}").into_bytes(),
+        ];
+        settings.extend(code);
+        let settings = key(&settings);
         // the site inputs: the config, and every file of the theme
         let mut inputs = vec![settings.clone().into_bytes(), config_text.into_bytes()];
         for f in walk(&root, &theme, &[], trust)? {
@@ -219,7 +308,9 @@ impl Site {
         skip.extend(config.files.keys().map(|d| root.join(d)));
         Ok(Site {
             skip,
-            template: theme.join("page.html"),
+            reader,
+            profiles,
+            left_out,
             builtin: config.site.theme.is_none(),
             config,
             root,
@@ -277,10 +368,10 @@ impl Site {
         let rel = self
             .source_of(path)
             .ok_or_else(|| Error(format!("{}: not a source of the site", path.display())))?;
-        let doc = self.engine.read(text.as_bytes(), &reader(), self.trust)?;
+        let doc = self.engine.read(text.as_bytes(), &self.reader, self.trust)?;
         let mut record = record(&rel, &doc);
         place(&mut record, &rel, self.collection(&rel));
-        self.page(&rel, &record, doc)
+        self.page(&rel, &record, doc, HTML)
     }
 
     /// Every HTML file in the output that does not parse as XML, with its
@@ -330,13 +421,15 @@ impl Site {
         let mut stats = Stats::default();
         let mut errors = Vec::new();
         let old = std::mem::take(&mut self.index.sources);
+        let outputs = std::mem::take(&mut self.index.outputs);
 
         // source and read nodes
         let read: Vec<_> = sources
             .into_par_iter()
             .map(|p| {
                 let look = stat.is_none_or(|s| s.contains(&p));
-                let r = self.source(&p, old.get(&p), look);
+                let old = old.get(&p).filter(|_| self.index.settings == self.settings);
+                let r = self.source(&p, old, look);
                 (p, r)
             })
             .collect();
@@ -369,34 +462,45 @@ impl Site {
                 collection(collections, p).expect("a source is in a collection"),
             );
         }
-        self.warnings = Vec::new();
-        let mut skipped: BTreeMap<&str, usize> = BTreeMap::new();
+        self.warnings = self.left_out.clone();
+        let mut unknown: BTreeMap<&str, usize> = BTreeMap::new();
         for s in self.index.sources.values() {
-            for f in &s.record.skipped {
-                *skipped.entry(f).or_default() += 1;
+            for f in &s.record.profiles {
+                if !self.config.profiles.contains_key(f) {
+                    *unknown.entry(f).or_default() += 1;
+                }
             }
         }
-        for (f, n) in skipped {
+        for (f, n) in unknown {
             self.warnings
-                .push(format!("{n} pages ask for `{f}`: not built by this version"));
+                .push(format!("{n} pages ask for `{f}`: no such profile"));
         }
 
         // render, copy and write nodes: each page, the derived ones, the
         // static files
         let sources = &self.index.sources;
-        let mut jobs: Vec<(String, String, Job)> = sources
-            .iter()
-            .map(|(p, s)| {
-                let mut k = vec![self.inputs.as_bytes(), s.read.as_bytes(), s.record.url.as_bytes()];
-                for l in &s.record.links {
-                    k.push(l.as_bytes());
-                    k.push(sources.get(l).map_or(&b""[..], |t| t.record.url.as_bytes()));
-                }
-                (out_file(&s.record.url), key(&k), Job::Page(p.as_str()))
-            })
-            .collect();
         let records = sources.values().map(|s| &s.record);
-        for (url, d) in derive(records, &self.config.site, &mut self.warnings) {
+        let mut warnings = Vec::new();
+        let derived = derive(records, &self.config.site, &mut warnings);
+        self.warnings.extend(warnings);
+        let sources = &self.index.sources;
+        let mut jobs: Vec<(String, String, Job)> = Vec::new();
+        for (p, s) in sources {
+            // a render a profile: its output links to the others
+            let outputs = self.outputs(&s.record);
+            let mut k = vec![self.inputs.as_bytes(), s.read.as_bytes(), s.record.url.as_bytes()];
+            k.extend(outputs.iter().map(|o| o.0.as_bytes()));
+            for l in &s.record.links {
+                k.push(l.as_bytes());
+                k.push(sources.get(l).map_or(&b""[..], |t| t.record.url.as_bytes()));
+            }
+            for (name, profile) in &outputs {
+                let out = out_file(&s.record.url, &profile.file);
+                let k = key(&[key(&k).as_bytes(), name.as_bytes()]);
+                jobs.push((out, k, Job::Page(p, name)));
+            }
+        }
+        for (url, d) in derived {
             let k = match &d {
                 Derived::Page(doc, years) => {
                     let doc = panir::to_string(doc);
@@ -409,7 +513,17 @@ impl Site {
                 }
                 Derived::Bytes(b) => key(&[url.as_bytes(), b]),
             };
-            jobs.push((out_file(&url), k, Job::Derived(url, d)));
+            jobs.push((out_file(&url, "index.html"), k, Job::Derived(url, d)));
+        }
+        if !self.config.mathjax.is_empty() {
+            let json =
+                serde_json::to_string_pretty(&self.config.mathjax).map_err(|e| Error(e.to_string()))?;
+            let js = format!("window.MathJax = {json};\n").into_bytes();
+            jobs.push((
+                MATHJAX.into(),
+                key(&[MATHJAX.as_bytes(), &js]),
+                Job::Derived(MATHJAX.into(), Derived::Bytes(js)),
+            ));
         }
         if self.builtin {
             let (out, css) = THEME_CSS;
@@ -437,7 +551,6 @@ impl Site {
         }
         jobs.dedup_by(|a, b| a.0 == b.0);
 
-        let outputs = std::mem::take(&mut self.index.outputs);
         let done: Vec<_> = jobs
             .par_iter()
             .map(|(out, k, job)| {
@@ -446,8 +559,10 @@ impl Site {
                     return (out, k, Ok(None));
                 }
                 let bytes = match job {
-                    Job::Page(p) => self.source_page(p, docs.get(*p)),
-                    Job::Derived(url, Derived::Page(doc, years)) => self.render(doc.clone(), url, url, years),
+                    Job::Page(p, name) => self.source_page(p, name, docs.get(*p)),
+                    Job::Derived(url, Derived::Page(doc, years)) => {
+                        self.render(doc.clone(), url, url, years, &self.profiles[HTML])
+                    }
                     Job::Derived(_, Derived::Bytes(b)) => Ok(b.clone()),
                     Job::Copy(src) => {
                         let copied = self
@@ -483,6 +598,7 @@ impl Site {
             }
         }
         self.index.outputs = written;
+        self.index.settings = self.settings.clone();
 
         let index = serde_json::to_vec(&self.index).map_err(|e| Error(e.to_string()))?;
         write_file(&self.cache.join("index.json"), &index)?;
@@ -530,7 +646,7 @@ impl Site {
                 None,
             ));
         }
-        let doc = self.engine.read(&bytes, &reader(), self.trust)?;
+        let doc = self.engine.read(&bytes, &self.reader, self.trust)?;
         write_file(&self.doc_path(&read), panir::to_string(&doc).as_bytes())?;
         let record = record(path, &doc);
         Ok((
@@ -548,8 +664,19 @@ impl Site {
         self.cache.join("docs").join(format!("{read}.json"))
     }
 
-    /// A source's page, from its document if just read, else the cache's.
-    fn source_page(&self, path: &str, doc: Option<&Document>) -> Result<Vec<u8>> {
+    /// The profiles a page is made in: those it names that this build
+    /// makes; at a file's URL (`404.html`), its `index.html` only.
+    fn outputs(&self, record: &Record) -> Vec<(&str, &Profile)> {
+        let made = |n: &String| self.profiles.get_key_value(n).map(|(n, p)| (n.as_str(), p));
+        let mut outputs: Vec<_> = record.profiles.iter().filter_map(made).collect();
+        outputs.retain(|o| is_dir(&record.url) || o.1.file == "index.html");
+        outputs.dedup_by_key(|o| o.0);
+        outputs
+    }
+
+    /// A source's output in the profile `name`, from its document if just
+    /// read, else the cache's.
+    fn source_page(&self, path: &str, name: &str, doc: Option<&Document>) -> Result<Vec<u8>> {
         let s = &self.index.sources[path];
         let doc = match doc {
             Some(d) => d.clone(),
@@ -559,11 +686,14 @@ impl Site {
                 panir::from_slice(&json).map_err(|e| Error(format!("{}: {e}", p.display())))?
             }
         };
-        self.page(path, &s.record, doc)
+        self.page(path, &s.record, doc, name)
     }
 
-    /// A source's page: its links to other sources made links to their pages.
-    fn page(&self, path: &str, record: &Record, mut doc: Document) -> Result<Vec<u8>> {
+    /// A source's output in the profile `name`: the content meant for it,
+    /// its links to other sources made links to their pages, links to its
+    /// other outputs.
+    fn page(&self, path: &str, record: &Record, mut doc: Document, name: &str) -> Result<Vec<u8>> {
+        profile::for_profile(&mut doc, name);
         struct Links<'a>(&'a Site, &'a str, &'a str);
         impl panir::VisitMut for Links<'_> {
             fn visit_inline(&mut self, x: &mut Inline) {
@@ -589,13 +719,35 @@ impl Site {
             let tags = record.tags.iter().filter(|t| segment(t)).map(tag).collect();
             doc.meta.insert("tag-links".into(), MetaValue::MetaList(tags));
         }
+        let outputs = self.outputs(record);
+        let link = |(_, p): &(&str, &Profile)| {
+            let href = if p.file == "index.html" { "./" } else { &p.file };
+            let m = [("href", meta(href)), ("label", meta(&p.label))];
+            MetaValue::MetaMap(m.into_iter().map(|(k, v)| (k.into(), v)).collect())
+        };
+        let others: Vec<_> = outputs.iter().filter(|o| o.0 != name).map(link).collect();
+        if !others.is_empty() {
+            doc.meta
+                .insert("output-links".into(), MetaValue::MetaList(others));
+        }
         let years = years(std::iter::once(record.date.as_str()));
-        self.render(doc, &record.url, path, &years)
+        let profile = self
+            .profiles
+            .get(name)
+            .ok_or_else(|| Error(format!("{name}: no such profile")))?;
+        self.render(doc, &record.url, path, &years, profile)
     }
 
-    /// Render a page at `url` with the site's template; `{years}` in the
-    /// footer is `years`.
-    fn render(&self, mut doc: Document, url: &str, fallback_title: &str, years: &str) -> Result<Vec<u8>> {
+    /// Render a page at `url` in `profile` with the site's template;
+    /// `{years}` in the footer is `years`.
+    fn render(
+        &self,
+        mut doc: Document,
+        url: &str,
+        fallback_title: &str,
+        years: &str,
+        profile: &Profile,
+    ) -> Result<Vec<u8>> {
         let site = &self.config.site;
         let root = relative(url, "");
         doc.meta.insert("site-title".into(), meta(&site.title));
@@ -604,6 +756,10 @@ impl Site {
         }
         if !doc.meta.contains_key("title") && !doc.meta.contains_key("pagetitle") {
             doc.meta.insert("pagetitle".into(), meta(fallback_title));
+        }
+        if !profile.css.is_empty() {
+            let css = profile.css.iter().map(|c| meta(c)).collect();
+            doc.meta.insert("css".into(), MetaValue::MetaList(css));
         }
         let nav: Vec<_> = self.config.nav.iter().map(|n| nav(n, &root)).collect();
         if !nav.is_empty() {
@@ -614,14 +770,18 @@ impl Site {
             ("footer".to_string(), site.footer.replace("{years}", years)),
             ("header-includes".to_string(), site.header_includes.clone()),
         ]);
+        if !self.config.mathjax.is_empty() {
+            variables.insert("mathjax-config".into(), MATHJAX.into());
+        }
         if site.feed {
             variables.insert("feed".into(), "true".into());
         }
         variables.retain(|_, v| !v.is_empty());
         let writer = Writer {
-            format: "html5".into(),
-            template: self.template.clone(),
+            format: profile.writer.clone(),
+            template: profile.template.clone(),
             variables,
+            filters: profile.filters.clone(),
         };
         self.engine.write(&doc, &writer, self.trust)
     }
@@ -688,14 +848,47 @@ impl Site {
     }
 }
 
-fn reader() -> Reader {
-    Reader { format: FROM.into() }
+/// The filters of `fs` this build runs (DESIGN, "Trust"), their files
+/// resolved; a warning for each left out, in `left_out`, and what they
+/// are, for the reads' key, in `code`.
+fn runnable(
+    fs: &[Filter],
+    whose: &str,
+    root: &Path,
+    trust: Trust,
+    left_out: &mut Vec<String>,
+    code: &mut Vec<Vec<u8>>,
+) -> Result<Vec<Filter>> {
+    let mut run = Vec::new();
+    for f in fs {
+        let (Filter::Wasm(p) | Filter::Lua(p) | Filter::External(p)) = f;
+        if let Err(why) = may_run(f, trust) {
+            left_out.push(format!("{whose}: filter `{}`: {why}: skipped", p.display()));
+            continue;
+        }
+        let f = match f {
+            Filter::Wasm(_) | Filter::Lua(_) => {
+                let real = confined(root, &root.join(p), trust)?;
+                code.push(fs::read(&real).map_err(io(&real))?);
+                match f {
+                    Filter::Wasm(_) => Filter::Wasm(real),
+                    _ => Filter::Lua(real),
+                }
+            }
+            // a program by its name, on `PATH`, or by its path in the site
+            Filter::External(_) if p.components().count() == 1 => f.clone(),
+            Filter::External(_) => Filter::External(root.join(p)),
+        };
+        code.push(format!("{f:?}").into_bytes());
+        run.push(f);
+    }
+    Ok(run)
 }
 
 /// What a render, copy and write node does.
 enum Job<'a> {
-    /// A source's page.
-    Page(&'a str),
+    /// A source's output, in a profile.
+    Page(&'a str, &'a str),
     /// A derived output, at its URL.
     Derived(String, Derived),
     /// A static file, from there.

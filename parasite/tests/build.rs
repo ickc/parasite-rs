@@ -97,6 +97,12 @@ menu = [{ text = "Archive", href = "archive/" }, { text = "Elsewhere", href = "h
 
 [files]
 static = ""
+
+[profiles.slides]
+writer = "slidy"
+template = "slidy.html"
+file = "present.html"
+label = "Slides"
 "#;
 
 fn copy(from: &Path, to: &Path) {
@@ -166,10 +172,12 @@ fn nothing_changed_runs_nothing() {
 /// page, the archive's year, its tag's page and year, its category's page
 /// and year, the feed and the sitemap's piece of the year: 1 read, 9
 /// renders, 9 writes. (The newest 5 are shown, so both blogs have a page
-/// a year for the tag and the category.)
+/// a year for the tag and the category.) A post in two profiles (page and
+/// slides) is one read and one more render and write: 1, 10, 10.
 #[test]
 fn one_more_post_costs_the_same() {
     let mut counts = Vec::new();
+    let mut two = Vec::new();
     for n in [10, 1000] {
         let f = Fixture::blog(n);
         let mut site = f.open(Trust::Untrusted).unwrap();
@@ -182,9 +190,16 @@ fn one_more_post_costs_the_same() {
             site.update(&[f.site().join(format!("posts/c/p{}.md", n + 1))])
                 .unwrap(),
         );
+        // (`site`, opened before p{n}, left it out of the index: build all)
+        f.open(Trust::Untrusted).unwrap().build().unwrap();
+        let text = fs::read_to_string(f.site().join(format!("posts/c/p{}.md", n + 1))).unwrap();
+        let text = text.replacen("tags:", "format: [html, slides]\ntags:", 1);
+        fs::write(f.site().join(format!("posts/c/p{}.md", n + 2)), text).unwrap();
+        two.push(f.open(Trust::Untrusted).unwrap().build().unwrap());
     }
-    eprintln!("one more post: {counts:?}");
+    eprintln!("one more post: {counts:?}; in two profiles: {two:?}");
     assert!(counts.iter().all(|c| *c == stats(1, 9, 9)), "{counts:?}");
+    assert!(two.iter().all(|c| *c == stats(1, 10, 10)), "{two:?}");
 }
 
 #[test]
@@ -205,10 +220,7 @@ fn a_blog() {
     assert_eq!(site.check().unwrap(), vec![]);
     assert_eq!(
         site.warnings(),
-        [
-            "1 pages ask for `slides`: not built by this version",
-            "1 posts have no date (YYYY-MM-DD…): in no listing"
-        ]
+        ["1 posts have no date (YYYY-MM-DD…): in no listing"]
     );
     let mut outputs = Vec::new();
     let out = f.site().join("output");
@@ -243,6 +255,7 @@ fn a_blog() {
         "tags/t/2000/index.html",
         "tags/t/index.html",
         "undated/index.html",
+        "undated/present.html",
     ];
     let posts: Vec<String> = (0..12).map(|i| format!("c/p{i}/index.html")).collect();
     want.extend(posts.iter().map(String::as_str));
@@ -319,6 +332,138 @@ fn a_blog() {
         site.warnings()
     );
     assert!(f.site().join("output/tags/ok/index.html").is_file());
+}
+
+/// A wasm filter, as text: every `q` of the document made `Q`.
+const WASM_FILTER: &str = r#"(module
+  (import "wasi_snapshot_preview1" "fd_read" (func $read (param i32 i32 i32 i32) (result i32)))
+  (import "wasi_snapshot_preview1" "fd_write" (func $write (param i32 i32 i32 i32) (result i32)))
+  (memory (export "memory") 1)
+  (func (export "_start") (local $n i32) (local $i i32)
+    (loop $more
+      (i32.store (i32.const 0) (i32.const 64))
+      (i32.store (i32.const 4) (i32.const 65000))
+      (drop (call $read (i32.const 0) (i32.const 0) (i32.const 1) (i32.const 8)))
+      (local.set $n (i32.load (i32.const 8)))
+      (if (i32.gt_u (local.get $n) (i32.const 0)) (then
+        (local.set $i (i32.const 0))
+        (block $done (loop $each
+          (br_if $done (i32.ge_u (local.get $i) (local.get $n)))
+          (if (i32.eq (i32.load8_u (i32.add (i32.const 64) (local.get $i))) (i32.const 113))
+            (then (i32.store8 (i32.add (i32.const 64) (local.get $i)) (i32.const 81))))
+          (local.set $i (i32.add (local.get $i) (i32.const 1)))
+          (br $each)))
+        (i32.store (i32.const 4) (local.get $n))
+        (drop (call $write (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 8)))
+        (br $more))))))"#;
+
+/// Profiles, content per profile, the filters of each kind under each
+/// trust, citeproc and MathJax.
+#[test]
+fn profiles_and_filters() {
+    let f = Fixture::blog(1);
+    let site = f.site();
+    let config = format!(
+        r#"{BLOG}
+[read]
+filters = [{{ wasm = "f/q.wasm" }}, {{ lua = "f/l.lua" }}, {{ external = "f/ext.sh" }}]
+bibliography = "refs.yaml"
+
+[profiles.html]
+label = "Report"
+css = ["https://example.org/x.css"]
+
+[profiles.slides.filters]
+
+[profiles.pdf]
+writer = "pdf"
+
+[mathjax]
+tex.packages = ["physics"]
+"#
+    )
+    .replace("[profiles.slides.filters]\n", "");
+    fs::write(site.join("parasite.toml"), config).unwrap();
+    fs::create_dir(site.join("f")).unwrap();
+    fs::write(site.join("f/q.wasm"), wat::parse_str(WASM_FILTER).unwrap()).unwrap();
+    fs::write(
+        site.join("f/l.lua"),
+        "function Str(s) if s.text == 'lua' then return pandoc.Str('LUA') end end\n",
+    )
+    .unwrap();
+    fs::write(site.join("f/ext.sh"), "#!/bin/sh\nexec sed s/extmark/EXTMARK/g\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(site.join("f/ext.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    fs::write(
+        site.join("refs.yaml"),
+        "---\nreferences:\n- id: doe\n  type: book\n  title: The Book\n  author: [{family: Doe, given: Jane}]\n  issued: [{year: 2020}]\n---\n",
+    )
+    .unwrap();
+    fs::write(
+        site.join("posts/c/two.md"),
+        "---\ntitle: Two\ndate: 2001-01-01\nformat:\n  html: default\n  slides:\n    metadata:\n      author: Slide Author\nnocite: |\n  @*\n---\n\n# One\n\nquiet lua extmark $x^2$\n\n::: {.content-visible when-format=\"html\"}\nonly-html\n:::\n\n::: {.content-hidden when-format=\"html\"}\nonly-slides\n:::\n",
+    )
+    .unwrap();
+
+    let mut site = f.open(Trust::Untrusted).unwrap();
+    site.build().unwrap();
+    assert_eq!(site.check().unwrap(), vec![]);
+    let mut warnings = site.warnings().to_vec();
+    warnings.sort();
+    let programs = match cfg!(feature = "subprocess") {
+        true => "an untrusted site cannot run programs",
+        false => "this build cannot run programs",
+    };
+    assert_eq!(
+        warnings,
+        [
+            format!("profile `pdf`: PDF: {programs}: skipped"),
+            format!("read: filter `f/ext.sh`: {programs}: skipped"),
+            "read: filter `f/l.lua`: an untrusted site's Lua filters are not run: skipped".into(),
+        ]
+    );
+    let page = f.out("c/two/index.html");
+    let slides = f.out("c/two/present.html");
+    for (out, mine, other) in [
+        (&page, "only-html", "only-slides"),
+        (&slides, "only-slides", "only-html"),
+    ] {
+        assert!(out.contains(mine) && !out.contains(other), "{out}");
+        assert!(out.contains("Quiet lua extmark"), "{out}");
+        assert!(out.contains(r#"\(x^2\)"#), "{out}");
+        assert!(
+            out.contains(r#"<script src="../../assets/js/mathjax-config.js"></script>"#),
+            "{out}"
+        );
+        assert!(out.contains("Doe, Jane"), "{out}");
+    }
+    assert!(page.contains(r#"<a href="present.html">Slides</a>"#), "{page}");
+    assert!(page.contains(r#"href="https://example.org/x.css""#), "{page}");
+    assert!(slides.contains(r#"<a href="./">Report</a>"#), "{slides}");
+    assert!(
+        slides.contains("Slide Author") && !page.contains("Slide Author"),
+        "{slides}"
+    );
+    assert!(slides.contains(r#"class="slide"#), "{slides}");
+    assert!(f.out("assets/js/mathjax-config.js").contains(r#""physics""#));
+    // the other post, in its collection's profile only
+    assert!(!f.site().join("output/c/p0/present.html").exists());
+
+    // trusted: the Lua filter, and the program if this build runs them
+    let mut site = f.open(Trust::Trusted).unwrap();
+    site.build().unwrap();
+    let page = f.out("c/two/index.html");
+    assert!(page.contains("Quiet LUA"), "{page}");
+    if cfg!(all(unix, feature = "subprocess")) {
+        assert!(page.contains("EXTMARK"), "{page}");
+        assert_eq!(
+            site.warnings(),
+            ["profile `pdf`: PDF: not built by this version: skipped"]
+        );
+    }
 }
 
 #[test]
