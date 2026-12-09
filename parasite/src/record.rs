@@ -1,6 +1,6 @@
 //! A page's record: what other pages and derived pages may know of it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use panir::{Inline, MetaValue};
 use serde::{Deserialize, Serialize};
@@ -29,6 +29,16 @@ pub struct Record {
     pub profiles: Vec<String>,
     /// The sources it links to, from the site's root.
     pub links: Vec<String>,
+    /// `draft: true`: not built, in no listing.
+    pub draft: bool,
+    /// The local files it names (images, links, raw HTML's `src` and
+    /// `href`) that are in the output: as written → (where in the output,
+    /// the site's file copied there, or `""` if a whole directory is).
+    pub files: BTreeMap<String, (String, String)>,
+    /// Files beside it in the output, named by their content's hash (a
+    /// notebook's images, an image from outside the media directories):
+    /// kept with its document in the cache.
+    pub own: Vec<String>,
 }
 
 /// What a page tells others from its document: its title, date, author,
@@ -66,50 +76,73 @@ pub(crate) fn record(path: &str, doc: &Document) -> Record {
         tags: list("tags"),
         formats,
         links: links.1.into_iter().collect(),
+        draft: flag(&doc.meta, "draft"),
         ..Record::default()
+    }
+}
+
+/// Whether `meta` says `key: true`.
+pub(crate) fn flag(meta: &panir::Meta, key: &str) -> bool {
+    match meta.get(key) {
+        Some(MetaValue::MetaBool(b)) => *b,
+        Some(v) => panir::stringify(v) == "true",
+        None => false,
     }
 }
 
 /// Where the source `path` of `collection` goes: `c/a/b.md` → `a/b/`
 /// (`out` before it), `index.md` → its directory, and a `404.md` at the
-/// output's root → `404.html` (a server serves that file).
-pub(crate) fn place(record: &mut Record, path: &str, collection: &Collection) {
+/// output's root → `404.html` (a server serves that file); `a/b.html` if
+/// its first profile is `{stem}.html`, as `stem_html` says.
+pub(crate) fn place(
+    record: &mut Record,
+    path: &str,
+    collection: &Collection,
+    stem_html: impl Fn(&str) -> bool,
+) {
     let rel = match collection.dir.as_str() {
         "" => path,
         dir => &path[dir.len() + 1..],
     };
-    let stem = rel.strip_suffix(".md").unwrap_or(rel);
+    let stem = match rel.rsplit_once('.') {
+        Some((s, _)) if !s.ends_with('/') && !s.is_empty() => s,
+        _ => rel,
+    };
     let out = match collection.out.as_str() {
         "" => String::new(),
         o => format!("{}/", o.trim_end_matches('/')),
     };
+    record.profiles = match record.formats.is_empty() {
+        true => collection.profiles.clone(),
+        false => record.formats.clone(),
+    };
+    let file = record.profiles.first().is_some_and(|p| stem_html(p));
     record.url = match stem.strip_suffix("index") {
+        _ if file => format!("{out}{stem}.html"),
         Some(dir) if dir.is_empty() || dir.ends_with('/') => format!("{out}{dir}"),
         _ if stem == "404" && out.is_empty() => "404.html".into(),
         _ => format!("{out}{stem}/"),
     };
     record.listed = collection.listed;
-    record.profiles = match record.formats.is_empty() {
-        true => collection.profiles.clone(),
-        false => record.formats.clone(),
-    };
     record.category = match (collection.listed, rel.rsplit_once('/')) {
         (true, Some((dir, _))) => dir.into(),
         _ => String::new(),
     };
 }
 
-/// The collection holding `path`: the one whose directory is the longest
-/// that holds it.
+/// The collection holding `path`: of those whose extensions it has, the
+/// one whose directory is the longest that holds it (the first of two).
 pub(crate) fn collection<'a>(collections: &'a [Collection], path: &str) -> Option<&'a Collection> {
     collections
         .iter()
         .filter(|c| {
-            c.dir.is_empty()
+            (c.dir.is_empty()
                 || path
                     .strip_prefix(c.dir.as_str())
-                    .is_some_and(|r| r.starts_with('/'))
+                    .is_some_and(|r| r.starts_with('/')))
+                && c.ext.iter().any(|e| path.ends_with(e.as_str()))
         })
+        .rev()
         .max_by_key(|c| c.dir.len())
 }
 
@@ -120,6 +153,11 @@ pub(crate) fn out_file(url: &str, file: &str) -> String {
         true => format!("{url}{file}"),
         false => url.into(),
     }
+}
+
+/// The directory of the page at `url`, from the output's root.
+pub(crate) fn page_dir(url: &str) -> &str {
+    &url[..url.rfind('/').map_or(0, |i| i + 1)]
 }
 
 /// Whether `url` is a directory's, as most pages' are.
@@ -193,12 +231,18 @@ mod tests {
             dir: dir.into(),
             out: out.into(),
             listed,
-            profiles: vec![],
+            profiles: vec![if out == "s" { "s" } else { "html" }.into()],
+            ext: vec![".md".into(), ".ipynb".into()],
         };
-        let cs = [c("", "", false), c("posts", "", true), c("pages", "p", false)];
+        let mut cs = vec![c("", "", false), c("posts", "", true), c("pages", "p", false)];
+        cs.push(c("src", "s", true));
+        cs.push(Collection {
+            ext: vec![".markdown".into()],
+            ..c("posts", "slides", false)
+        });
         let at = |path: &str| {
             let mut r = Record::default();
-            place(&mut r, path, collection(&cs, path).unwrap());
+            place(&mut r, path, collection(&cs, path).unwrap(), |p| p == "s");
             (r.url, r.listed, r.category)
         };
         assert_eq!(at("posts/a/b.md"), ("a/b/".into(), true, "a".into()));
@@ -207,6 +251,12 @@ mod tests {
         assert_eq!(at("pages/index.md"), ("p/".into(), false, "".into()));
         assert_eq!(at("404.md"), ("404.html".into(), false, "".into()));
         assert_eq!(at("pages/404.md"), ("p/404/".into(), false, "".into()));
+        assert_eq!(at("posts/a/n.ipynb"), ("a/n/".into(), true, "a".into()));
+        assert_eq!(at("posts/a/s.markdown"), ("slides/a/s/".into(), false, "".into()));
+        assert_eq!(at("src/a/b.c.md"), ("s/a/b.c.html".into(), true, "a".into()));
+        assert!(collection(&cs[1..], "posts/x.txt").is_none());
+        assert_eq!(page_dir("a/b.html"), "a/");
+        assert_eq!(page_dir("a/b/"), "a/b/");
         assert_eq!(out_file("a/", "present.html"), "a/present.html");
         assert_eq!(out_file("404.html", "index.html"), "404.html");
     }

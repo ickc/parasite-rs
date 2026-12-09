@@ -280,6 +280,11 @@ fn feed(posts: &[&Record], site: &SiteConfig, base: &str) -> Vec<u8> {
         escape(description),
         escape(&site.lang)
     );
+    if !site.copyright.is_empty() {
+        let years = years(posts.iter().map(|p| p.date.as_str()));
+        let c = site.copyright.replace("{years}", &years);
+        x += &format!("<copyright>{}</copyright>\n", escape(&c));
+    }
     for p in posts {
         let link = escape(format!("{base}{}", p.url)).into_owned();
         x += &format!(

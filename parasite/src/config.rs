@@ -23,11 +23,16 @@ pub struct Config {
     /// → the output's (`""`: its root).
     #[serde(default)]
     pub files: BTreeMap<String, String>,
+    /// Directories whose files are copied by reference, those the pages
+    /// name: the site's directory → the output's.
+    #[serde(default)]
+    pub media: BTreeMap<String, String>,
     /// How every source is read.
     #[serde(default)]
     pub read: Read,
     /// MathJax's config (`window.MathJax`), as a table: written to
-    /// `assets/js/mathjax-config.js`, loaded before MathJax.
+    /// `assets/js/mathjax-config.js`, loaded before MathJax. Its
+    /// `macros-file`, a JSON file of the site's, is merged into `tex.macros`.
     #[serde(default)]
     pub mathjax: toml::Table,
     /// The outputs a source may have, by name; `html` is there unless
@@ -48,6 +53,25 @@ pub struct Read {
     pub bibliography: Option<PathBuf>,
     /// Its citation style (default: pandoc's, Chicago author-date).
     pub csl: Option<PathBuf>,
+    /// pandoc's `--default-image-extension`: for an image named without one.
+    pub default_image_extension: Option<String>,
+    /// How notebooks (`.ipynb`) are read.
+    #[serde(default)]
+    pub ipynb: Ipynb,
+}
+
+/// How notebooks are read: as stored, nothing executed.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct Ipynb {
+    /// pandoc's reader, with extensions (default `ipynb`).
+    pub from: Option<String>,
+    /// pandoc's `--ipynb-output` (`all`, `none`; default `best`).
+    pub output: Option<String>,
+    /// Keep the cells' Python code (pannb's `keep_inputs`; default: dropped,
+    /// pannb's `main`).
+    #[serde(default)]
+    pub keep_inputs: bool,
 }
 
 /// An output of a source: a writer, a template, typed options, filters,
@@ -61,7 +85,9 @@ pub struct Profile {
     /// A file of the theme.
     #[serde(default = "template")]
     pub template: String,
-    /// Its file in the page's directory (`index.html`: the page's URL).
+    /// Its file in the page's directory (`index.html`: the page's URL);
+    /// `{stem}.html`: the page is that file, beside its directory's place
+    /// (`a/b.md` at `a/b.html`), in this profile alone.
     #[serde(default = "file")]
     pub file: String,
     /// What a link to it from the page's other outputs says (default: its
@@ -73,6 +99,9 @@ pub struct Profile {
     /// Filters run on its documents only, after the read's.
     #[serde(default)]
     pub filters: Vec<Filter>,
+    /// Raw HTML at the end of the body.
+    #[serde(default)]
+    pub include_after: String,
 }
 
 impl Default for Profile {
@@ -120,6 +149,16 @@ pub struct SiteConfig {
     /// A sitemap (`sitemapindex.xml`, a piece a year); needs `url`.
     #[serde(default)]
     pub sitemap: bool,
+    /// The feed's copyright; `{years}` is the years of its posts.
+    #[serde(default)]
+    pub copyright: String,
+    /// An image in the header instead of the title: a URL from the
+    /// output's root.
+    #[serde(default)]
+    pub logo: String,
+    /// An empty `.nojekyll` at the output's root, for GitHub Pages.
+    #[serde(default)]
+    pub nojekyll: bool,
 }
 
 impl Default for SiteConfig {
@@ -146,6 +185,10 @@ pub struct Collection {
     /// (`format`).
     #[serde(default = "html")]
     pub profiles: Vec<String>,
+    /// The extensions of its sources (`.md`, `.markdown`: Markdown;
+    /// `.ipynb`: a notebook).
+    #[serde(default = "md")]
+    pub ext: Vec<String>,
 }
 
 /// A link of the navigation bar, or a menu of them.
@@ -162,6 +205,10 @@ pub struct NavItem {
 
 fn html() -> Vec<String> {
     vec!["html".into()]
+}
+
+fn md() -> Vec<String> {
+    vec![".md".into()]
 }
 
 fn writer() -> String {
