@@ -24,7 +24,7 @@ pub(crate) struct Page<'a> {
 #[derive(Serialize)]
 struct Json<'a> {
     version: u8,
-    groups: Vec<&'a str>,
+    groups: Vec<String>,
     colours: usize,
     nodes: Vec<Node<'a>>,
     links: Vec<Link<'a>>,
@@ -35,7 +35,7 @@ struct Node<'a> {
     id: &'a str,
     title: &'a str,
     date: &'a str,
-    categories: &'a [String],
+    categories: Vec<String>,
     citations: Vec<String>,
     external: Vec<String>,
     sources: Vec<String>,
@@ -61,7 +61,9 @@ pub(crate) fn graph(
         "" => String::new(),
         s => format!("{}/", s.trim_end_matches('/')),
     };
-    let mut nodes: Vec<&Page> = pages.iter().filter(|p| p.record.listed).collect();
+    // the posts, or with `directories` every page
+    let all = config.directories > 0;
+    let mut nodes: Vec<&Page> = pages.iter().filter(|p| all || p.record.listed).collect();
     nodes.sort_by(|a, b| a.outs[0].cmp(&b.outs[0]));
     // every output of a node stands for it; so does its source
     let mut alias: BTreeMap<&str, &str> = BTreeMap::new();
@@ -78,7 +80,7 @@ pub(crate) fn graph(
         }
     }
     let mut counts: BTreeMap<(&str, &str), usize> = BTreeMap::new();
-    let mut groups: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut groups: BTreeMap<String, usize> = BTreeMap::new();
     let mut json = Json {
         version: 1,
         groups: vec![],
@@ -100,8 +102,17 @@ pub(crate) fn graph(
                 *counts.entry((id, q)).or_default() += 1;
             }
         }
-        for t in r.tags.iter().filter(|t| !config.uncoloured.contains(t)) {
-            *groups.entry(t).or_default() += 1;
+        // its tags, or its directory `directories` deep
+        let categories = match all {
+            false => r.tags.clone(),
+            true => {
+                let dirs: Vec<&str> = page_dir(id).split('/').filter(|d| !d.is_empty()).collect();
+                let dir = dirs[..dirs.len().min(config.directories)].join("/");
+                if dir.is_empty() { vec![] } else { vec![dir] }
+            }
+        };
+        for t in categories.iter().filter(|t| !config.uncoloured.contains(t)) {
+            *groups.entry(t.clone()).or_default() += 1;
         }
         let external: BTreeSet<String> = r.urls.iter().filter_map(|u| external(u, &site)).collect();
         // what the bibliography has of what it cites: what citeproc lists
@@ -119,14 +130,14 @@ pub(crate) fn graph(
             id,
             title: if r.title.is_empty() { id } else { &r.title },
             date: &r.date,
-            categories: &r.tags,
+            categories,
             citations: cited,
             external: external.into_iter().collect(),
             sources: sources.into_iter().collect(),
         });
     }
     let mut groups: Vec<_> = groups.into_iter().collect();
-    groups.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    groups.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
     json.groups = groups.into_iter().map(|g| g.0).collect();
     json.links = counts
         .into_iter()

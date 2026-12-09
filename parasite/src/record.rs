@@ -149,17 +149,26 @@ pub(crate) fn place(
     };
 }
 
-/// The collection holding `path`: of those whose extensions it has, the
-/// one whose directory is the longest that holds it (the first of two).
+/// The collection holding `path`: of those whose extensions it has and
+/// that do not exclude it, the one whose directory is the longest that
+/// holds it (the first of two).
 pub(crate) fn collection<'a>(collections: &'a [Collection], path: &str) -> Option<&'a Collection> {
+    let under =
+        |p: &str, dir: &str| dir.is_empty() || p.strip_prefix(dir).is_some_and(|r| r.starts_with('/'));
     collections
         .iter()
         .filter(|c| {
-            (c.dir.is_empty()
-                || path
-                    .strip_prefix(c.dir.as_str())
-                    .is_some_and(|r| r.starts_with('/')))
+            let rel = path
+                .get(c.dir.len()..)
+                .unwrap_or_default()
+                .trim_start_matches('/');
+            let out = |x: &String| {
+                let x = x.trim_end_matches('/');
+                !x.is_empty() && (rel == x || under(rel, x))
+            };
+            under(path, &c.dir)
                 && c.ext.iter().any(|e| path.ends_with(e.as_str()))
+                && !c.exclude.iter().any(out)
         })
         .rev()
         .max_by_key(|c| c.dir.len())
@@ -252,6 +261,7 @@ mod tests {
             listed,
             profiles: vec![if out == "s" { "s" } else { "html" }.into()],
             ext: vec![".md".into(), ".ipynb".into()],
+            exclude: vec!["x.md".into(), "y/".into()],
         };
         let mut cs = vec![c("", "", false), c("posts", "", true), c("pages", "p", false)];
         cs.push(c("src", "s", true));
@@ -274,6 +284,9 @@ mod tests {
         assert_eq!(at("posts/a/s.markdown"), ("slides/a/s/".into(), false, "".into()));
         assert_eq!(at("src/a/b.c.md"), ("s/a/b.c.html".into(), true, "a".into()));
         assert!(collection(&cs[1..], "posts/x.txt").is_none());
+        assert!(collection(&cs[1..], "posts/x.md").is_none());
+        assert!(collection(&cs[1..], "posts/y/a.md").is_none());
+        assert!(collection(&cs[1..], "posts/xy.md").is_some());
         assert_eq!(page_dir("a/b.html"), "a/");
         assert_eq!(page_dir("a/b/"), "a/b/");
         assert_eq!(out_file("a/", "present.html"), "a/present.html");

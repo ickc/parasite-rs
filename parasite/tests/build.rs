@@ -91,6 +91,7 @@ dir = "pages"
 
 [[nav]]
 text = "Home"
+href = ""
 [[nav]]
 text = "More"
 menu = [{ text = "Archive", href = "archive/" }, { text = "Elsewhere", href = "https://example.org" }]
