@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="$lang$" xml:lang="$lang$">
+<head>
+<meta charset="utf-8" />
+<meta name="generator" content="para.site" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+$for(author-meta)$
+<meta name="author" content="$author-meta$" />
+$endfor$
+$if(date-meta)$
+<meta name="dcterms.date" content="$date-meta$" />
+$endif$
+$if(description-meta)$
+<meta name="description" content="$description-meta$" />
+$endif$
+<title>$pagetitle$$if(listing)$$elseif(site-titled)$$elseif(site-title)$ – $site-title$$endif$</title>
+<script src="${root}assets/para.js"></script>
+<link rel="stylesheet" href="${root}assets/para.css" />
+$if(graph)$
+<link rel="stylesheet" href="${root}paragraphic.css" />
+$endif$
+$for(css)$
+<link rel="stylesheet" href="$css$" />
+$endfor$
+$if(feed)$
+<link rel="alternate" type="application/rss+xml" title="RSS" href="${root}rss.xml" />
+$endif$
+$if(prev)$
+<link rel="prev" href="$prev.href$" />
+$endif$
+$if(next)$
+<link rel="next" href="$next.href$" />
+$endif$
+$if(math)$
+$if(mathjax-config)$
+<script src="${root}$mathjax-config$"></script>
+$endif$
+$math$
+$endif$
+$if(header-includes)$
+$header-includes$
+$endif$
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="bar">
+<a class="brand" href="$if(root)$$root$$else$./$endif$">$if(logo)$<img src="${root}$logo$" alt="$site-title$" />$else$$site-title$$endif$</a>
+$if(nav)$
+<nav aria-label="Site"><ul>
+${ nav:item() }
+</ul></nav>
+$endif$
+$if(search)$
+<form class="search" role="search" action="${root}$search$"><input type="search" name="q" aria-label="Search" placeholder="Search" /></form>
+$endif$
+<button type="button" class="mode" aria-label="Dark mode" aria-pressed="false" hidden="hidden">◐</button>
+</header>
+<div class="page">
+$if(sidebar)$
+<details class="side" open="open"><summary>Pages</summary>
+<nav aria-label="Pages"><ul>
+${ sidebar:item() }
+</ul></nav>
+</details>
+$endif$
+<aside class="aside">
+$if(table-of-contents)$
+<details class="toc" open="open"><summary>$if(toc-title)$$toc-title$$else$On this page$endif$</summary>
+<nav id="TOC" role="doc-toc" aria-label="Contents">
+$table-of-contents$
+</nav>
+</details>
+$endif$
+<div id="margin"></div>
+</aside>
+<main id="content">
+<article>
+$if(listing)$
+<h1 class="title">$pagetitle$</h1>
+<ul class="listing">
+$for(index)$
+<li><a href="$index.url$">$index.title$</a>$if(index.date)$ <time>$index.date$</time>$endif$$if(index.description)$<br />$index.description$$endif$</li>
+$endfor$
+</ul>
+$if(older-url)$
+<p><a href="$older-url$" rel="next">Older posts</a></p>
+$endif$
+$else$
+<header class="title-block">
+$if(title)$
+<h1 class="title">$title$</h1>
+$endif$
+$if(subtitle)$
+<p class="subtitle">$subtitle$</p>
+$endif$
+$if(categories)$
+<ul class="categories">$for(categories)$<li>$categories$</li>$endfor$</ul>
+$endif$
+$if(description)$
+<div class="description">$description$</div>
+$endif$
+$if(output-links)$
+<p class="outputs">$for(output-links)$<a href="$output-links.href$">$output-links.label$</a>$sep$ · $endfor$</p>
+$endif$
+$if(author)$
+<p class="meta"><span>By</span> $for(author)$$author$$sep$, $endfor$</p>
+$endif$
+$if(date)$
+<p class="meta"><span>$if(language.title-block-published)$$language.title-block-published$$else$Date$endif$</span> <time>$date$</time></p>
+$endif$
+</header>
+$endif$
+$body$
+$if(tag-links)$
+<ul class="tags">$for(tag-links)$<li><a href="$tag-links.href$" rel="tag">$tag-links.name$</a></li>$endfor$</ul>
+$endif$
+</article>
+$if(prev)$
+<nav class="pager" aria-label="Previous and next"><a href="$prev.href$" rel="prev">← $prev.text$</a>$if(next)$<a href="$next.href$" rel="next">$next.text$ →</a>$endif$</nav>
+$elseif(next)$
+<nav class="pager" aria-label="Previous and next"><span></span><a href="$next.href$" rel="next">$next.text$ →</a></nav>
+$endif$
+</main>
+</div>
+$if(footer)$
+<footer class="foot">
+$footer$
+</footer>
+$endif$
+$if(include-after)$
+$include-after$
+$endif$
+$if(graph)$
+<script src="${root}paragraphic-local.js" data-src="${root}graph.json"$if(graph-page)$ data-page="${root}$graph-page$"$endif$ data-margin="#margin" data-after="article" defer="defer"></script>
+$endif$
+</body>
+</html>

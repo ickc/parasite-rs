@@ -16,6 +16,7 @@
 //! hash of its inputs, kept in a cache outside the site: a node whose key did
 //! not change does not run.
 
+mod callout;
 pub mod check;
 pub mod config;
 mod derive;
@@ -23,9 +24,11 @@ pub mod engine;
 mod files;
 mod graph;
 mod media;
+mod nav;
 mod notebook;
 mod profile;
 mod record;
+#[cfg(feature = "search")]
 mod search;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -65,24 +68,44 @@ impl From<libpandoc::Error> for Error {
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
-/// The built-in theme, bootblog4: its templates, and its style sheets in
-/// one file.
-const THEME: [(&str, &str); 2] = [
-    ("page.html", include_str!("theme/bootblog4/page.html")),
-    ("slidy.html", include_str!("theme/bootblog4/slidy.html")),
-];
-const THEME_CSS: (&str, &str) = (
-    "assets/css/all-nocdn.css",
-    concat!(
-        include_str!("theme/bootblog4/bootstrap.css"),
-        include_str!("theme/bootblog4/rst_base.css"),
-        include_str!("theme/bootblog4/nikola_rst.css"),
-        include_str!("theme/bootblog4/code.css"),
-        include_str!("theme/bootblog4/theme.css"),
-        include_str!("theme/bootblog4/bootblog.css"),
-        include_str!("theme/bootblog4/custom.css"),
-    ),
-);
+/// A built-in theme: its templates (written to the cache, as pandoc reads
+/// templates from files) and its assets (written to the output).
+struct Theme {
+    name: &'static str,
+    templates: &'static [(&'static str, &'static str)],
+    assets: &'static [(&'static str, &'static str)],
+}
+const SLIDY: (&str, &str) = ("slidy.html", include_str!("theme/bootblog4/slidy.html"));
+/// bootblog4, the default: its style sheets in one file.
+const BOOTBLOG4: Theme = Theme {
+    name: "bootblog4",
+    templates: &[("page.html", include_str!("theme/bootblog4/page.html")), SLIDY],
+    assets: &[(
+        "assets/css/all-nocdn.css",
+        concat!(
+            include_str!("theme/bootblog4/bootstrap.css"),
+            include_str!("theme/bootblog4/rst_base.css"),
+            include_str!("theme/bootblog4/nikola_rst.css"),
+            include_str!("theme/bootblog4/code.css"),
+            include_str!("theme/bootblog4/theme.css"),
+            include_str!("theme/bootblog4/bootblog.css"),
+            include_str!("theme/bootblog4/custom.css"),
+        ),
+    )],
+};
+/// para, the small theme (`theme/para/README.md`).
+const PARA: Theme = Theme {
+    name: "para",
+    templates: &[
+        ("page.html", include_str!("theme/para/page.html")),
+        ("item.html", include_str!("theme/para/item.html")),
+        SLIDY,
+    ],
+    assets: &[
+        ("assets/para.css", include_str!("theme/para/para.css")),
+        ("assets/para.js", include_str!("theme/para/para.js")),
+    ],
+};
 /// paragraphic's viewer, the post graph's (`theme/paragraphic/README.md`).
 const VIEWER: [(&str, &str); 3] = [
     ("paragraphic.js", include_str!("theme/paragraphic/paragraphic.js")),
@@ -170,8 +193,10 @@ pub struct Site {
     output: PathBuf,
     cache: PathBuf,
     config: Config,
-    /// The built-in theme (its style sheets are written), or the site's.
-    builtin: bool,
+    /// The built-in theme (its assets are written), or none: the site's.
+    builtin: Option<&'static Theme>,
+    /// The navigation bar and the sidebar, resolved.
+    nav: nav::Nav,
     reader: Reader,
     /// citeproc's bibliography and style: it runs at the render, after the
     /// profile's filters.
@@ -219,6 +244,7 @@ impl Site {
                 listed: false,
                 profiles: vec![HTML.into()],
                 ext: vec![".md".into()],
+                exclude: vec![],
             });
         }
         for c in &mut config.collections {
@@ -237,16 +263,22 @@ impl Site {
         fs::create_dir_all(cache.join("docs")).map_err(io(&cache))?;
         let output = output_dir(&root, &config.site.output, options.output, trust)?;
 
-        let theme = match &config.site.theme {
-            Some(t) => confined(&root, &root.join(t), trust)?,
-            None => {
+        let builtin = match config.site.theme.as_ref().map(|t| t.to_str()) {
+            None | Some(Some("bootblog4")) => Some(&BOOTBLOG4),
+            Some(Some("para")) => Some(&PARA),
+            _ => None,
+        };
+        let theme = match (builtin, &config.site.theme) {
+            (Some(t), _) => {
                 let theme = cache.join("theme");
+                let _ = fs::remove_dir_all(&theme);
                 fs::create_dir_all(&theme).map_err(io(&theme))?;
-                for (name, text) in THEME {
+                for (name, text) in t.templates {
                     write_file(&theme.join(name), text.as_bytes())?;
                 }
                 theme
             }
+            (None, t) => confined(&root, &root.join(t.as_ref().expect("a theme")), trust)?,
         };
         if root.starts_with(&theme) {
             return Err(Error(format!(
@@ -263,7 +295,7 @@ impl Site {
         let mut filters =
             |fs: &[Filter], whose: &str| runnable(fs, whose, &root, trust, &mut left_out, &mut code);
         let reader = Reader {
-            format: FROM.into(),
+            format: read.from.clone().unwrap_or(FROM.into()),
             filters: filters(&read.filters, "read")?,
             default_image_extension: read.default_image_extension.clone(),
             ipynb_output: read.ipynb.output.clone(),
@@ -291,6 +323,10 @@ impl Site {
                 include_after: p.include_after.clone(),
             };
             profiles.insert(name.clone(), profile);
+        }
+        if config.search.is_some() && !cfg!(feature = "search") {
+            left_out.push("search: this build has none: skipped".into());
+            config.search = None;
         }
         if !profiles.contains_key(HTML) {
             return Err(Error("profiles.html: the pages' profile, not a PDF".into()));
@@ -357,13 +393,14 @@ impl Site {
         let mut skip = vec![output.clone(), theme.clone()];
         skip.extend(config.files.keys().map(|d| root.join(d)));
         let mut site = Site {
+            nav: nav::Nav::default(),
             skip,
             reader,
             citeproc,
             references: BTreeMap::new(),
             profiles,
             left_out,
-            builtin: config.site.theme.is_none(),
+            builtin,
             config,
             root,
             trust,
@@ -378,6 +415,7 @@ impl Site {
         if site.config.graph.is_some() && site.citeproc[0].is_some() {
             site.references = site.references()?;
         }
+        site.nav = site.resolve_nav();
         Ok(site)
     }
 
@@ -518,14 +556,28 @@ impl Site {
 
     /// The reader of the source `path`: a notebook's, or Markdown.
     fn reader_of(&self, path: &str) -> Reader {
-        let format = match path.ends_with(".ipynb") {
-            true => self.config.read.ipynb.from.as_deref().unwrap_or("ipynb"),
-            false => FROM,
-        };
-        Reader {
-            format: format.into(),
-            ..self.reader.clone()
+        let mut reader = self.reader.clone();
+        if path.ends_with(".ipynb") {
+            reader.format = self.config.read.ipynb.from.clone().unwrap_or("ipynb".into());
         }
+        reader
+    }
+
+    /// The navigation bar and the sidebar, from the config and the pages'
+    /// records as they are placed now.
+    fn resolve_nav(&self) -> nav::Nav {
+        let page = |p: &str| {
+            let (path, s) = self.index.sources.get_key_value(p)?;
+            let r = &s.record;
+            let title = if r.title.is_empty() { path } else { &r.title };
+            (!r.draft).then_some((r.url.as_str(), title.as_str()))
+        };
+        nav::Nav::new(&self.config.nav, &self.config.sidebar, page)
+    }
+
+    /// Whether the theme is `para`.
+    fn para(&self) -> bool {
+        self.builtin.is_some_and(|t| t.name == PARA.name)
     }
 
     /// Whether the profile `name` makes a page the file `{stem}.html`.
@@ -589,6 +641,7 @@ impl Site {
             let c = collection(collections, p).expect("a source is in a collection");
             place(&mut s.record, p, c, |n| stems.iter().any(|s| *s == n));
         }
+        self.nav = self.resolve_nav();
         self.warnings = self.left_out.clone();
         let records = || {
             self.index
@@ -651,11 +704,15 @@ impl Site {
                 derived.push((name.into(), Derived::Bytes(text.into())));
             }
             let d3 = "https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js";
+            let root = relative(&g.page, "");
             let html = format!(
-                "<div class=\"paragraphic\" data-src=\"../graph.json\"></div>\n<script src=\"{d3}\"></script>\n<script src=\"../paragraphic.js\"></script>"
+                "<div class=\"paragraphic\" data-src=\"{root}graph.json\"></div>\n<script src=\"{d3}\"></script>\n<script src=\"{root}paragraphic.js\"></script>"
             );
-            derived.push(raw_page("graph/", "Graph", html, None));
+            if !g.page.is_empty() {
+                derived.push(raw_page(&g.page, "Graph", html, None));
+            }
         }
+        #[cfg(feature = "search")]
         if let Some(s) = &self.config.search {
             let root = relative(&s.page, "");
             let css = format!("{root}pagefind/pagefind-ui.css");
@@ -672,7 +729,12 @@ impl Site {
             }
             // a render a profile: its output links to the others
             let outputs = self.outputs(&s.record);
-            let mut k = vec![self.inputs.as_bytes(), s.read.as_bytes(), s.record.url.as_bytes()];
+            let mut k = vec![
+                self.inputs.as_bytes(),
+                self.nav.key.as_bytes(),
+                s.read.as_bytes(),
+                s.record.url.as_bytes(),
+            ];
             k.extend(outputs.iter().map(|o| o.0.as_bytes()));
             for l in &s.record.links {
                 k.push(l.as_bytes());
@@ -690,6 +752,7 @@ impl Site {
                     let doc = panir::to_string(doc);
                     key(&[
                         self.inputs.as_bytes(),
+                        self.nav.key.as_bytes(),
                         url.as_bytes(),
                         doc.as_bytes(),
                         years.as_bytes(),
@@ -714,14 +777,10 @@ impl Site {
             let k = key(&[out]);
             jobs.push((out.into(), k, Job::Derived(out.into(), Derived::Bytes(vec![]))));
         }
-        if self.builtin {
-            let (out, css) = THEME_CSS;
-            let k = key(&[out, css]);
-            jobs.push((
-                out.into(),
-                k,
-                Job::Derived(out.into(), Derived::Bytes(css.into())),
-            ));
+        for (out, text) in self.builtin.map_or(&[][..], |t| t.assets) {
+            let k = key(&[out, text]);
+            let job = Job::Derived(out.to_string(), Derived::Bytes(text.as_bytes().into()));
+            jobs.push((out.to_string(), k, job));
         }
         for (dir, to) in &self.config.files {
             match self.static_files(dir, to) {
@@ -791,6 +850,7 @@ impl Site {
         }
         self.index.outputs = written;
         self.index.settings = self.settings.clone();
+        #[cfg(feature = "search")]
         if self.config.search.is_some() {
             match self.search(&docs) {
                 Ok(n) => stats.search = n,
@@ -962,6 +1022,7 @@ impl Site {
         panir::from_slice(&json).map_err(|e| Error(format!("{}: {e}", p.display())))
     }
 
+    #[cfg(feature = "search")]
     /// The search step, after the build: Pagefind's index of every page
     /// that is built, made again when its key (each page's URL, read and
     /// the record's fields it uses) changed; its files written where they
@@ -1075,9 +1136,16 @@ impl Site {
             .profiles
             .get(name)
             .ok_or_else(|| Error(format!("{name}: no such profile")))?;
-        // `toc: true` in its front matter: a table of contents, `toc-depth`
-        // deep (pandoc's default, 3)
-        let toc = flag(&doc.meta, "toc").then(|| {
+        if self.para() {
+            callout::callouts(&mut doc);
+        }
+        // `toc: true` in its front matter (in `para`, unless `toc: false`):
+        // a table of contents, `toc-depth` deep (pandoc's default, 3)
+        let on = match doc.meta.contains_key("toc") {
+            true => flag(&doc.meta, "toc"),
+            false => self.para(),
+        };
+        let toc = on.then(|| {
             let depth = doc.meta.get("toc-depth").map(panir::stringify);
             depth.and_then(|d| d.parse().ok()).unwrap_or(3)
         });
@@ -1103,27 +1171,44 @@ impl Site {
             doc.meta.insert("lang".into(), meta(&site.lang));
         }
         if !doc.meta.contains_key("title") && !doc.meta.contains_key("pagetitle") {
-            doc.meta.insert("pagetitle".into(), meta(fallback_title));
+            // in `para`, Quarto's: the file's name, lower case, without a
+            // number or date in front (`02-pandoc.md` is `pandoc`)
+            let stem = fallback_title.rsplit('/').next().unwrap_or_default();
+            let stem = stem.rsplit_once('.').map_or(stem, |s| s.0).to_lowercase();
+            let short = stem.trim_start_matches(|c: char| c.is_ascii_digit() || c == '-');
+            let title = if self.para() && !short.is_empty() {
+                short
+            } else {
+                fallback_title
+            };
+            doc.meta.insert("pagetitle".into(), meta(title));
         }
+        let title = doc.meta.get("title").map(panir::stringify);
         // the page's style sheets (the search page's), then the profile's
         let mut css = match doc.meta.remove("css") {
             Some(MetaValue::MetaList(l)) => l,
             Some(v) => vec![v],
             None => vec![],
         };
-        css.extend(profile.css.iter().map(|c| meta(c)));
+        css.extend(
+            profile
+                .css
+                .iter()
+                .map(|c| match c.contains(':') || c.starts_with('/') {
+                    true => meta(c),
+                    false => meta(&format!("{root}{c}")),
+                }),
+        );
         if !css.is_empty() {
             doc.meta.insert("css".into(), MetaValue::MetaList(css));
         }
         // the built-in theme has its style: none of pandoc's own (the
         // Python build gave every page a style sheet, which turns it off)
-        if self.builtin {
+        if self.builtin.is_some() {
             doc.meta.insert("document-css".into(), MetaValue::MetaBool(false));
         }
-        let nav: Vec<_> = self.config.nav.iter().map(|n| nav(n, &root)).collect();
-        if !nav.is_empty() {
-            doc.meta.insert("nav".into(), MetaValue::MetaList(nav));
-        }
+        doc.meta
+            .extend(self.nav.meta(url).into_iter().map(|(k, v)| (k.into(), v)));
         let mut variables = BTreeMap::from([
             ("root".to_string(), root),
             ("footer".to_string(), site.footer.replace("{years}", years)),
@@ -1137,11 +1222,16 @@ impl Site {
         if site.feed {
             variables.insert("feed".into(), "true".into());
         }
-        if self.config.graph.is_some() {
+        if let Some(g) = &self.config.graph {
             variables.insert("graph".into(), "true".into());
+            variables.insert("graph-page".into(), g.page.clone());
         }
         if let Some(s) = &self.config.search {
             variables.insert("search".into(), s.page.clone());
+        }
+        // a page titled as the site is not "X – X"
+        if title.as_deref() == Some(&site.title) {
+            variables.insert("site-titled".into(), "true".into());
         }
         variables.retain(|_, v| !v.is_empty());
         let writer = Writer {
@@ -1162,6 +1252,10 @@ impl Site {
     fn static_files(&self, dir: &str, to: &str) -> Result<Vec<(String, String, Job<'static>)>> {
         let from = confined(&self.root, &self.root.join(dir), self.trust)?;
         let to = to.trim_matches('/');
+        // a file, copied to `to`
+        if from.is_file() {
+            return Ok(copy(from, to.into()).into_iter().collect());
+        }
         let mut jobs = Vec::new();
         for f in walk(&self.root, &from, &self.skip, self.trust)? {
             let out = match to {
@@ -1287,20 +1381,6 @@ fn raw_page(url: &str, title: &str, html: String, css: Option<String>) -> (Strin
 
 fn meta(s: &str) -> MetaValue {
     MetaValue::MetaString(s.into())
-}
-
-/// A link of the navigation bar for a page at `root` from the site's.
-fn nav(item: &config::NavItem, root: &str) -> MetaValue {
-    let href = match item.href.contains(':') || item.href.starts_with(['/', '#']) {
-        true => item.href.clone(),
-        false => format!("{root}{}", item.href),
-    };
-    let mut m = BTreeMap::from([("text".into(), meta(&item.text)), ("href".into(), meta(&href))]);
-    if !item.menu.is_empty() {
-        let menu = item.menu.iter().map(|i| nav(i, root)).collect();
-        m.insert("menu".into(), MetaValue::MetaList(menu));
-    }
-    MetaValue::MetaMap(m)
 }
 
 /// A file's modification time, in nanoseconds (0 if unknown).

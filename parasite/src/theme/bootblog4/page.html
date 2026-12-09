@@ -191,7 +191,7 @@ $if(include-after)$
 $include-after$
 $endif$
 $if(graph)$
-<script src="${root}paragraphic-local.js" data-src="${root}graph.json" data-page="${root}graph/" data-after="article" defer="defer"></script>
+<script src="${root}paragraphic-local.js" data-src="${root}graph.json" $if(graph-page)$data-page="${root}$graph-page$"$endif$ data-after="article" defer="defer"></script>
 $endif$
 </body>
 </html>

@@ -19,6 +19,11 @@ pub struct Config {
     /// The navigation bar, on every page.
     #[serde(default)]
     pub nav: Vec<NavItem>,
+    /// The sidebar, a tree (a section is an entry with a `menu`), on every
+    /// page of the `para` theme; its pages in order give each named page
+    /// its previous and next.
+    #[serde(default)]
+    pub sidebar: Vec<NavItem>,
     /// Directories copied to the output as they are: the site's directory
     /// → the output's (`""`: its root).
     #[serde(default)]
@@ -50,6 +55,13 @@ pub struct Config {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Graph {
+    /// The graph's page (`""`: none, the site has its own).
+    #[serde(default = "graph_page")]
+    pub page: String,
+    /// `0`: the posts are the nodes, coloured by their tags; `n`: every
+    /// page, coloured by its directory, `n` deep.
+    #[serde(default)]
+    pub directories: usize,
     /// How many tags the viewer colours at first.
     #[serde(default = "colours")]
     pub colours: usize,
@@ -69,6 +81,8 @@ pub struct Search {
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Read {
+    /// The Markdown reader, with extensions (default `markdown`).
+    pub from: Option<String>,
     /// Filters run on every document as it is read, in order, for every
     /// profile.
     #[serde(default)]
@@ -118,7 +132,8 @@ pub struct Profile {
     /// What a link to it from the page's other outputs says (default: its
     /// name).
     pub label: Option<String>,
-    /// Style sheets, as URLs.
+    /// Style sheets, as URLs (from the output's root unless absolute),
+    /// after the theme's.
     #[serde(default)]
     pub css: Vec<String>,
     /// Filters run on its documents only, after the read's.
@@ -153,9 +168,9 @@ pub struct SiteConfig {
     /// inside it and not through a symbolic link (DESIGN, "Trust").
     #[serde(default = "output")]
     pub output: PathBuf,
-    /// A directory of the site's own theme (its `page.html`, a pandoc
-    /// template, and the partials it names); none: the built-in theme,
-    /// bootblog4.
+    /// A built-in theme, `para` or `bootblog4` (the default), or a
+    /// directory of the site's own (its `page.html`, a pandoc template, and
+    /// the partials it names; `./para` for one so named).
     pub theme: Option<PathBuf>,
     /// Raw HTML in every page's head.
     #[serde(default)]
@@ -214,16 +229,22 @@ pub struct Collection {
     /// `.ipynb`: a notebook).
     #[serde(default = "md")]
     pub ext: Vec<String>,
+    /// Files and directories left out, from `dir` (no globs).
+    #[serde(default)]
+    pub exclude: Vec<String>,
 }
 
-/// A link of the navigation bar, or a menu of them.
+/// A link of the navigation bar or the sidebar, or a menu (a section) of
+/// them. In a menu, an entry without `href` is a header, and `---` a
+/// separator; an `href` naming a source (`a.md`) is its page's, and
+/// without `text` says its title.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct NavItem {
+    #[serde(default)]
     pub text: String,
     /// From the site's root (`about/`; `""`: the front page), or a URL.
-    #[serde(default)]
-    pub href: String,
+    pub href: Option<String>,
     #[serde(default)]
     pub menu: Vec<NavItem>,
 }
@@ -258,6 +279,10 @@ fn lang() -> String {
 
 fn colours() -> usize {
     7
+}
+
+fn graph_page() -> String {
+    "graph/".into()
 }
 
 fn search_page() -> String {

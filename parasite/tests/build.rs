@@ -91,6 +91,7 @@ dir = "pages"
 
 [[nav]]
 text = "Home"
+href = ""
 [[nav]]
 text = "More"
 menu = [{ text = "Archive", href = "archive/" }, { text = "Elsewhere", href = "https://example.org" }]
@@ -731,6 +732,87 @@ fn a_change_stops_where_its_value_does() {
     // the output removed: written again, nothing read
     fs::remove_dir_all(f.site().join("output")).unwrap();
     assert_eq!(f.open(Trust::Untrusted).unwrap().build().unwrap(), stats(0, 3, 3));
+}
+
+/// The accessibility test's fixture (`scripts/a11y/site`: callouts, a
+/// sidebar, menus, search) builds valid XHTML in both built-in themes.
+#[test]
+fn both_themes_build_the_a11y_fixture() {
+    for theme in ["para", "bootblog4"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let f = Fixture { tmp };
+        copy(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/a11y/site"),
+            &f.site(),
+        );
+        let config = fs::read_to_string(f.site().join("parasite.toml")).unwrap();
+        let config = config.replace("theme = \"para\"", &format!("theme = \"{theme}\""));
+        fs::write(f.site().join("parasite.toml"), config).unwrap();
+        let mut site = f.open(Trust::Untrusted).unwrap();
+        site.build().unwrap();
+        assert_eq!(site.check().unwrap(), vec![]);
+        let index = f.out("index.html");
+        if theme == "para" {
+            assert!(
+                index.contains(r#"<details class="callout callout-caution"><summary"#),
+                "{index}"
+            );
+            assert!(index.contains(r#"<li class="sep"><hr /></li>"#), "{index}");
+            assert!(
+                f.out("more/other/index.html")
+                    .contains(r#"rel="prev" href="../../""#)
+            );
+            assert!(f.site().join("output/assets/para.js").is_file());
+        }
+    }
+}
+
+/// The sidebar (the `para` theme's) is a site input: every page shows it.
+/// A page it does not name costs the constant (1 read, 1 render, 1
+/// write) in a site of 10 pages and of 1,000; a change to it (a page added
+/// to it), or to the title of a page it names by its title, renders and
+/// writes every page.
+#[test]
+fn a_sidebar_is_a_site_input() {
+    const SIDEBAR: &str =
+        "sidebar = [{ href = \"p0.md\" }, { text = \"S\", menu = [{ href = \"p1.md\", text = \"One\" }] }";
+    let config = |more: &str| format!("{SIDEBAR}{more}]\n[site]\ntheme = \"para\"\n");
+    for n in [10, 1000] {
+        let tmp = tempfile::tempdir().unwrap();
+        let f = Fixture { tmp };
+        fs::create_dir_all(f.site()).unwrap();
+        fs::write(f.site().join("parasite.toml"), config("")).unwrap();
+        let page = |i: usize, title: &str| {
+            fs::write(
+                f.site().join(format!("p{i}.md")),
+                format!("---\ntitle: {title}\n---\n\nText {i}.\n"),
+            )
+            .unwrap();
+        };
+        for i in 0..n {
+            page(i, &format!("Page {i}"));
+        }
+        let build = || f.open(Trust::Untrusted).unwrap().build().unwrap();
+        build();
+        let one = f.out("p1/index.html");
+        assert!(one.contains(r#"<link rel="prev" href="../p0/" />"#), "{one}");
+        assert!(
+            one.contains(r#"<a href="../p1/" aria-current="page">One</a>"#),
+            "{one}"
+        );
+        // a page the sidebar does not name, or its text changed: itself
+        page(n, "New");
+        assert_eq!(build(), stats(1, 1, 1));
+        page(5, "Page 5, again");
+        assert_eq!(build(), stats(1, 1, 1));
+        // the title of a page it names by its title: every page
+        page(0, "Page zero");
+        assert_eq!(build(), stats(1, n + 1, n + 1));
+        assert!(f.out("p3/index.html").contains(">Page zero</a>"));
+        // a page added to it: every page, nothing read
+        fs::write(f.site().join("parasite.toml"), config(", { href = \"p2.md\" }")).unwrap();
+        assert_eq!(build(), stats(0, n + 1, n + 1));
+    }
 }
 
 #[test]
