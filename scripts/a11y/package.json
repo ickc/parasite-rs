@@ -1,0 +1,9 @@
+{
+  "name": "parasite-a11y",
+  "private": true,
+  "description": "scripts/a11y: axe-core in Playwright's Chromium",
+  "dependencies": {
+    "axe-core": "4.14.1",
+    "playwright": "1.65.1"
+  }
+}

@@ -103,7 +103,7 @@ $if(output-links)$
 <p class="outputs">$for(output-links)$<a href="$output-links.href$">$output-links.label$</a>$sep$ · $endfor$</p>
 $endif$
 $if(author)$
-<p class="meta"><span>$if(author/rest)$Authors$else$Author$endif$</span> $for(author)$$author$$sep$, $endfor$</p>
+<p class="meta"><span>By</span> $for(author)$$author$$sep$, $endfor$</p>
 $endif$
 $if(date)$
 <p class="meta"><span>$if(language.title-block-published)$$language.title-block-published$$else$Date$endif$</span> <time>$date$</time></p>

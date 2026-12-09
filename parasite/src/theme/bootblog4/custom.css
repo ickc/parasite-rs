@@ -181,3 +181,18 @@ figcaption::before {
 figcaption {
     text-align: center;
 }
+
+/* contrast, WCAG AA (scripts/a11y): the theme's colours darkened just
+   enough, its links and code, the muted text, the highlighter's tokens */
+a, a:hover { color: #117a65; }
+code { color: #c2185b; }
+.navbar-light .navbar-nav .nav-link { color: #595959; }
+.byline, .metadata, caption, #footer { color: #666666 !important; }
+#footer a, #content :is(p, li, td, th, dd, h2, h3, h4, h5, h6) a:not(.tag) { text-decoration: underline; }
+code span.kw, code span.cf, code span.im { color: #7a2899; }
+code span.dt, code span.dv, code span.bn, code span.fl, code span.cn, code span.pp,
+code span.sc, code span.ss, code span.bu, code span.ex { color: #8a4b00; }
+code span.st, code span.ch, code span.vs { color: #17631a; }
+code span.co, code span.do, code span.an, code span.cv, code span.in { color: #5b5b5b; }
+code span.fu, code span.at { color: #035f8a; }
+code span.al, code span.er, code span.wa { color: #ad1f17; }

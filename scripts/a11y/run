@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# The accessibility test of the built-in themes (DESIGN, "Profiles,
+# templates, themes"): axe-core in Playwright's Chromium, WCAG 2 A and AA,
+# in light and in dark, and every focus stop's indicator (axe.cjs), on the
+# fixture (site/: every place a colour goes wrong) built with each built-in
+# theme. Each must pass. More pages to check
+# (and pass): HTML files under target/, as arguments. A11Y_SHOTS=1 saves a
+# screenshot of each page in each mode in target/a11y/shots.
+#
+# Needs podman and Playwright's image; the network only the first time,
+# for `npm ci` into target/a11y/npm (package-lock.json). The check runs
+# with no network, in one `podman run --rm`: nothing is left running.
+# libpandoc as scripts/ci-local finds it (run that once first).
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+IMAGE=mcr.microsoft.com/playwright:v1.65.1-noble
+OUT=target/a11y
+
+if [ -z "${LIBPANDOC_PREFIX:-}" ]; then
+    for d in .libpandoc/*/; do export LIBPANDOC_PREFIX="$PWD/$d"; done
+    export LIBPANDOC_WASM="${LIBPANDOC_WASM:-$PWD/.libpandoc/libpandoc.wasm}"
+fi
+cargo build -q -p para
+
+pages=()
+for theme in para bootblog4; do
+    mkdir -p "$OUT/$theme"
+    sed "s/^theme = \"para\"/theme = \"$theme\"/" scripts/a11y/site/parasite.toml > "$OUT/$theme.toml"
+    XDG_CACHE_HOME="$PWD/$OUT/cache-$theme" target/debug/para build scripts/a11y/site \
+        --sandbox --config "$OUT/$theme.toml" -o "$OUT/$theme"
+    pages+=("/t/a11y/$theme/index.html" "/t/a11y/$theme/more/other/index.html")
+done
+for page in "$@"; do
+    case "$page" in
+        target/*) pages+=("/t/${page#target/}") ;;
+        *) echo "a11y: $page: not under target/" >&2; exit 1 ;;
+    esac
+done
+
+mkdir -p "$OUT/npm"
+if ! cmp -s scripts/a11y/package-lock.json "$OUT/npm/package-lock.json" || [ ! -d "$OUT/npm/node_modules" ]; then
+    cp scripts/a11y/package.json scripts/a11y/package-lock.json "$OUT/npm/"
+    podman run --rm --security-opt label=disable -v "$PWD/$OUT/npm:/w" -w /w "$IMAGE" \
+        npm ci --no-audit --no-fund
+fi
+shots=()
+if [ -n "${A11Y_SHOTS:-}" ]; then
+    mkdir -p "$OUT/shots"
+    shots=(-v "$PWD/$OUT/shots:/shots" -e A11Y_SHOTS=/shots)
+fi
+podman run --rm --network=none --security-opt label=disable "${shots[@]}" \
+    -v "$PWD/target:/t:ro" -v "$PWD/scripts/a11y:/s:ro" -e NODE_PATH=/t/a11y/npm/node_modules \
+    -e A11Y_ALL "$IMAGE" node /s/axe.cjs "${pages[@]}"

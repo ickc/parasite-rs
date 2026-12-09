@@ -1,0 +1,39 @@
+# The accessibility test's fixture (scripts/a11y/run): every place a colour
+# can go wrong, in the bar, the sidebar, the contents, the footer and the
+# page. scripts/a11y/run builds it once with each built-in theme.
+sidebar = [
+    { href = "index.md" },
+    { text = "A section", menu = [
+        { href = "more/other.md" },
+        { href = "https://example.org/", text = "Elsewhere" },
+    ] },
+]
+
+[site]
+title = "Accessibility fixture"
+theme = "para"
+footer = '<p>A footer with <a href="https://example.org/">a link</a> and <code>code</code>.</p>'
+
+[[collections]]
+dir = ""
+
+[read]
+from = "markdown+mark"
+
+[[nav]]
+href = "index.md"
+text = "Home"
+[[nav]]
+text = "A menu"
+menu = [
+    { text = "A header" },
+    { href = "more/other.md" },
+    { text = "---" },
+    { href = "https://example.org/", text = "Elsewhere" },
+]
+[[nav]]
+text = "Not a link"
+[[nav]]
+href = "more/other.md"
+
+[search]
