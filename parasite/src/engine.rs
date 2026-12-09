@@ -196,6 +196,8 @@ impl Engine for Libpandoc {
             "to": to.format,
             "standalone": true,
             "wrap": "none",
+            // TeX in the page, typeset by MathJax (DESIGN, "Profiles")
+            "html-math-method": {"method": "mathjax"},
             "template": to.template,
             "variables": to.variables,
         });

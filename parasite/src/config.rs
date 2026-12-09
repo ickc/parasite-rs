@@ -26,6 +26,10 @@ pub struct Config {
     /// How every source is read.
     #[serde(default)]
     pub read: Read,
+    /// MathJax's config (`window.MathJax`), as a table: written to
+    /// `assets/js/mathjax-config.js`, loaded before MathJax.
+    #[serde(default)]
+    pub mathjax: toml::Table,
     /// The outputs a source may have, by name; `html` is there unless
     /// the site sets it.
     #[serde(default)]

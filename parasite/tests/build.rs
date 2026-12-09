@@ -358,7 +358,7 @@ const WASM_FILTER: &str = r#"(module
         (br $more))))))"#;
 
 /// Profiles, content per profile, the filters of each kind under each
-/// trust, citeproc.
+/// trust, citeproc and MathJax.
 #[test]
 fn profiles_and_filters() {
     let f = Fixture::blog(1);
@@ -377,6 +377,9 @@ css = ["https://example.org/x.css"]
 
 [profiles.pdf]
 writer = "pdf"
+
+[mathjax]
+tex.packages = ["physics"]
 "#
     )
     .replace("[profiles.slides.filters]\n", "");
@@ -430,6 +433,11 @@ writer = "pdf"
     ] {
         assert!(out.contains(mine) && !out.contains(other), "{out}");
         assert!(out.contains("Quiet lua extmark"), "{out}");
+        assert!(out.contains(r#"\(x^2\)"#), "{out}");
+        assert!(
+            out.contains(r#"<script src="../../assets/js/mathjax-config.js"></script>"#),
+            "{out}"
+        );
         assert!(out.contains("Doe, Jane"), "{out}");
     }
     assert!(page.contains(r#"<a href="present.html">Slides</a>"#), "{page}");
@@ -440,6 +448,7 @@ writer = "pdf"
         "{slides}"
     );
     assert!(slides.contains(r#"class="slide"#), "{slides}");
+    assert!(f.out("assets/js/mathjax-config.js").contains(r#""physics""#));
     // the other post, in its collection's profile only
     assert!(!f.site().join("output/c/p0/present.html").exists());
 

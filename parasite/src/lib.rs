@@ -79,6 +79,8 @@ const THEME_CSS: (&str, &str) = (
         include_str!("theme/bootblog4/custom.css"),
     ),
 );
+/// Where the site's MathJax config is written.
+const MATHJAX: &str = "assets/js/mathjax-config.js";
 /// The reader of every source, for now.
 const FROM: &str = "markdown";
 /// The profile of the derived pages, and of a page at a file's URL
@@ -513,6 +515,16 @@ impl Site {
             };
             jobs.push((out_file(&url, "index.html"), k, Job::Derived(url, d)));
         }
+        if !self.config.mathjax.is_empty() {
+            let json =
+                serde_json::to_string_pretty(&self.config.mathjax).map_err(|e| Error(e.to_string()))?;
+            let js = format!("window.MathJax = {json};\n").into_bytes();
+            jobs.push((
+                MATHJAX.into(),
+                key(&[MATHJAX.as_bytes(), &js]),
+                Job::Derived(MATHJAX.into(), Derived::Bytes(js)),
+            ));
+        }
         if self.builtin {
             let (out, css) = THEME_CSS;
             let k = key(&[out, css]);
@@ -758,6 +770,9 @@ impl Site {
             ("footer".to_string(), site.footer.replace("{years}", years)),
             ("header-includes".to_string(), site.header_includes.clone()),
         ]);
+        if !self.config.mathjax.is_empty() {
+            variables.insert("mathjax-config".into(), MATHJAX.into());
+        }
         if site.feed {
             variables.insert("feed".into(), "true".into());
         }

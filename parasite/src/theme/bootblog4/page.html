@@ -26,6 +26,9 @@ $if(feed)$
   <link rel="alternate" type="application/rss+xml" title="RSS" href="${root}rss.xml" />
 $endif$
 $if(math)$
+$if(mathjax-config)$
+  <script src="${root}$mathjax-config$"></script>
+$endif$
   $math$
 $endif$
 $if(header-includes)$
