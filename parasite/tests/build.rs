@@ -662,6 +662,7 @@ bibliography = "refs.yaml"
 [profiles.html]
 label = "Report"
 css = ["https://example.org/x.css"]
+email-obfuscation = "javascript"
 
 [profiles.slides.filters]
 
@@ -694,7 +695,7 @@ tex.packages = ["physics"]
     .unwrap();
     fs::write(
         site.join("posts/c/two.md"),
-        "---\ntitle: Two\ndate: 2001-01-01\nformat:\n  html: default\n  slides:\n    metadata:\n      author: Slide Author\nnocite: |\n  @*\n---\n\n# One\n\nquiet lua extmark $x^2$\n\n::: {.content-visible when-format=\"html\"}\nonly-html\n:::\n\n::: {.content-hidden when-format=\"html\"}\nonly-slides\n:::\n",
+        "---\ntitle: Two\ndate: 2001-01-01\nformat:\n  html: default\n  slides:\n    metadata:\n      author: Slide Author\nnocite: |\n  @*\n---\n\n# One\n\nquiet lua extmark $x^2$ <me@example.org>\n\n::: {.content-visible when-format=\"html\"}\nonly-html\n:::\n\n::: {.content-hidden when-format=\"html\"}\nonly-slides\n:::\n",
     )
     .unwrap();
 
@@ -731,6 +732,13 @@ tex.packages = ["physics"]
         assert!(out.contains("Doe, Jane"), "{out}");
     }
     assert!(page.contains(r#"<a href="present.html">Slides</a>"#), "{page}");
+    // the address by a script (a comment to XML: the check passes), in
+    // the profile that asks
+    assert!(
+        page.contains("document.write") && !page.contains("me@example"),
+        "{page}"
+    );
+    assert!(slides.contains(r#"href="mailto:me@example.org""#), "{slides}");
     assert!(page.contains(r#"href="https://example.org/x.css""#), "{page}");
     assert!(slides.contains(r#"<a href="./">Report</a>"#), "{slides}");
     assert!(

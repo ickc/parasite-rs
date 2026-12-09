@@ -9,6 +9,7 @@ use libpandoc::wasm::WasmFilter;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::config::EmailObfuscation;
 use crate::{Error, Result};
 
 /// A document: pandoc's AST.
@@ -103,6 +104,7 @@ pub struct Writer {
     /// citeproc runs after the filters, with this bibliography and style.
     pub bibliography: Option<PathBuf>,
     pub csl: Option<PathBuf>,
+    pub email_obfuscation: EmailObfuscation,
 }
 
 pub trait Engine: Send + Sync {
@@ -255,6 +257,11 @@ impl Engine for Libpandoc {
         if let Some(c) = &to.csl {
             options["csl"] = json!(c);
         }
+        options["email-obfuscation"] = json!(match to.email_obfuscation {
+            EmailObfuscation::None => "none",
+            EmailObfuscation::References => "references",
+            EmailObfuscation::Javascript => "javascript",
+        });
         if let Some(depth) = to.toc {
             options["table-of-contents"] = json!(true);
             options["toc-depth"] = json!(depth);

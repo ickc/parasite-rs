@@ -142,6 +142,22 @@ pub struct Profile {
     /// Raw HTML at the end of the body.
     #[serde(default)]
     pub include_after: String,
+    /// How `mailto:` links are written, pandoc's `--email-obfuscation`.
+    #[serde(default)]
+    pub email_obfuscation: EmailObfuscation,
+}
+
+/// pandoc's methods of hiding an email address from harvesters.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EmailObfuscation {
+    /// The link as written (pandoc's default).
+    #[default]
+    None,
+    /// Its letters as character references.
+    References,
+    /// Written by an inline script (`<noscript>`: the address in words).
+    Javascript,
 }
 
 impl Default for Profile {

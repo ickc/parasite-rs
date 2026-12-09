@@ -185,6 +185,7 @@ struct Profile {
     css: Vec<String>,
     filters: Vec<Filter>,
     include_after: String,
+    email_obfuscation: config::EmailObfuscation,
 }
 
 pub struct Site {
@@ -327,6 +328,7 @@ impl Site {
                 css: p.css.clone(),
                 filters: filters(&p.filters, &format!("profile `{name}`"))?,
                 include_after: p.include_after.clone(),
+                email_obfuscation: p.email_obfuscation,
             };
             profiles.insert(name.clone(), profile);
         }
@@ -446,6 +448,7 @@ impl Site {
             toc: None,
             bibliography: self.citeproc[0].clone(),
             csl: self.citeproc[1].clone(),
+            email_obfuscation: Default::default(),
         };
         let json = self.engine.write(&doc, &writer, self.trust)?;
         let doc: Document = panir::from_slice(&json).map_err(|e| Error(e.to_string()))?;
@@ -1261,6 +1264,7 @@ impl Site {
             // a source's page: citeproc (a derived page cites nothing)
             bibliography: page.and(self.citeproc[0].clone()),
             csl: page.and(self.citeproc[1].clone()),
+            email_obfuscation: profile.email_obfuscation,
         };
         self.engine.write(&doc, &writer, self.trust)
     }
