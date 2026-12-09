@@ -967,13 +967,22 @@ impl Site {
     /// the record's fields it uses) changed; its files written where they
     /// differ, and those it no longer makes removed. The number written.
     fn search(&mut self, docs: &HashMap<String, Document>) -> Result<usize> {
-        let pages: Vec<_> = (self.index.sources.iter())
-            .filter(|s| !s.1.record.draft)
-            .collect();
+        // each page at its first output's URL (`a/b/present.html` for a
+        // page in slides alone)
+        let mut pages = Vec::new();
+        for (p, s) in self.index.sources.iter().filter(|s| !s.1.record.draft) {
+            if let Some((_, o)) = self.outputs(&s.record).first() {
+                let url = match o.file == "index.html" {
+                    true => s.record.url.clone(),
+                    false => out_file(&s.record.url, &o.file),
+                };
+                pages.push((p, s, url));
+            }
+        }
         let mut k = vec![self.settings.clone(), self.config.site.lang.clone()];
-        for (_, s) in &pages {
+        for (_, s, url) in &pages {
             let r = &s.record;
-            k.extend([&r.url, &s.read, &r.title, &r.tags.join("\n"), &r.category].map(String::from));
+            k.extend([url, &s.read, &r.title, &r.tags.join("\n"), &r.category].map(String::from));
         }
         let k = key(&k);
         let (old, names) = &self.index.search;
@@ -981,11 +990,11 @@ impl Site {
         if *old == k && names.iter().all(there) {
             return Ok(0);
         }
-        let entry = |(p, s): &(&String, &Source)| {
+        let entry = |(p, s, url): &(&String, &Source, String)| {
             let doc = self.document(p, docs.get(*p))?;
             let text: Vec<String> = doc.blocks.iter().map(panir::stringify).collect();
             Ok(search::Entry {
-                url: s.record.url.clone(),
+                url: url.clone(),
                 title: s.record.title.clone(),
                 text: text.join("\n"),
                 tags: s.record.tags.clone(),
