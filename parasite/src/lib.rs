@@ -1171,8 +1171,19 @@ impl Site {
             doc.meta.insert("lang".into(), meta(&site.lang));
         }
         if !doc.meta.contains_key("title") && !doc.meta.contains_key("pagetitle") {
-            doc.meta.insert("pagetitle".into(), meta(fallback_title));
+            // in `para`, Quarto's: the file's name, lower case, without a
+            // number or date in front (`02-pandoc.md` is `pandoc`)
+            let stem = fallback_title.rsplit('/').next().unwrap_or_default();
+            let stem = stem.rsplit_once('.').map_or(stem, |s| s.0).to_lowercase();
+            let short = stem.trim_start_matches(|c: char| c.is_ascii_digit() || c == '-');
+            let title = if self.para() && !short.is_empty() {
+                short
+            } else {
+                fallback_title
+            };
+            doc.meta.insert("pagetitle".into(), meta(title));
         }
+        let title = doc.meta.get("title").map(panir::stringify);
         // the page's style sheets (the search page's), then the profile's
         let mut css = match doc.meta.remove("css") {
             Some(MetaValue::MetaList(l)) => l,
@@ -1217,6 +1228,10 @@ impl Site {
         }
         if let Some(s) = &self.config.search {
             variables.insert("search".into(), s.page.clone());
+        }
+        // a page titled as the site is not "X – X"
+        if title.as_deref() == Some(&site.title) {
+            variables.insert("site-titled".into(), "true".into());
         }
         variables.retain(|_, v| !v.is_empty());
         let writer = Writer {

@@ -13,7 +13,7 @@ $endif$
 $if(description-meta)$
 <meta name="description" content="$description-meta$" />
 $endif$
-<title>$pagetitle$$if(listing)$$elseif(site-title)$ – $site-title$$endif$</title>
+<title>$pagetitle$$if(listing)$$elseif(site-titled)$$elseif(site-title)$ – $site-title$$endif$</title>
 <script src="${root}assets/para.js"></script>
 <link rel="stylesheet" href="${root}assets/para.css" />
 $if(graph)$
