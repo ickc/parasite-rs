@@ -18,6 +18,7 @@
 
 pub mod check;
 pub mod config;
+mod derive;
 pub mod engine;
 mod files;
 mod record;
@@ -28,15 +29,16 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use panir::{Attr, Block, Inline, Link, MetaValue, Target};
+use panir::{Inline, MetaValue};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use config::{Collection, Config};
+use derive::{Derived, derive, segment, years};
 pub use engine::{Document, Engine, Libpandoc, Reader, Trust, Writer};
-pub use files::home;
-use files::{confined, io, output_dir, walk, write_file};
+use files::{confined, copy_file, io, output_dir, walk, write_file};
 pub use record::Record;
-use record::{local_page, record, relative};
+use record::{collection, local_page, out_file, place, record, relative};
 
 /// What went wrong, said for a person.
 #[derive(Debug)]
@@ -58,10 +60,21 @@ impl From<libpandoc::Error> for Error {
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
-/// The built-in theme's template.
-const THEME: &str = include_str!("theme/page.html");
-/// The derived page: an index of every page (a stub of M1's listings).
-const INDEX: &str = "all/";
+/// The built-in theme, bootblog4: its template, and its style sheets in
+/// one file.
+const THEME: &str = include_str!("theme/bootblog4/page.html");
+const THEME_CSS: (&str, &str) = (
+    "assets/css/all-nocdn.css",
+    concat!(
+        include_str!("theme/bootblog4/bootstrap.css"),
+        include_str!("theme/bootblog4/rst_base.css"),
+        include_str!("theme/bootblog4/nikola_rst.css"),
+        include_str!("theme/bootblog4/code.css"),
+        include_str!("theme/bootblog4/theme.css"),
+        include_str!("theme/bootblog4/bootblog.css"),
+        include_str!("theme/bootblog4/custom.css"),
+    ),
+);
 /// The reader of every source, for now.
 const FROM: &str = "markdown";
 
@@ -71,9 +84,12 @@ pub struct Options {
     /// Where to write, instead of the config's `output`: the builder's
     /// choice, so taken as it is, links followed, trusted or not.
     pub output: Option<PathBuf>,
-    /// The cache directory (default `$XDG_CACHE_HOME/para/<hash of the
-    /// site's path>`).
+    /// The cache directory (default `para/<hash of the site's path>` in the
+    /// system's cache directory).
     pub cache: Option<PathBuf>,
+    /// The config, instead of the site's `parasite.toml`: the builder's
+    /// choice, read wherever it is.
+    pub config: Option<PathBuf>,
 }
 
 /// The nodes that ran.
@@ -106,7 +122,9 @@ pub struct Site {
     trust: Trust,
     output: PathBuf,
     cache: PathBuf,
-    title: String,
+    config: Config,
+    /// The built-in theme (its style sheets are written), or the site's.
+    builtin: bool,
     template: PathBuf,
     /// Directories in the site that hold no sources (the output, the theme).
     skip: Vec<PathBuf>,
@@ -115,6 +133,7 @@ pub struct Site {
     inputs: String,
     engine: Box<dyn Engine>,
     index: Index,
+    warnings: Vec<String>,
 }
 
 impl Site {
@@ -123,22 +142,38 @@ impl Site {
     pub fn open(dir: impl AsRef<Path>, trust: Trust, options: Options) -> Result<Site> {
         let dir = dir.as_ref();
         let root = dir.canonicalize().map_err(io(dir))?;
-        let config_path = root.join("parasite.toml");
-        let config_text = match config_path.exists() {
-            true => {
+        let config_path = options
+            .config
+            .clone()
+            .unwrap_or_else(|| root.join("parasite.toml"));
+        let config_text = match (&options.config, config_path.exists()) {
+            (Some(given), _) => fs::read_to_string(given).map_err(io(given))?,
+            (None, true) => {
                 let real = confined(&root, &config_path, trust)?;
                 fs::read_to_string(&real).map_err(io(&real))?
             }
-            false => String::new(),
+            (None, false) => String::new(),
         };
-        let config: config::Config =
+        let mut config: Config =
             toml::from_str(&config_text).map_err(|e| Error(format!("{}: {e}", config_path.display())))?;
+        if config.collections.is_empty() {
+            config.collections.push(Collection {
+                dir: String::new(),
+                out: String::new(),
+                listed: false,
+            });
+        }
+        for c in &mut config.collections {
+            c.dir = c.dir.trim_matches('/').into();
+        }
 
         let cache = match options.cache {
             Some(c) => c,
             None => {
                 let id = blake3::hash(root.as_os_str().as_encoded_bytes()).to_hex();
-                home("XDG_CACHE_HOME", ".cache").join("para").join(&id[..16])
+                let dir = dirs::cache_dir()
+                    .ok_or_else(|| Error("no cache directory on this system: give one".into()))?;
+                dir.join("para").join(&id[..16])
             }
         };
         fs::create_dir_all(cache.join("docs")).map_err(io(&cache))?;
@@ -180,10 +215,13 @@ impl Site {
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
+        let mut skip = vec![output.clone(), theme.clone()];
+        skip.extend(config.files.keys().map(|d| root.join(d)));
         Ok(Site {
-            skip: vec![output.clone(), theme.clone()],
+            skip,
             template: theme.join("page.html"),
-            title: config.site.title,
+            builtin: config.site.theme.is_none(),
+            config,
             root,
             trust,
             output,
@@ -192,7 +230,13 @@ impl Site {
             inputs,
             engine: Box::new(engine),
             index,
+            warnings: Vec::new(),
         })
+    }
+
+    /// What the last build left out, and why: one line each.
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
     }
 
     /// Where the pages are written.
@@ -204,7 +248,7 @@ impl Site {
     pub fn build(&mut self) -> Result<Stats> {
         let sources = walk(&self.root, &self.root, &self.skip, self.trust)?
             .into_iter()
-            .filter(|s| s.ends_with(".md"))
+            .filter(|s| s.ends_with(".md") && collection(&self.config.collections, s).is_some())
             .collect();
         self.run(sources, None)
     }
@@ -234,16 +278,21 @@ impl Site {
             .source_of(path)
             .ok_or_else(|| Error(format!("{}: not a source of the site", path.display())))?;
         let doc = self.engine.read(text.as_bytes(), &reader(), self.trust)?;
-        let record = record(&rel, &doc);
+        let mut record = record(&rel, &doc);
+        place(&mut record, &rel, self.collection(&rel));
         self.page(&rel, &record, doc)
     }
 
     /// Every HTML file in the output that does not parse as XML, with its
-    /// first fault.
+    /// first fault; not the static files, which are the site's as they are.
     pub fn check(&self) -> Result<Vec<(String, String)>> {
+        let mut copied = BTreeSet::new();
+        for (dir, to) in &self.config.files {
+            copied.extend(self.static_files(dir, to)?.into_iter().map(|j| j.0));
+        }
         let mut faults = Vec::new();
         for f in walk(&self.output, &self.output, &[], self.trust)? {
-            if f.ends_with(".html") {
+            if f.ends_with(".html") && !copied.contains(&f) {
                 let path = self.output.join(&f);
                 let text = fs::read_to_string(&path).map_err(io(&path))?;
                 if let Err(e) = check::xhtml(&text) {
@@ -266,7 +315,13 @@ impl Site {
         let hidden = names.iter().any(|n| n.starts_with('.'));
         let skipped = self.skip.iter().any(|s| abs.starts_with(s));
         let rel = names.join("/");
-        (rel.ends_with(".md") && !hidden && !skipped).then_some(rel)
+        let ours = collection(&self.config.collections, &rel).is_some();
+        (rel.ends_with(".md") && !hidden && !skipped && ours).then_some(rel)
+    }
+
+    /// The collection of a source (there is one: sources are found in one).
+    fn collection(&self, path: &str) -> &Collection {
+        collection(&self.config.collections, path).expect("a source is in a collection")
     }
 
     /// Run the graph on `sources`, looking only at those in `stat` if given
@@ -304,9 +359,32 @@ impl Site {
             }
         }
 
-        // render and write nodes: each page, and the derived one
+        // where each page goes: from its path and collection, every build
+        // (the config may have changed; no read needed)
+        let collections = &self.config.collections;
+        for (p, s) in &mut self.index.sources {
+            place(
+                &mut s.record,
+                p,
+                collection(collections, p).expect("a source is in a collection"),
+            );
+        }
+        self.warnings = Vec::new();
+        let mut skipped: BTreeMap<&str, usize> = BTreeMap::new();
+        for s in self.index.sources.values() {
+            for f in &s.record.skipped {
+                *skipped.entry(f).or_default() += 1;
+            }
+        }
+        for (f, n) in skipped {
+            self.warnings
+                .push(format!("{n} pages ask for `{f}`: not built by this version"));
+        }
+
+        // render, copy and write nodes: each page, the derived ones, the
+        // static files
         let sources = &self.index.sources;
-        let mut jobs: Vec<(String, String, Option<&str>)> = sources
+        let mut jobs: Vec<(String, String, Job)> = sources
             .iter()
             .map(|(p, s)| {
                 let mut k = vec![self.inputs.as_bytes(), s.read.as_bytes(), s.record.url.as_bytes()];
@@ -314,18 +392,47 @@ impl Site {
                     k.push(l.as_bytes());
                     k.push(sources.get(l).map_or(&b""[..], |t| t.record.url.as_bytes()));
                 }
-                (format!("{}index.html", s.record.url), key(&k), Some(p.as_str()))
+                (out_file(&s.record.url), key(&k), Job::Page(p.as_str()))
             })
             .collect();
-        let mut k = vec![self.inputs.as_bytes(), INDEX.as_bytes()];
-        for s in sources.values() {
-            k.extend([s.record.url.as_bytes(), s.record.title.as_bytes()]);
+        let records = sources.values().map(|s| &s.record);
+        for (url, d) in derive(records, &self.config.site, &mut self.warnings) {
+            let k = match &d {
+                Derived::Page(doc, years) => {
+                    let doc = panir::to_string(doc);
+                    key(&[
+                        self.inputs.as_bytes(),
+                        url.as_bytes(),
+                        doc.as_bytes(),
+                        years.as_bytes(),
+                    ])
+                }
+                Derived::Bytes(b) => key(&[url.as_bytes(), b]),
+            };
+            jobs.push((out_file(&url), k, Job::Derived(url, d)));
         }
-        jobs.push((format!("{INDEX}index.html"), key(&k), None));
-        jobs.sort();
+        if self.builtin {
+            let (out, css) = THEME_CSS;
+            let k = key(&[out, css]);
+            jobs.push((
+                out.into(),
+                k,
+                Job::Derived(out.into(), Derived::Bytes(css.into())),
+            ));
+        }
+        for (dir, to) in &self.config.files {
+            match self.static_files(dir, to) {
+                Ok(files) => jobs.extend(files),
+                Err(e) => errors.push(format!("{dir}: {e}")),
+            }
+        }
+        jobs.sort_by(|a, b| a.0.cmp(&b.0));
         for w in jobs.windows(2) {
             if w[0].0 == w[1].0 {
-                errors.push(format!("{}: written by two pages", w[0].0));
+                errors.push(format!(
+                    "{}: written twice (two pages, or a page and a file)",
+                    w[0].0
+                ));
             }
         }
         jobs.dedup_by(|a, b| a.0 == b.0);
@@ -333,24 +440,35 @@ impl Site {
         let outputs = std::mem::take(&mut self.index.outputs);
         let done: Vec<_> = jobs
             .par_iter()
-            .map(|(out, k, source)| {
+            .map(|(out, k, job)| {
                 let same = outputs.get(out) == Some(k) && (stat.is_some() || self.output.join(out).is_file());
                 if same {
                     return (out, k, Ok(None));
                 }
-                let bytes = match source {
-                    Some(p) => self.source_page(p, docs.get(*p)),
-                    None => self.render(self.index_page(), INDEX, "All pages"),
+                let bytes = match job {
+                    Job::Page(p) => self.source_page(p, docs.get(*p)),
+                    Job::Derived(url, Derived::Page(doc, years)) => self.render(doc.clone(), url, url, years),
+                    Job::Derived(_, Derived::Bytes(b)) => Ok(b.clone()),
+                    Job::Copy(src) => {
+                        let copied = self
+                            .below_output(out)
+                            .and_then(|()| copy_file(src, &self.output.join(out)));
+                        return (out, k, copied.map(|()| Some((false, true))));
+                    }
                 };
-                (out, k, bytes.and_then(|b| self.write(out, &b)).map(Some))
+                (
+                    out,
+                    k,
+                    bytes.and_then(|b| self.write(out, &b)).map(|w| Some((true, w))),
+                )
             })
             .collect();
         let mut written = BTreeMap::new();
         for (out, k, r) in done {
             match r {
-                Ok(wrote) => {
-                    if let Some(wrote) = wrote {
-                        stats.render += 1;
+                Ok(ran) => {
+                    if let Some((rendered, wrote)) = ran {
+                        stats.render += usize::from(rendered);
                         stats.write += usize::from(wrote);
                     }
                     written.insert(out.clone(), k.clone());
@@ -358,7 +476,7 @@ impl Site {
                 Err(e) => errors.push(format!("{out}: {e}")),
             }
         }
-        let gone = |o: &&String| jobs.binary_search_by(|j| j.0.cmp(o)).is_err();
+        let gone = |o: &&String| jobs.binary_search_by(|j| j.0.as_str().cmp(o)).is_err();
         for out in outputs.keys().filter(gone) {
             if self.below_output(out).is_ok() {
                 let _ = fs::remove_file(self.output.join(out));
@@ -385,11 +503,7 @@ impl Site {
         let real = confined(&self.root, &self.root.join(path), self.trust)?;
         let meta = fs::metadata(&real).map_err(io(&real))?;
         let size = meta.len();
-        let mtime = meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map_or(0, |d| d.as_nanos());
+        let mtime = mtime(&meta);
         if let Some(o) = old
             && (o.size, o.mtime) == (size, mtime)
         {
@@ -463,45 +577,76 @@ impl Site {
             }
         }
         panir::VisitMut::visit_pandoc(&mut Links(self, path, &record.url), &mut doc);
-        self.render(doc, &record.url, path)
+        // a post's tags, linking to their pages
+        if record.listed {
+            let tag = |t: &String| {
+                let m = [
+                    ("name", t.clone()),
+                    ("href", relative(&record.url, &format!("tags/{t}/"))),
+                ];
+                MetaValue::MetaMap(m.into_iter().map(|(k, v)| (k.into(), meta(&v))).collect())
+            };
+            let tags = record.tags.iter().filter(|t| segment(t)).map(tag).collect();
+            doc.meta.insert("tag-links".into(), MetaValue::MetaList(tags));
+        }
+        let years = years(std::iter::once(record.date.as_str()));
+        self.render(doc, &record.url, path, &years)
     }
 
-    /// Render a page at `url` with the site's template.
-    fn render(&self, mut doc: Document, url: &str, fallback_title: &str) -> Result<Vec<u8>> {
-        let meta = |s: &str| MetaValue::MetaString(s.into());
-        doc.meta.insert("site-title".into(), meta(&self.title));
+    /// Render a page at `url` with the site's template; `{years}` in the
+    /// footer is `years`.
+    fn render(&self, mut doc: Document, url: &str, fallback_title: &str, years: &str) -> Result<Vec<u8>> {
+        let site = &self.config.site;
+        let root = relative(url, "");
+        doc.meta.insert("site-title".into(), meta(&site.title));
+        if !doc.meta.contains_key("lang") {
+            doc.meta.insert("lang".into(), meta(&site.lang));
+        }
         if !doc.meta.contains_key("title") && !doc.meta.contains_key("pagetitle") {
             doc.meta.insert("pagetitle".into(), meta(fallback_title));
         }
+        let nav: Vec<_> = self.config.nav.iter().map(|n| nav(n, &root)).collect();
+        if !nav.is_empty() {
+            doc.meta.insert("nav".into(), MetaValue::MetaList(nav));
+        }
+        let mut variables = BTreeMap::from([
+            ("root".to_string(), root),
+            ("footer".to_string(), site.footer.replace("{years}", years)),
+            ("header-includes".to_string(), site.header_includes.clone()),
+        ]);
+        if site.feed {
+            variables.insert("feed".into(), "true".into());
+        }
+        variables.retain(|_, v| !v.is_empty());
         let writer = Writer {
             format: "html5".into(),
             template: self.template.clone(),
-            variables: [("root".to_string(), relative(url, ""))].into(),
+            variables,
         };
         self.engine.write(&doc, &writer, self.trust)
     }
 
-    /// The derived page: every page, from the records only.
-    fn index_page(&self) -> Document {
-        let mut records: Vec<&Record> = self.index.sources.values().map(|s| &s.record).collect();
-        records.sort_by(|a, b| a.url.cmp(&b.url));
-        let item = |r: &Record| {
-            let text = if r.title.is_empty() { &r.url } else { &r.title };
-            let link = Link {
-                attr: Attr::default(),
-                content: vec![Inline::Str(text.as_str().into())],
-                target: Target {
-                    url: relative(INDEX, &r.url).into(),
-                    title: "".into(),
-                },
+    /// The static files of the site's directory `dir`, copied to `to` in
+    /// the output: a copy node each, keyed by the file's size and time.
+    fn static_files(&self, dir: &str, to: &str) -> Result<Vec<(String, String, Job<'static>)>> {
+        let from = confined(&self.root, &self.root.join(dir), self.trust)?;
+        let to = to.trim_matches('/');
+        let mut jobs = Vec::new();
+        for f in walk(&self.root, &from, &self.skip, self.trust)? {
+            let src = from.join(&f);
+            let meta = fs::metadata(&src).map_err(io(&src))?;
+            let k = key(&[
+                src.as_os_str().as_encoded_bytes(),
+                &meta.len().to_le_bytes(),
+                &mtime(&meta).to_le_bytes(),
+            ]);
+            let out = match to {
+                "" => f,
+                _ => format!("{to}/{f}"),
             };
-            vec![Block::Plain(vec![Inline::Link(Box::new(link))])]
-        };
-        let mut doc = Document::default();
-        doc.meta
-            .insert("title".into(), MetaValue::MetaString("All pages".into()));
-        doc.blocks = vec![Block::BulletList(records.into_iter().map(item).collect())];
-        doc
+            jobs.push((out, k, Job::Copy(src)));
+        }
+        Ok(jobs)
     }
 
     /// The write node: `bytes` to `out` in the output, if they differ from
@@ -519,9 +664,13 @@ impl Site {
         Ok(true)
     }
 
-    /// Untrusted, no symbolic link below the output's root on the way to
-    /// `out`: the site could have put one there, leading anywhere.
+    /// `out` is below the output's root: no `..` (a tag can name one);
+    /// untrusted, no symbolic link on the way, as the site could have put
+    /// one there, leading anywhere.
     fn below_output(&self, out: &str) -> Result<()> {
+        if out.split('/').any(|n| matches!(n, "" | "." | "..")) {
+            return Err(Error(format!("{out}: not a path below the output")));
+        }
         if self.trust == Trust::Trusted {
             return Ok(());
         }
@@ -541,6 +690,42 @@ impl Site {
 
 fn reader() -> Reader {
     Reader { format: FROM.into() }
+}
+
+/// What a render, copy and write node does.
+enum Job<'a> {
+    /// A source's page.
+    Page(&'a str),
+    /// A derived output, at its URL.
+    Derived(String, Derived),
+    /// A static file, from there.
+    Copy(PathBuf),
+}
+
+fn meta(s: &str) -> MetaValue {
+    MetaValue::MetaString(s.into())
+}
+
+/// A link of the navigation bar for a page at `root` from the site's.
+fn nav(item: &config::NavItem, root: &str) -> MetaValue {
+    let href = match item.href.contains(':') || item.href.starts_with(['/', '#']) {
+        true => item.href.clone(),
+        false => format!("{root}{}", item.href),
+    };
+    let mut m = BTreeMap::from([("text".into(), meta(&item.text)), ("href".into(), meta(&href))]);
+    if !item.menu.is_empty() {
+        let menu = item.menu.iter().map(|i| nav(i, root)).collect();
+        m.insert("menu".into(), MetaValue::MetaList(menu));
+    }
+    MetaValue::MetaMap(m)
+}
+
+/// A file's modification time, in nanoseconds (0 if unknown).
+fn mtime(meta: &fs::Metadata) -> u128 {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos())
 }
 
 /// A hash of `parts`, each length-prefixed: a node's key.

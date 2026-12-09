@@ -21,23 +21,30 @@ impl Fixture {
         Fixture { tmp }
     }
 
-    /// A site of `n` pages, each linking to the one before.
-    fn pages(n: usize) -> Self {
+    /// A blog of `n` posts, each linking to the one before, all in one
+    /// category and with one tag (the posts of 300 days a year), and a
+    /// page; the newest 5 on the front page, a feed and a sitemap.
+    fn blog(n: usize) -> Self {
         let tmp = tempfile::tempdir().unwrap();
-        fs::create_dir_all(tmp.path().join("site")).unwrap();
         let f = Fixture { tmp };
+        fs::create_dir_all(f.site().join("posts/c")).unwrap();
+        fs::create_dir_all(f.site().join("pages")).unwrap();
+        fs::create_dir_all(f.site().join("static")).unwrap();
+        fs::write(f.site().join("parasite.toml"), BLOG).unwrap();
+        fs::write(f.site().join("pages/about.md"), "# About\n").unwrap();
         for i in 0..n {
-            f.page(i);
+            f.post(i);
         }
         f
     }
 
-    fn page(&self, i: usize) {
+    fn post(&self, i: usize) {
+        let date = format!("{}-{:02}-{:02}", 2000 + i / 300, i % 300 / 25 + 1, i % 25 + 1);
         let text = format!(
-            "---\ntitle: Page {i}\n---\n\nAfter [the one before](p{}.md).\n",
+            "---\ntitle: Post {i}\ndate: {date}\ntags: [t]\n---\n\nAfter [the one before](p{}.md).\n",
             i.saturating_sub(1)
         );
-        fs::write(self.site().join(format!("p{i}.md")), text).unwrap();
+        fs::write(self.site().join(format!("posts/c/p{i}.md")), text).unwrap();
     }
 
     fn site(&self) -> PathBuf {
@@ -50,13 +57,47 @@ impl Fixture {
 
     fn open_with(&self, trust: Trust, output: Option<PathBuf>) -> parasite::Result<Site> {
         let cache = Some(self.tmp.path().join("cache"));
-        Site::open(self.site(), trust, Options { output, cache })
+        Site::open(
+            self.site(),
+            trust,
+            Options {
+                output,
+                cache,
+                config: None,
+            },
+        )
     }
 
     fn out(&self, page: &str) -> String {
         fs::read_to_string(self.site().join("output").join(page)).unwrap()
     }
 }
+
+const BLOG: &str = r#"
+[site]
+title = "A blog"
+url = "https://example.org/blog"
+newest = 5
+feed = true
+sitemap = true
+footer = "© {years}"
+
+[[collections]]
+dir = "posts"
+listed = true
+
+[[collections]]
+dir = "pages"
+
+[[nav]]
+text = "Home"
+[[nav]]
+text = "More"
+menu = [{ text = "Archive", href = "archive/" }, { text = "Elsewhere", href = "https://example.org" }]
+
+[files]
+static = ""
+"#;
 
 fn copy(from: &Path, to: &Path) {
     fs::create_dir_all(to).unwrap();
@@ -78,7 +119,7 @@ fn the_fixture_builds_valid_xhtml() {
     for trust in [Trust::Untrusted, Trust::Trusted] {
         let f = Fixture::new();
         let mut site = f.open(trust).unwrap();
-        // three pages and the index of pages
+        // three pages and the theme's style sheets
         assert_eq!(site.build().unwrap(), stats(3, 4, 4));
         assert_eq!(site.check().unwrap(), vec![]);
         let index = f.out("index.html");
@@ -87,18 +128,20 @@ fn the_fixture_builds_valid_xhtml() {
         assert!(index.contains(r#"href="https://pandoc.org""#), "{index}");
         assert!(index.contains("Fixture &amp; friends"), "{index}");
         assert!(
-            index.contains("<title>1 &lt; 2 &amp; 3 – Fixture &amp; friends</title>"),
+            index.contains("<title>1 &lt; 2 &amp; 3 | Fixture &amp; friends</title>"),
             "{index}"
         );
         let b = f.out("sub/b/index.html");
         assert!(b.contains(r#"href="../../a/""#), "{b}");
         assert!(b.contains(r#"href="missing.md""#), "{b}");
         assert!(
-            b.contains("<title>sub/b.md – Fixture &amp; friends</title>"),
+            b.contains("<title>sub/b.md | Fixture &amp; friends</title>"),
             "{b}"
         );
-        let all = f.out("all/index.html");
-        assert!(all.contains(r#"<a href="../sub/b/">sub/b/</a>"#), "{all}");
+        assert!(b.contains(r#"href="../../assets/css/all-nocdn.css""#), "{b}");
+        assert!(f.site().join("output/assets/css/all-nocdn.css").is_file());
+        // no posts, no listings
+        assert!(!f.site().join("output/archive").exists());
     }
 }
 
@@ -118,24 +161,164 @@ fn nothing_changed_runs_nothing() {
     );
 }
 
-/// DESIGN's test: one more page in a site of 10 and of 1,000 runs the same
-/// nodes. The new page is read, rendered and written, and so is the index
-/// of pages (one node; M1's listings are buckets).
+/// DESIGN's test: one more post in a blog of 10 and of 1,000 runs the
+/// same nodes: it is read, rendered and written, and so are the front
+/// page, the archive's year, its tag's page and year, its category's page
+/// and year, the feed and the sitemap's piece of the year: 1 read, 9
+/// renders, 9 writes. (The newest 5 are shown, so both blogs have a page
+/// a year for the tag and the category.)
 #[test]
-fn one_more_page_costs_the_same() {
+fn one_more_post_costs_the_same() {
     let mut counts = Vec::new();
     for n in [10, 1000] {
-        let f = Fixture::pages(n);
+        let f = Fixture::blog(n);
         let mut site = f.open(Trust::Untrusted).unwrap();
-        assert_eq!(site.build().unwrap(), stats(n, n + 1, n + 1));
-        f.page(n);
+        site.build().unwrap();
+        f.post(n);
         counts.push(f.open(Trust::Untrusted).unwrap().build().unwrap());
         // and through the editor's door: no walk
-        f.page(n + 1);
-        counts.push(site.update(&[f.site().join(format!("p{}.md", n + 1))]).unwrap());
+        f.post(n + 1);
+        counts.push(
+            site.update(&[f.site().join(format!("posts/c/p{}.md", n + 1))])
+                .unwrap(),
+        );
     }
-    eprintln!("one more page: {counts:?}");
-    assert!(counts.iter().all(|c| *c == stats(1, 2, 2)), "{counts:?}");
+    eprintln!("one more post: {counts:?}");
+    assert!(counts.iter().all(|c| *c == stats(1, 9, 9)), "{counts:?}");
+}
+
+#[test]
+fn a_blog() {
+    let f = Fixture::blog(12);
+    fs::create_dir_all(f.site().join("static/img")).unwrap();
+    fs::write(f.site().join("static/img/x.png"), "PNG").unwrap();
+    // the site's own HTML, copied as it is: not checked
+    fs::write(f.site().join("static/raw.html"), "<p>raw<br></p>").unwrap();
+    fs::write(f.site().join("pages/404.md"), "# Not here\n").unwrap();
+    fs::write(
+        f.site().join("posts/undated.md"),
+        "---\ntitle: When\ntags: [u]\nformat: [html, slides]\n---\n",
+    )
+    .unwrap();
+    let mut site = f.open(Trust::Untrusted).unwrap();
+    site.build().unwrap();
+    assert_eq!(site.check().unwrap(), vec![]);
+    assert_eq!(
+        site.warnings(),
+        [
+            "1 pages ask for `slides`: not built by this version",
+            "1 posts have no date (YYYY-MM-DD…): in no listing"
+        ]
+    );
+    let mut outputs = Vec::new();
+    let out = f.site().join("output");
+    let mut todo = vec![out.clone()];
+    while let Some(d) = todo.pop() {
+        for e in fs::read_dir(d).unwrap() {
+            let p = e.unwrap().path();
+            match p.is_dir() {
+                true => todo.push(p),
+                false => outputs.push(p.strip_prefix(&out).unwrap().to_str().unwrap().to_string()),
+            }
+        }
+    }
+    outputs.sort();
+    let mut want = vec![
+        "404.html",
+        "about/index.html",
+        "archive/2000/index.html",
+        "archive/index.html",
+        "assets/css/all-nocdn.css",
+        "categories/c/2000/index.html",
+        "categories/c/index.html",
+        "categories/index.html",
+        "img/x.png",
+        "index.html",
+        "raw.html",
+        "rss.xml",
+        "sitemap-2000.xml",
+        "sitemap-undated.xml",
+        "sitemapindex.xml",
+        "tags/index.html",
+        "tags/t/2000/index.html",
+        "tags/t/index.html",
+        "undated/index.html",
+    ];
+    let posts: Vec<String> = (0..12).map(|i| format!("c/p{i}/index.html")).collect();
+    want.extend(posts.iter().map(String::as_str));
+    want.sort();
+    assert_eq!(outputs, want);
+
+    let front = f.out("index.html");
+    assert!(
+        front.contains(r#"<a href="c/p11/" class="u-url">Post 11</a>"#),
+        "{front}"
+    );
+    assert!(!front.contains("Post 6<"), "{front}");
+    assert!(
+        front.contains(r#"<a href="archive/" rel="next">Older posts</a>"#),
+        "{front}"
+    );
+    assert!(front.contains("<title>A blog</title>"), "{front}");
+    assert!(front.contains("© 2000"), "{front}");
+    let post = f.out("c/p3/index.html");
+    assert!(post.contains(r#"href="../../tags/t/" rel="tag">t</a>"#), "{post}");
+    assert!(
+        post.contains(r#"<a href="../../archive/" class="dropdown-item">Archive</a>"#),
+        "{post}"
+    );
+    assert!(
+        post.contains(r#"<a href="https://example.org" class="dropdown-item">"#),
+        "{post}"
+    );
+    assert!(
+        post.contains(r#"<a href="../../" class="nav-link">Home</a>"#),
+        "{post}"
+    );
+    let year = f.out("tags/t/2000/index.html");
+    assert!(year.contains("<h2>January</h2>"), "{year}");
+    assert!(
+        year.contains(r#"href="../../../c/p0/">2000-01-01 — Post 0</a>"#),
+        "{year}"
+    );
+    let tag = f.out("tags/t/index.html");
+    assert!(tag.contains(r#"<a href="2000/">2000</a>"#), "{tag}");
+    let rss = f.out("rss.xml");
+    assert_eq!(rss.matches("<item>").count(), 5, "{rss}");
+    assert!(
+        rss.contains("<link>https://example.org/blog/c/p11/</link>"),
+        "{rss}"
+    );
+    assert!(
+        rss.contains("<pubDate>12 Jan 2000 00:00:00 +0000</pubDate>"),
+        "{rss}"
+    );
+    let map = f.out("sitemap-undated.xml");
+    assert!(
+        map.contains("<loc>https://example.org/blog/about/</loc>"),
+        "{map}"
+    );
+    for xml in ["rss.xml", "sitemapindex.xml", "sitemap-2000.xml"] {
+        parasite::check::xhtml(&f.out(xml)).unwrap();
+    }
+    // a static file changed: copied again, nothing else
+    fs::write(f.site().join("static/img/x.png"), "PNG2").unwrap();
+    assert_eq!(f.open(Trust::Untrusted).unwrap().build().unwrap(), stats(0, 0, 1));
+    assert_eq!(f.out("img/x.png"), "PNG2");
+    // a tag that would leave the output: left out, with a warning
+    fs::write(
+        f.site().join("posts/c/p0.md"),
+        "---\ndate: 2000-01-01\ntags: [\"..\", ok]\n---\n",
+    )
+    .unwrap();
+    let mut site = f.open(Trust::Untrusted).unwrap();
+    site.build().unwrap();
+    assert!(
+        site.warnings().iter().any(|w| w.starts_with("1 tags are empty")),
+        "{:?}",
+        site.warnings()
+    );
+    assert!(f.site().join("output/tags/ok/index.html").is_file());
 }
 
 #[test]
@@ -145,16 +328,16 @@ fn a_change_stops_where_its_value_does() {
     // the text: that page alone (its record is the same)
     fs::write(f.site().join("a.md"), "---\ntitle: First\n---\n\nOther words.\n").unwrap();
     assert_eq!(f.open(Trust::Untrusted).unwrap().build().unwrap(), stats(1, 1, 1));
-    // the title: also the index of pages, not the pages linking to it
+    // the title: not the pages linking to it
     fs::write(f.site().join("a.md"), "---\ntitle: Second\n---\n\nOther words.\n").unwrap();
-    assert_eq!(f.open(Trust::Untrusted).unwrap().build().unwrap(), stats(1, 2, 2));
+    assert_eq!(f.open(Trust::Untrusted).unwrap().build().unwrap(), stats(1, 1, 1));
     // a site input: every page, nothing read
     fs::write(f.site().join("parasite.toml"), "[site]\ntitle = \"New\"\n").unwrap();
-    assert_eq!(f.open(Trust::Untrusted).unwrap().build().unwrap(), stats(0, 4, 4));
+    assert_eq!(f.open(Trust::Untrusted).unwrap().build().unwrap(), stats(0, 3, 3));
     // a page removed: its output too; its linkers render again (the link
     // is left as written)
     fs::remove_file(f.site().join("a.md")).unwrap();
-    assert_eq!(f.open(Trust::Untrusted).unwrap().build().unwrap(), stats(0, 3, 3));
+    assert_eq!(f.open(Trust::Untrusted).unwrap().build().unwrap(), stats(0, 2, 2));
     assert!(!f.site().join("output/a/index.html").exists());
     // the output removed: written again, nothing read
     fs::remove_dir_all(f.site().join("output")).unwrap();

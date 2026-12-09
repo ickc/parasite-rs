@@ -108,10 +108,15 @@ pub(crate) fn write_file(path: &Path, bytes: &[u8]) -> Result<()> {
     fs::rename(&tmp, path).map_err(io(path))
 }
 
-/// `$VAR` if set to an absolute path, else `~/fallback`.
-pub fn home(var: &str, fallback: &str) -> PathBuf {
-    match std::env::var_os(var).map(PathBuf::from) {
-        Some(p) if p.is_absolute() => p,
-        _ => std::env::home_dir().unwrap_or_default().join(fallback),
+/// Copy `src` to `dest` whole or not at all, as [`write_file`].
+pub(crate) fn copy_file(src: &Path, dest: &Path) -> Result<()> {
+    if let Some(dir) = dest.parent() {
+        fs::create_dir_all(dir).map_err(io(dir))?;
     }
+    let mut tmp = dest.as_os_str().to_owned();
+    tmp.push(".para-tmp");
+    let tmp = PathBuf::from(tmp);
+    let _ = fs::remove_file(&tmp);
+    fs::copy(src, &tmp).map_err(io(src))?;
+    fs::rename(&tmp, dest).map_err(io(dest))
 }

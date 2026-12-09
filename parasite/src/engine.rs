@@ -75,6 +75,7 @@ impl Engine for Libpandoc {
             "from": "json",
             "to": to.format,
             "standalone": true,
+            "wrap": "none",
             "template": to.template,
             "variables": to.variables,
         });
