@@ -1,0 +1,17 @@
+# The programs para.site may start, declared (DESIGN, "Trust"): trusted, and
+# verified here (and by pixi.lock's hashes) by whoever builds. Not needed to
+# build or test para.site itself: `cargo` and `scripts/ci-local` use no pixi.
+#
+#   pixi install                    # .pixi/envs/default/bin, put on PATH to build sites
+[workspace]
+name = "parasite-rs"
+# pandoc-crossref from pandoc-forge, built against the pandoc libpandoc is
+channels = ["https://prefix.dev/pandoc-forge", "conda-forge"]
+platforms = ["linux-64", "osx-arm64"]
+
+[dependencies]
+# a PDF image shown as SVG (a tool para.site chooses and feeds one file)
+pdf2svg = "*"
+# the sites' cross-references, an external filter they name (trusted sites
+# only); its build for libpandoc's pandoc, 3.14
+pandoc-crossref = { version = "*", build = "pandoc3_14_*" }

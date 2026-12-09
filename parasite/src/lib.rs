@@ -43,7 +43,7 @@ use serde::{Deserialize, Serialize};
 
 use config::{Collection, Config};
 use derive::{Derived, derive, segment, year, years};
-pub use engine::{Document, Engine, Filter, Libpandoc, Reader, Trust, Writer, may_run, programs};
+pub use engine::{Document, Engine, Filter, Libpandoc, Program, Reader, Trust, Writer, may_run, programs};
 use files::{confined, copy_file, io, output_dir, walk, write_file};
 pub use record::Record;
 use record::{collection, flag, is_dir, local_page, out_file, page_dir, place, record, relative};
@@ -265,6 +265,8 @@ impl Site {
             }
         };
         fs::create_dir_all(cache.join("docs")).map_err(io(&cache))?;
+        // where a tool runs (DESIGN, "Trust": programs)
+        fs::create_dir_all(cache.join("empty")).map_err(io(&cache))?;
         let output = output_dir(&root, &config.site.output, options.output, trust)?;
 
         let builtin = match config.site.theme.as_ref().map(|t| t.to_str()) {
@@ -336,7 +338,9 @@ impl Site {
             return Err(Error("profiles.html: the pages' profile, not a PDF".into()));
         }
         for name in pdf {
-            let why = programs(trust).err().unwrap_or("not built by this version");
+            // (a PDF engine is steered by its input: LaTeX, Typst)
+            let why = programs(Program::Steered, trust).err();
+            let why = why.unwrap_or("not built by this version");
             left_out.push(format!("profile `{name}`: PDF: {why}: skipped"));
         }
         // citeproc's files, read inside the site when untrusted
@@ -663,7 +667,7 @@ impl Site {
         let pdfs = records()
             .filter(|r| r.own.iter().any(|o| o.ends_with(".pdf")))
             .count();
-        if let Err(why) = programs(self.trust)
+        if let Err(why) = programs(Program::Tool, self.trust)
             && pdfs > 0
         {
             self.warnings.push(format!(
@@ -925,11 +929,12 @@ impl Site {
             write_file(&dir.join(&name), &bytes)?;
             own.insert(name.clone());
             // a PDF is shown as SVG, where a program may make it
-            let Some(stem) = name.strip_suffix(".pdf").filter(|_| programs(self.trust).is_ok()) else {
+            let tool = programs(Program::Tool, self.trust).is_ok();
+            let Some(stem) = name.strip_suffix(".pdf").filter(|_| tool) else {
                 return Ok(name);
             };
             let svg = format!("{stem}.svg");
-            engine::pdf2svg(&dir.join(&name), &dir.join(&svg))?;
+            engine::pdf2svg(&dir.join(&name), &dir.join(&svg), &self.cache.join("empty"))?;
             own.insert(svg.clone());
             Ok(svg)
         };

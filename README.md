@@ -36,6 +36,12 @@ A11Y_ALL=1 A11Y_SHOTS=1 scripts/a11y/run  # every element; screenshots in target
 
 Without the default feature `search`, `parasite` leaves Pagefind out.
 
+The programs para.site may start (pdf2svg; pandoc-crossref, an external
+filter of trusted sites, built for libpandoc's pandoc) are declared in
+`pixi.toml`, with their hashes in `pixi.lock`: `pixi install`, then put
+`.pixi/envs/default/bin` on `PATH` to build sites. Building and testing
+para.site needs none of them.
+
 ## License
 
 The source is BSD-3-Clause (`LICENSE`), but for paragraphic's viewer
