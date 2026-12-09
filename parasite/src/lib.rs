@@ -28,6 +28,7 @@ mod media;
 mod nav;
 mod notebook;
 mod profile;
+mod quarto;
 mod record;
 #[cfg(feature = "search")]
 mod search;
@@ -100,6 +101,7 @@ const PARA: Theme = Theme {
     templates: &[
         ("page.html", include_str!("theme/para/page.html")),
         ("item.html", include_str!("theme/para/item.html")),
+        ("item2.html", include_str!("theme/para/item2.html")),
         SLIDY,
     ],
     assets: &[
@@ -162,6 +164,10 @@ struct Source {
     /// The read node's key: its document's name in the cache.
     read: String,
     record: Record,
+    /// The files it includes (the include step), each with its size and
+    /// time: a change to one reads it again.
+    #[serde(default)]
+    includes: Vec<(String, u64, u128)>,
 }
 
 /// The cache's index: each source's last read, each output's last render.
@@ -207,6 +213,8 @@ pub struct Site {
     /// (language, URL), the page first. Set each build.
     versions: BTreeMap<String, Vec<(String, String)>>,
     reader: Reader,
+    /// The include step's roots, if it runs.
+    includes: Option<Vec<PathBuf>>,
     /// citeproc's bibliography and style: it runs at the render, after the
     /// profile's filters.
     citeproc: [Option<PathBuf>; 2],
@@ -314,6 +322,7 @@ impl Site {
             filters: filters(&read.filters, "read")?,
             default_image_extension: read.default_image_extension.clone(),
             ipynb_output: read.ipynb.output.clone(),
+            include: None,
         };
         let mut profiles = BTreeMap::new();
         let mut pdf = Vec::new();
@@ -340,6 +349,20 @@ impl Site {
             };
             profiles.insert(name.clone(), profile);
         }
+        // the include step's roots: the site, and those the config names
+        // (outside the site, trusted only: DESIGN, "Trust")
+        let includes = config.read.include_roots.as_ref().map(|roots| {
+            let mut all = vec![root.clone()];
+            for r in roots {
+                match confined(&root, &root.join(r), trust) {
+                    Ok(real) if real.is_dir() => all.push(real),
+                    Ok(_) => left_out.push(format!("read.include-roots: {r}: not a directory: left out")),
+                    Err(e) => left_out.push(format!("read.include-roots: {e}: left out")),
+                }
+            }
+            all
+        });
+        code.push(format!("{includes:?}").into_bytes());
         if config.search.is_some() && !cfg!(feature = "search") {
             left_out.push("search: this build has none: skipped".into());
             config.search = None;
@@ -422,6 +445,7 @@ impl Site {
         let mut skip = vec![output.clone(), theme.clone()];
         skip.extend(config.files.keys().map(|d| root.join(d)));
         let mut site = Site {
+            includes,
             nav: nav::Nav::default(),
             navs: BTreeMap::new(),
             converters,
@@ -460,6 +484,7 @@ impl Site {
             filters: vec![],
             default_image_extension: None,
             ipynb_output: None,
+            include: None,
         };
         let doc = (self.engine).read(b"---\nnocite: '@*'\n---\n", &reader, self.trust)?;
         let writer = Writer {
@@ -523,6 +548,11 @@ impl Site {
         let mut sources: BTreeSet<String> = self.index.sources.keys().cloned().collect();
         let mut stat = BTreeSet::new();
         for c in changed {
+            // a file a page includes: that page
+            let file = fs::canonicalize(self.root.join(c)).unwrap_or_default();
+            let includes = |s: &&Source| s.includes.iter().any(|i| Path::new(&i.0) == file);
+            let by = self.index.sources.iter().filter(|s| includes(&s.1));
+            stat.extend(by.map(|s| s.0.clone()));
             let Some(rel) = self.source_of(c) else {
                 continue;
             };
@@ -594,6 +624,10 @@ impl Site {
         if path.ends_with(".ipynb") {
             reader.format = self.config.read.ipynb.from.clone().unwrap_or("ipynb".into());
         }
+        if let Some(roots) = &self.includes {
+            let dir = self.root.join(path).parent().map(Path::to_path_buf);
+            reader.include = Some((roots.clone(), dir.unwrap_or(self.root.clone())));
+        }
         reader
     }
 
@@ -601,16 +635,14 @@ impl Site {
     /// records as they are placed now; and the bars of the languages with
     /// their own (their keys in the first's: a site input).
     fn resolve_nav(&self) -> (nav::Nav, BTreeMap<String, nav::Nav>) {
-        let page = |p: &str| {
-            let (path, s) = self.index.sources.get_key_value(p)?;
-            let r = &s.record;
-            let title = if r.title.is_empty() { path } else { &r.title };
-            (!r.draft).then_some((r.url.as_str(), title.as_str()))
-        };
-        let mut nav = nav::Nav::new(&self.config.nav, &self.config.sidebar, page);
+        let pages: nav::Pages = (self.index.sources.iter())
+            .filter(|s| !s.1.record.draft)
+            .map(|(p, s)| (p.as_str(), (s.record.url.as_str(), s.record.title.as_str())))
+            .collect();
+        let mut nav = nav::Nav::new(&self.config.nav, &self.config.sidebar, &pages);
         let mut navs = BTreeMap::new();
         for (l, t) in self.config.translations.iter().filter(|t| !t.1.nav.is_empty()) {
-            let n = nav::Nav::new(&t.nav, &self.config.sidebar, page);
+            let n = nav::Nav::new(&t.nav, &self.config.sidebar, &pages);
             nav.key = key(&[&nav.key, &n.key]);
             navs.insert(l.clone(), n);
         }
@@ -829,6 +861,17 @@ impl Site {
                 derived.push(raw_page(&g.page, "Graph", html, None));
             }
         }
+        // no front page: the root sends the reader to the sidebar's first
+        // page (Quarto's)
+        let front = |u: &str| u.is_empty() || u == "index.html";
+        let pages = sources.values().map(|s| &s.record).filter(|r| !r.draft);
+        if !derived.iter().any(|d| front(&d.0))
+            && !pages.clone().any(|r| front(&r.url))
+            && let Some(first) = self.nav.first()
+        {
+            let html = derive::redirect(first, &self.config.site.lang);
+            derived.push(("index.html".into(), Derived::Bytes(html)));
+        }
         #[cfg(feature = "search")]
         if let Some(s) = &self.config.search {
             let root = relative(&s.page, "");
@@ -1009,32 +1052,69 @@ impl Site {
         let mtime = mtime(&meta);
         if let Some(o) = old
             && (o.size, o.mtime) == (size, mtime)
+            && o.includes.iter().all(|i| stat(&i.0) == *i)
         {
             return Ok((o.clone(), None));
         }
         let bytes = fs::read(&real).map_err(io(&real))?;
-        let reader = self.reader_of(path);
-        let read = key(&[
-            self.settings.as_bytes(),
-            reader.format.as_bytes(),
-            path.as_bytes(),
-            blake3::hash(&bytes).as_bytes(),
-        ]);
+        let mut reader = self.reader_of(path);
+        // its key: the settings, the reader, its path and bytes, and the
+        // bytes of the files it includes (read as every read)
+        let read_key = |format: &str, includes: &[(String, u64, u128)]| {
+            let mut k = vec![self.settings.as_bytes(), format.as_bytes(), path.as_bytes()];
+            let hash = blake3::hash(&bytes);
+            k.push(hash.as_bytes());
+            let files = includes.iter().map(|i| {
+                let real = confined(&self.root, Path::new(&i.0), self.trust);
+                real.and_then(|r| fs::read(&r).map_err(io(&r)))
+                    .unwrap_or_default()
+            });
+            let files: Vec<Vec<u8>> = files.collect();
+            k.extend(files.iter().map(|f| &f[..]));
+            key(&k)
+        };
+        let includes = old.map_or(&[][..], |o| &o.includes[..]);
+        let read = read_key(&reader.format, includes);
         if let Some(o) = old
             && o.read == read
         {
             let record = o.record.clone();
+            let includes = includes.iter().map(|i| stat(&i.0)).collect();
             return Ok((
                 Source {
                     size,
                     mtime,
                     read,
                     record,
+                    includes,
                 },
                 None,
             ));
         }
-        let mut doc = self.engine.read(&bytes, &reader, self.trust)?;
+        let ipynb = path.ends_with(".ipynb");
+        let text = if ipynb {
+            bytes.as_slice().into()
+        } else {
+            quarto::fences(&bytes)
+        };
+        let format = reader.format.clone();
+        let mut doc = self.engine.read(&text, &reader, self.trust)?;
+        // a page naming its own Markdown reader (`from`, Quarto's): read
+        // with it
+        let from = doc.meta.get("from").map(panir::stringify);
+        if let Some(from) = from.filter(|f| !ipynb && f.starts_with("markdown") && *f != reader.format) {
+            reader.format = from;
+            doc = self.engine.read(&text, &reader, self.trust)?;
+        }
+        let includes: Vec<_> = match (&reader.include, &self.includes) {
+            (Some((_, dir)), Some(roots)) => (quarto::included(&mut doc, dir).iter())
+                .filter_map(|p| fs::canonicalize(p).ok())
+                .filter(|p| roots.iter().any(|r| p.starts_with(r)))
+                .map(|p| stat(&p.to_string_lossy()))
+                .collect(),
+            _ => vec![],
+        };
+        let read = read_key(&format, &includes);
         // the files it puts beside its page: kept with its document
         let dir = self.own_dir(&read);
         let _ = fs::remove_dir_all(&dir);
@@ -1062,6 +1142,7 @@ impl Site {
                     filters: vec![],
                     default_image_extension: None,
                     ipynb_output: None,
+                    include: None,
                 };
                 self.engine.read(text.as_bytes(), &reader, self.trust)
             };
@@ -1106,6 +1187,7 @@ impl Site {
                 mtime,
                 read,
                 record,
+                includes,
             },
             Some(doc),
         ))
@@ -1258,6 +1340,35 @@ impl Site {
         if here != record.url || !record.translation.is_empty() {
             doc.meta.insert("self-href".into(), meta(&file(&here)));
         }
+        // Open Graph's image: the first, at its URL in the output
+        let base = self.config.site.url.trim_end_matches('/');
+        struct First(Option<(String, String)>);
+        impl panir::Visit for First {
+            fn visit_inline(&mut self, x: &Inline) {
+                if let (Inline::Image(i), None) = (x, &self.0) {
+                    let alt = i.attr.get("fig-alt").map(String::from);
+                    let alt = alt.unwrap_or_else(|| panir::stringify(&i.content));
+                    self.0 = Some((i.target.url.to_string(), alt));
+                }
+                panir::walk_inline_ref(self, x);
+            }
+        }
+        let mut first = First(None);
+        if self.config.site.open_graph && !base.is_empty() {
+            panir::Visit::visit_pandoc(&mut first, &doc);
+        }
+        if let Some((url, alt)) = first.0 {
+            let image = match record.files.get(&url) {
+                Some((out, _)) => Some(format!("{base}/{out}")),
+                None if url.contains("://") => Some(url),
+                None if record.own.contains(&url) => Some(format!("{base}/{}{url}", page_dir(&record.url))),
+                None => None,
+            };
+            if let Some(image) = image {
+                doc.meta.insert("og-image".into(), meta(&image));
+                doc.meta.insert("og-image-alt".into(), meta(&alt));
+            }
+        }
         struct Links<'a>(&'a Site, &'a str, &'a Record);
         impl panir::VisitMut for Links<'_> {
             fn visit_inline(&mut self, x: &mut Inline) {
@@ -1312,6 +1423,7 @@ impl Site {
             .ok_or_else(|| Error(format!("{name}: no such profile")))?;
         if self.para() {
             callout::callouts(&mut doc);
+            quarto::mermaid(&mut doc);
         }
         // `toc: true` in its front matter (in `para`, unless `toc: false`):
         // a table of contents, `toc-depth` deep (pandoc's default, 3)
@@ -1413,6 +1525,10 @@ impl Site {
         }
         if site.feed {
             variables.insert("feed".into(), "true".into());
+        }
+        if site.open_graph {
+            variables.insert("open-graph".into(), "true".into());
+            variables.insert("site-description".into(), site.description.clone());
         }
         if let Some(g) = &self.config.graph {
             variables.insert("graph".into(), "true".into());
@@ -1575,6 +1691,12 @@ fn raw_page(url: &str, title: &str, html: String, css: Option<String>) -> (Strin
 
 fn meta(s: &str) -> MetaValue {
     MetaValue::MetaString(s.into())
+}
+
+/// A file's path, size and modification time (0, 0 if it is gone).
+fn stat(path: &str) -> (String, u64, u128) {
+    let (size, time) = fs::metadata(path).map_or((0, 0), |m| (m.len(), mtime(&m)));
+    (path.into(), size, time)
 }
 
 /// A file's modification time, in nanoseconds (0 if unknown).

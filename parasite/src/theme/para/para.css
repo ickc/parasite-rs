@@ -198,6 +198,10 @@ code span.al, code span.er, code span.wa { color: light-dark(#ad1f17, #ff9c8a); 
 /* a margin note (Quarto's .column-margin), shown inline as an aside */
 .column-margin { margin: 0.75rem 0; padding: 0.25rem 0.75rem; border-left: 2px dashed var(--line); color: var(--muted); font-size: 0.9rem; }
 
+/* a mermaid diagram (drawn by the site's script, in mermaid's light
+   theme): on a light card in both modes, as is its text before */
+pre.mermaid { background: #fff; color: #1c1c1c; text-align: center; margin: 1rem 0; }
+
 /* figures, footnotes */
 figure { margin: 1rem 0; }
 figcaption { color: var(--muted); font-size: 0.9rem; }

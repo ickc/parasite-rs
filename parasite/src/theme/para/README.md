@@ -10,8 +10,12 @@ navigation, not Quarto's look. No framework. Embedded in the binary.
   (`sidebar`), the table of contents (pandoc's `--toc`, on unless a page
   says `toc: false`), the title block, previous and next, the footer.
 - `item.html`: the partial for an entry of the bar or the sidebar: a link,
-  a header, a separator (`---`), or a menu (a section), `<details>`,
-  calling itself for its entries.
+  a header, a separator (`---`), a section (a link, or a fold,
+  `<details>`, if it has none) with its entries, calling `item2.html` for
+  them; `item2.html` is the same with `items` for `menu`, calling
+  `item.html`: in pandoc's templates, iterating `it.menu` sets the
+  entry's own `menu` to the entry, so a section in a section needs the
+  two to take turns (the entries' lists are `menu` and `items` by turns).
 - `para.css` (written to `assets/para.css`): the colours are custom
   properties, light and dark in one `light-dark()` each; a site's style
   sheet (`[profiles.html] css`) comes after it and may set them, and

@@ -321,6 +321,16 @@ fn rfc822(date: &str) -> Option<String> {
     Some(format!("{d} {month} {y} 00:00:00 +0000"))
 }
 
+/// A page sending the reader to `url`, from the root, at once.
+pub(crate) fn redirect(url: &str, lang: &str) -> Vec<u8> {
+    let (u, l) = (escape(url), escape(lang));
+    let head = format!("<title>{u}</title>\n<meta http-equiv=\"refresh\" content=\"0;URL='{u}'\" />");
+    format!(
+        "<!DOCTYPE html>\n<html xmlns=\"http://www.w3.org/1999/xhtml\" lang=\"{l}\" xml:lang=\"{l}\">\n<head>\n<meta charset=\"utf-8\" />\n{head}\n</head>\n<body>\n<p><a href=\"{u}\">{u}</a></p>\n</body>\n</html>\n"
+    )
+    .into_bytes()
+}
+
 /// The sitemap: a piece a year (by the pages' own dates; `undated` for
 /// the rest) behind an index, so that one more page changes one piece.
 /// Every version of a page is in it.

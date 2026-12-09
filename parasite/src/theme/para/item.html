@@ -1,3 +1,3 @@
-<li$if(it.separator)$ class="sep"$endif$>$if(it.menu)$<details$if(it.open)$ open="open"$else$ name="menu"$endif$><summary>$it.text$</summary><ul>
-${ it.menu:item() }
-</ul></details>$elseif(it.separator)$<hr />$elseif(it.href)$<a href="$it.href$"$if(it.current)$ aria-current="page"$endif$>$it.text$</a>$else$<span>$it.text$</span>$endif$</li>
+<li$if(it.separator)$ class="sep"$endif$>$if(it.menu)$$if(it.href)$<a href="$it.href$"$if(it.current)$ aria-current="page"$endif$>$it.text$</a>$else$<details$if(it.open)$ open="open"$else$ name="menu"$endif$><summary>$it.text$</summary>$endif$<ul>
+${ it.menu:item2() }
+</ul>$if(it.href)$$else$</details>$endif$$elseif(it.separator)$<hr />$elseif(it.href)$<a href="$it.href$"$if(it.current)$ aria-current="page"$endif$>$it.text$</a>$else$<span>$it.text$</span>$endif$</li>
