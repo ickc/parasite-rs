@@ -14,7 +14,8 @@ use crate::{Document, Result, Trust};
 /// rather than whole (`[files]`).
 pub(crate) type Dir<'a> = (&'a str, &'a str, bool);
 
-/// The files `doc`, read from `source`, names (DESIGN, "Media"): as
+/// The files `doc`, read from `source`, names (DESIGN, "Media"), its
+/// front matter's `image` (a preview) among them: as
 /// written → (where in the output, the site's file copied there by
 /// reference or `""`). A URL (percent-decoded) is resolved from the
 /// source's directory, else from the site's root, else from the page's
@@ -36,7 +37,8 @@ pub(crate) fn find(
     let is_file = |p: &str| confined(root, &root.join(p), trust).is_ok_and(|p| p.is_file());
     let mut files = BTreeMap::new();
     let mut renamed = BTreeMap::new();
-    for (url, image) in named(doc) {
+    let preview = doc.meta.get("image").map(|i| (panir::stringify(i), false));
+    for (url, image) in named(doc).into_iter().chain(preview) {
         let Some(path) = local(&url).map(decode) else {
             continue;
         };

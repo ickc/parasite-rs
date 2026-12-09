@@ -22,6 +22,8 @@ pub struct Record {
     pub date: String,
     pub author: String,
     pub description: String,
+    /// Its preview (`image`), as written: a file it names (`files`).
+    pub image: String,
     pub tags: Vec<String>,
     /// The profiles its front matter (`format`) names.
     pub formats: Vec<String>,
@@ -90,6 +92,7 @@ pub(crate) fn record(path: &str, doc: &Document) -> Record {
         date: field("date"),
         author: list("author").join(", "),
         description: field("description"),
+        image: field("image"),
         tags: list("tags"),
         formats,
         links: links.1.into_iter().collect(),

@@ -43,7 +43,7 @@ pub(crate) fn derive<'a>(
     let mut out = Vec::new();
     if !posts.is_empty() {
         let older = (posts.len() > k).then(|| "archive/".to_string());
-        out.push(head("", &site.title, &posts, k, older, vec![]));
+        out.push(head("", &site.title, &posts, site, older, vec![]));
         let years = by_year(&posts);
         let links = years.keys().rev().map(|y| (format!("{y}/"), y.to_string()));
         out.push(article("archive/", "Archive", vec![list(links)]));
@@ -73,7 +73,7 @@ pub(crate) fn derive<'a>(
             let links = groups.keys().map(|g| (format!("{g}/"), g.to_string()));
             out.push(article(&format!("{kind}/"), title, vec![list(links)]));
             for (g, posts) in groups {
-                out.extend(listing(&format!("{kind}/{g}/"), g, &posts, k));
+                out.extend(listing(&format!("{kind}/{g}/"), g, &posts, site));
             }
         }
     }
@@ -126,15 +126,15 @@ fn by_year<'a>(posts: &[&'a Record]) -> BTreeMap<&'a str, Vec<&'a Record>> {
     years
 }
 
-/// A category's or a tag's pages: its newest `k` posts, and when it has
+/// A category's or a tag's pages: its newest posts, and when it has
 /// more, links to a page a year (and those pages).
-fn listing(url: &str, title: &str, posts: &[&Record], k: usize) -> Vec<(String, Derived)> {
-    if posts.len() <= k {
-        return vec![head(url, title, posts, k, None, vec![])];
+fn listing(url: &str, title: &str, posts: &[&Record], site: &SiteConfig) -> Vec<(String, Derived)> {
+    if posts.len() <= site.newest {
+        return vec![head(url, title, posts, site, None, vec![])];
     }
     let years = by_year(posts);
     let links = years.keys().rev().map(|y| (format!("{y}/"), y.to_string()));
-    let mut out = vec![head(url, title, posts, k, None, vec![list(links)])];
+    let mut out = vec![head(url, title, posts, site, None, vec![list(links)])];
     for (y, posts) in &years {
         out.push(year_page(&format!("{url}{y}/"), &format!("{title}, {y}"), posts));
     }
@@ -145,18 +145,24 @@ fn s(x: &str) -> MetaValue {
     MetaValue::MetaString(x.into())
 }
 
-/// A listing's front page: its newest `k` posts in the theme's listing
-/// markup, then `body`.
+/// A listing's front page: its newest posts in the theme's listing
+/// markup, the first of them as cards (`grid`), then `body`.
 fn head(
     url: &str,
     title: &str,
     posts: &[&Record],
-    k: usize,
+    site: &SiteConfig,
     older: Option<String>,
     body: Vec<Block>,
 ) -> (String, Derived) {
-    let shown = &posts[..k.min(posts.len())];
+    let shown = &posts[..site.newest.min(posts.len())];
     let item = |r: &&Record| {
+        // the preview where it is in the output (or a URL elsewhere)
+        let image = match r.files.get(&r.image) {
+            Some((out, _)) => relative(url, out),
+            None if r.image.contains("://") => r.image.clone(),
+            None => String::new(),
+        };
         let mut m = BTreeMap::new();
         for (key, v) in [
             ("url", relative(url, &r.url)),
@@ -164,6 +170,7 @@ fn head(
             ("date", r.date.clone()),
             ("author", r.author.clone()),
             ("description", r.description.clone()),
+            ("image", image),
         ] {
             if !v.is_empty() {
                 m.insert(key.into(), s(&v));
@@ -177,10 +184,11 @@ fn head(
         s(if title.is_empty() { "Home" } else { title }),
     );
     doc.meta.insert("listing".into(), MetaValue::MetaBool(true));
-    doc.meta.insert(
-        "index".into(),
-        MetaValue::MetaList(shown.iter().map(item).collect()),
-    );
+    let (grid, index) = shown.split_at(site.grid.min(shown.len()));
+    for (key, posts) in [("grid", grid), ("index", index)] {
+        let items = posts.iter().map(item).collect();
+        doc.meta.insert(key.into(), MetaValue::MetaList(items));
+    }
     if let Some(o) = older {
         doc.meta.insert("older-url".into(), s(&relative(url, &o)));
     }

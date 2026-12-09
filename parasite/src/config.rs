@@ -200,6 +200,10 @@ pub struct SiteConfig {
     /// the feed show: the newest.
     #[serde(default = "newest")]
     pub newest: usize,
+    /// How many of the newest posts a listing's front page shows as cards,
+    /// with their `image` (bootblog4's grid), before the rest.
+    #[serde(default)]
+    pub grid: usize,
     /// An RSS feed (`rss.xml`) of the newest posts; needs `url`.
     #[serde(default)]
     pub feed: bool,

@@ -818,18 +818,33 @@ fn both_themes_build_the_a11y_fixture() {
         let mut site = f.open(Trust::Untrusted).unwrap();
         site.build().unwrap();
         assert_eq!(site.check().unwrap(), vec![]);
+        let home = f.out("home/index.html");
         let index = f.out("index.html");
+        // the front page's two posts, as cards in bootblog4, the preview
+        // copied by reference
+        assert_eq!(f.out("img/card.svg").len(), 184);
         if theme == "para" {
             assert!(
-                index.contains(r#"<details class="callout callout-caution"><summary"#),
-                "{index}"
+                home.contains(r#"<details class="callout callout-caution"><summary"#),
+                "{home}"
             );
-            assert!(index.contains(r#"<li class="sep"><hr /></li>"#), "{index}");
+            assert!(home.contains(r#"<li class="sep"><hr /></li>"#), "{home}");
             assert!(
                 f.out("more/other/index.html")
-                    .contains(r#"rel="prev" href="../../""#)
+                    .contains(r#"rel="prev" href="../../home/""#)
             );
             assert!(f.site().join("output/assets/para.js").is_file());
+            assert!(
+                index.contains(r#"<li><a href="second/">A second post</a>"#),
+                "{index}"
+            );
+        } else {
+            assert_eq!(index.matches(r#"<div class="card "#).count(), 2, "{index}");
+            assert!(
+                index.contains(r#"src="img/card.svg" alt="A first post with code""#),
+                "{index}"
+            );
+            assert!(!index.contains("postindex"), "{index}");
         }
     }
 }
