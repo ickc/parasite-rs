@@ -260,13 +260,15 @@ fn the_site_years_are_one_value() {
         assert_eq!(range("c/p1/index.html"), "2000");
         let post = f.site().join("posts/c/new.md");
         fs::write(&post, "---\ntitle: New\ndate: 2100-01-01\n---\n").unwrap();
-        let wide = 3 * y + 16;
+        // (the search page: a derived page, if this build has search)
+        let search = usize::from(cfg!(feature = "search"));
+        let wide = 3 * y + 15 + search;
         assert_eq!(build(), stats(1, wide, wide));
         assert_eq!(range("about/index.html"), "2000–2100");
         assert_eq!(range("c/new/index.html"), "2100");
         // the post holding the extreme gone: the range as it was
         fs::remove_file(&post).unwrap();
-        let shown = 3 * y + 12;
+        let shown = 3 * y + 11 + search;
         assert_eq!(build(), stats(0, shown, shown));
         assert_eq!(range("about/index.html"), all);
     }
