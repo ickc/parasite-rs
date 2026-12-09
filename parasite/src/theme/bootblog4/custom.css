@@ -196,3 +196,6 @@ code span.st, code span.ch, code span.vs { color: #17631a; }
 code span.co, code span.do, code span.an, code span.cv, code span.in { color: #5b5b5b; }
 code span.fu, code span.at { color: #035f8a; }
 code span.al, code span.er, code span.wa { color: #ad1f17; }
+/* a post's tags: white on a darker grey (4.5:1 at least; theme.css's #868e96 is 3.3:1) */
+.tags > li a { background-color: #5a6268; }
+.tags > li a:hover { background-color: #454d55; }
