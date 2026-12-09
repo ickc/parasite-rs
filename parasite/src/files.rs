@@ -120,11 +120,3 @@ pub(crate) fn copy_file(src: &Path, dest: &Path) -> Result<()> {
     fs::copy(src, &tmp).map_err(io(src))?;
     fs::rename(&tmp, dest).map_err(io(dest))
 }
-
-/// `$VAR` if set to an absolute path, else `~/fallback`.
-pub fn home(var: &str, fallback: &str) -> PathBuf {
-    match std::env::var_os(var).map(PathBuf::from) {
-        Some(p) if p.is_absolute() => p,
-        _ => std::env::home_dir().unwrap_or_default().join(fallback),
-    }
-}

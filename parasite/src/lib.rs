@@ -36,7 +36,6 @@ use serde::{Deserialize, Serialize};
 use config::{Collection, Config};
 use derive::{Derived, derive, segment, years};
 pub use engine::{Document, Engine, Libpandoc, Reader, Trust, Writer};
-pub use files::home;
 use files::{confined, copy_file, io, output_dir, walk, write_file};
 pub use record::Record;
 use record::{collection, local_page, out_file, place, record, relative};
@@ -85,8 +84,8 @@ pub struct Options {
     /// Where to write, instead of the config's `output`: the builder's
     /// choice, so taken as it is, links followed, trusted or not.
     pub output: Option<PathBuf>,
-    /// The cache directory (default `$XDG_CACHE_HOME/para/<hash of the
-    /// site's path>`).
+    /// The cache directory (default `para/<hash of the site's path>` in the
+    /// system's cache directory).
     pub cache: Option<PathBuf>,
     /// The config, instead of the site's `parasite.toml`: the builder's
     /// choice, read wherever it is.
@@ -172,7 +171,9 @@ impl Site {
             Some(c) => c,
             None => {
                 let id = blake3::hash(root.as_os_str().as_encoded_bytes()).to_hex();
-                home("XDG_CACHE_HOME", ".cache").join("para").join(&id[..16])
+                let dir = dirs::cache_dir()
+                    .ok_or_else(|| Error("no cache directory on this system: give one".into()))?;
+                dir.join("para").join(&id[..16])
             }
         };
         fs::create_dir_all(cache.join("docs")).map_err(io(&cache))?;

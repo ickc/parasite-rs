@@ -47,7 +47,7 @@ fn run(args: Vec<String>) -> Result<ExitCode, String> {
     }
     let dir = dir.unwrap_or_else(|| ".".into());
     let open = || {
-        let trust = match !sandbox && trusted(&record_path(), &dir)? {
+        let trust = match !sandbox && trusted(&record_path()?, &dir)? {
             true => Trust::Trusted,
             false => Trust::Untrusted,
         };
@@ -82,7 +82,7 @@ fn run(args: Vec<String>) -> Result<ExitCode, String> {
                 return Ok(ExitCode::FAILURE);
             }
         }
-        "trust" | "untrust" => record(&record_path(), &dir, command == "trust")?,
+        "trust" | "untrust" => record(&record_path()?, &dir, command == "trust")?,
         "-h" | "--help" => println!("{USAGE}"),
         _ => return Err(format!("{command:?}: not a command\n{USAGE}")),
     }
@@ -91,10 +91,10 @@ fn run(args: Vec<String>) -> Result<ExitCode, String> {
 
 /// The builder's record of trusted directories, outside any site: one
 /// resolved path a line.
-fn record_path() -> PathBuf {
-    parasite::home("XDG_CONFIG_HOME", ".config")
-        .join("para")
-        .join("trusted")
+fn record_path() -> Result<PathBuf, String> {
+    // none found: an error, not a relative path (a site could hold one)
+    let dir = dirs::config_dir().ok_or("no config directory on this system for the trust record")?;
+    Ok(dir.join("para").join("trusted"))
 }
 
 /// Record `dir` as trusted, or not.
