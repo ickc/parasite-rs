@@ -22,6 +22,8 @@ pub struct Record {
     pub date: String,
     pub author: String,
     pub description: String,
+    /// Its preview (`image`), as written: a file it names (`files`).
+    pub image: String,
     pub tags: Vec<String>,
     /// The profiles its front matter (`format`) names.
     pub formats: Vec<String>,
@@ -37,6 +39,13 @@ pub struct Record {
     pub cites: Vec<String>,
     /// `draft: true`: not built, in no listing.
     pub draft: bool,
+    /// Its language, as its front matter (`lang`) or its file's name says.
+    pub lang: String,
+    /// The language it is a version in, of the source its name drops it
+    /// from (`x.en.md` of `x.md`), in no listing; and the languages it has
+    /// a version in made by conversion. Set each build, as `url`.
+    pub translation: String,
+    pub converted: Vec<String>,
     /// The local files it names (images, links, raw HTML's `src` and
     /// `href`) that are in the output: as written → (where in the output,
     /// the site's file copied there, or `""` if a whole directory is).
@@ -90,12 +99,14 @@ pub(crate) fn record(path: &str, doc: &Document) -> Record {
         date: field("date"),
         author: list("author").join(", "),
         description: field("description"),
+        image: field("image"),
         tags: list("tags"),
         formats,
         links: links.1.into_iter().collect(),
         urls: seen.2,
         cites: seen.3.into_iter().collect(),
         draft: flag(&doc.meta, "draft"),
+        lang: field("lang"),
         ..Record::default()
     }
 }

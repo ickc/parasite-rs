@@ -221,6 +221,59 @@ fn one_more_post_costs_the_same() {
     );
 }
 
+/// The site's years (`{years}` in the footer) are one value derived from
+/// the records: an undated page and every derived page show it, a dated
+/// post its own year. A post inside the range costs the constant (above);
+/// one in a new year renders and writes, besides itself and the nodes a
+/// post always wakes, every page showing the range. In a blog of `y`
+/// years, a post of a new year in its category (no tag): the undated page,
+/// the front page, the archive and its `y + 1` years, the categories, the
+/// category and its `y + 1` years, the tags, the tag and its `y` years,
+/// the graph's and the search's pages; with the post itself, the feed, the
+/// sitemap's new piece and its index and `graph.json`: `3y + 16` renders
+/// and writes (19 in a blog of 10, of one year; 28 in one of 1,000, of
+/// four), against 10 for a post inside the range. Removing it: the same
+/// but for its page and its years' pages and sitemap piece, `3y + 12`.
+#[test]
+fn the_site_years_are_one_value() {
+    for (n, y) in [(10, 1), (1000, 4)] {
+        let f = Fixture::blog(n);
+        let build = || f.open(Trust::Untrusted).unwrap().build().unwrap();
+        build();
+        let range = |page: &str| {
+            let text = f.out(page);
+            let at = text.find("© ").unwrap();
+            text[at + "© ".len()..]
+                .split('\n')
+                .next()
+                .unwrap()
+                .trim()
+                .to_string()
+        };
+        let all = if y == 1 {
+            "2000".into()
+        } else {
+            format!("2000–{}", 1999 + y)
+        };
+        assert_eq!(range("about/index.html"), all);
+        assert_eq!(range("archive/2000/index.html"), all);
+        assert_eq!(range("c/p1/index.html"), "2000");
+        let post = f.site().join("posts/c/new.md");
+        fs::write(&post, "---\ntitle: New\ndate: 2100-01-01\n---\n").unwrap();
+        // (the search page: a derived page, if this build has search)
+        let search = usize::from(cfg!(feature = "search"));
+        let wide = 3 * y + 15 + search;
+        assert_eq!(build(), stats(1, wide, wide));
+        assert_eq!(range("about/index.html"), "2000–2100");
+        assert_eq!(range("c/new/index.html"), "2100");
+        // the post holding the extreme gone: the range as it was
+        fs::remove_file(&post).unwrap();
+        let shown = 3 * y + 11 + search;
+        assert_eq!(build(), stats(0, shown, shown));
+        assert_eq!(range("about/index.html"), all);
+    }
+}
+
 /// A post naming a file of the media directory: the file is copied, a
 /// node of its own (a write), and nothing else runs for it: 1 read, 10
 /// renders and 11 writes in a blog of 10 and of 1,000 (the image is new
@@ -611,6 +664,7 @@ bibliography = "refs.yaml"
 [profiles.html]
 label = "Report"
 css = ["https://example.org/x.css"]
+email-obfuscation = "javascript"
 
 [profiles.slides.filters]
 
@@ -643,7 +697,7 @@ tex.packages = ["physics"]
     .unwrap();
     fs::write(
         site.join("posts/c/two.md"),
-        "---\ntitle: Two\ndate: 2001-01-01\nformat:\n  html: default\n  slides:\n    metadata:\n      author: Slide Author\nnocite: |\n  @*\n---\n\n# One\n\nquiet lua extmark $x^2$\n\n::: {.content-visible when-format=\"html\"}\nonly-html\n:::\n\n::: {.content-hidden when-format=\"html\"}\nonly-slides\n:::\n",
+        "---\ntitle: Two\ndate: 2001-01-01\nformat:\n  html: default\n  slides:\n    metadata:\n      author: Slide Author\nnocite: |\n  @*\n---\n\n# One\n\nquiet lua extmark $x^2$ <me@example.org>\n\n::: {.content-visible when-format=\"html\"}\nonly-html\n:::\n\n::: {.content-hidden when-format=\"html\"}\nonly-slides\n:::\n",
     )
     .unwrap();
 
@@ -680,6 +734,13 @@ tex.packages = ["physics"]
         assert!(out.contains("Doe, Jane"), "{out}");
     }
     assert!(page.contains(r#"<a href="present.html">Slides</a>"#), "{page}");
+    // the address by a script (a comment to XML: the check passes), in
+    // the profile that asks
+    assert!(
+        page.contains("document.write") && !page.contains("me@example"),
+        "{page}"
+    );
+    assert!(slides.contains(r#"href="mailto:me@example.org""#), "{slides}");
     assert!(page.contains(r#"href="https://example.org/x.css""#), "{page}");
     assert!(slides.contains(r#"<a href="./">Report</a>"#), "{slides}");
     assert!(
@@ -716,11 +777,19 @@ fn a_change_stops_where_its_value_does() {
     let f = Fixture::new();
     f.open(Trust::Untrusted).unwrap().build().unwrap();
     // the text: that page alone (its record is the same)
-    fs::write(f.site().join("a.md"), "---\ntitle: First\n---\n\nOther words.\n").unwrap();
+    let a = |title: &str, date: &str| {
+        let text = format!("---\ntitle: {title}\n{date}---\n\nOther words.\n");
+        fs::write(f.site().join("a.md"), text).unwrap();
+    };
+    a("First", "date: 2026-12-09\n");
     assert_eq!(f.open(Trust::Untrusted).unwrap().build().unwrap(), stats(1, 1, 1));
     // the title: not the pages linking to it
-    fs::write(f.site().join("a.md"), "---\ntitle: Second\n---\n\nOther words.\n").unwrap();
+    a("Second", "date: 2026-12-09\n");
     assert_eq!(f.open(Trust::Untrusted).unwrap().build().unwrap(), stats(1, 1, 1));
+    // the date, the site's only one: the site's years, shown by the
+    // others (rendered; no footer here, so the same bytes)
+    a("Second", "");
+    assert_eq!(f.open(Trust::Untrusted).unwrap().build().unwrap(), stats(1, 3, 1));
     // a site input: every page, nothing read
     fs::write(f.site().join("parasite.toml"), "[site]\ntitle = \"New\"\n").unwrap();
     assert_eq!(f.open(Trust::Untrusted).unwrap().build().unwrap(), stats(0, 3, 3));
@@ -751,18 +820,33 @@ fn both_themes_build_the_a11y_fixture() {
         let mut site = f.open(Trust::Untrusted).unwrap();
         site.build().unwrap();
         assert_eq!(site.check().unwrap(), vec![]);
+        let home = f.out("home/index.html");
         let index = f.out("index.html");
+        // the front page's two posts, as cards in bootblog4, the preview
+        // copied by reference
+        assert_eq!(f.out("img/card.svg").len(), 184);
         if theme == "para" {
             assert!(
-                index.contains(r#"<details class="callout callout-caution"><summary"#),
-                "{index}"
+                home.contains(r#"<details class="callout callout-caution"><summary"#),
+                "{home}"
             );
-            assert!(index.contains(r#"<li class="sep"><hr /></li>"#), "{index}");
+            assert!(home.contains(r#"<li class="sep"><hr /></li>"#), "{home}");
             assert!(
                 f.out("more/other/index.html")
-                    .contains(r#"rel="prev" href="../../""#)
+                    .contains(r#"rel="prev" href="../../home/""#)
             );
             assert!(f.site().join("output/assets/para.js").is_file());
+            assert!(
+                index.contains(r#"<li><a href="second/">A second post</a>"#),
+                "{index}"
+            );
+        } else {
+            assert_eq!(index.matches(r#"<div class="card "#).count(), 2, "{index}");
+            assert!(
+                index.contains(r#"src="img/card.svg" alt="A first post with code""#),
+                "{index}"
+            );
+            assert!(!index.contains("postindex"), "{index}");
         }
     }
 }
@@ -813,6 +897,102 @@ fn a_sidebar_is_a_site_input() {
         fs::write(f.site().join("parasite.toml"), config(", { href = \"p2.md\" }")).unwrap();
         assert_eq!(build(), stats(0, n + 1, n + 1));
     }
+}
+
+/// A multilingual blog (kcic.github.io's): a post's version written by
+/// hand (`x.en.md`), a page in English alone (`us.en.md`), and the
+/// Simplified Chinese made by OpenCC from the Traditional pages, each
+/// beside its page and linked from the others; the site's title and bar
+/// in each page's language; listings, the feed and the graph show a page
+/// once, the sitemap every version.
+#[test]
+fn translations() {
+    let f = Fixture::blog(0);
+    let config = fs::read_to_string(f.site().join("parasite.toml")).unwrap();
+    let config = config.replace("title = \"A blog\"", "title = \"網誌\"\nlang = \"zh-Hant\"");
+    let config = format!(
+        "{config}\n[translations.en]\ntitle = \"A blog\"\nnav = [{{ text = \"Home\", href = \"\" }}]\n\n[translations.zh-Hans]\nconvert = \"hk2s\"\n"
+    );
+    fs::write(f.site().join("parasite.toml"), config).unwrap();
+    let post = |name: &str, text: &str| fs::write(f.site().join(name), text).unwrap();
+    post(
+        "posts/c/x.md",
+        "---\ntitle: 開放中文轉換\ndate: 2001-01-01\n---\n\n漢字。`漢字`\n",
+    );
+    post(
+        "posts/c/x.EN.md",
+        "---\ntitle: Chinese\ndate: 2001-01-01\n---\n\nHan.\n",
+    );
+    post(
+        "posts/c/y.md",
+        "---\ntitle: 後\ndate: 2001-01-02\nlang: en\n---\n\nAfter.\n",
+    );
+    post("pages/us.en.md", "---\ntitle: Us\n---\n\nUs.\n");
+    let mut site = f.open(Trust::Untrusted).unwrap();
+    site.build().unwrap();
+    assert_eq!(site.check().unwrap(), vec![]);
+    let x = f.out("c/x/index.html");
+    assert!(
+        x.contains(
+            r#"<link rel="alternate" hreflang="en" href="https://example.org/blog/c/x/index.en.html" />"#
+        ),
+        "{x}"
+    );
+    let en = f.out("c/x/index.en.html");
+    assert!(
+        en.contains(r#"lang="en""#) && en.contains("<title>Chinese | A blog</title>"),
+        "{en}"
+    );
+    assert!(
+        en.contains(r#"<a href="./" hreflang="zh-Hant" lang="zh-Hant">繁體中文</a>"#),
+        "{en}"
+    );
+    assert!(en.contains(r#"<a href="index.en.html" class="u-url">"#), "{en}");
+    assert!(
+        en.contains(r#"class="nav-link">Home</a>"#) && !en.contains(">More<"),
+        "{en}"
+    );
+    // a page in English alone: at its name's place, in its language
+    let us = f.out("us/index.html");
+    assert!(
+        us.contains(r#"lang="en""#) && us.contains("<title>Us | A blog</title>"),
+        "{us}"
+    );
+    assert!(!us.contains("hreflang"), "{us}");
+    // the post in English by its front matter: not converted
+    assert!(!f.site().join("output/c/y/index.zh-hans.html").exists());
+    let front = f.out("index.html");
+    assert_eq!(front.matches("class=\"u-url\"").count(), 2, "{front}");
+    let map = f.out("sitemap-2001.xml");
+    assert!(map.contains("c/x/index.en.html") && map.contains("c/y/"), "{map}");
+    if cfg!(feature = "opencc") {
+        let hans = f.out("c/x/index.zh-hans.html");
+        assert!(hans.contains(r#"lang="zh-Hans""#), "{hans}");
+        assert!(
+            hans.contains("开放中文转换") && hans.contains("汉字。<code>漢字</code>"),
+            "{hans}"
+        );
+        assert!(hans.contains("<title>开放中文转换 | 网志</title>"), "{hans}");
+        assert!(hans.contains(r#"<span lang="zh-Hans">简体中文</span>"#), "{hans}");
+        assert!(
+            x.contains(r#"<a href="index.zh-hans.html" hreflang="zh-Hans" lang="zh-Hans">简体中文</a>"#),
+            "{x}"
+        );
+        assert!(map.contains("c/x/index.zh-hans.html"), "{map}");
+        assert!(site.warnings().is_empty(), "{:?}", site.warnings());
+    } else {
+        assert!(!f.site().join("output/c/x/index.zh-hans.html").exists());
+        let lite = "translations.zh-Hans: this build has no OpenCC: no page converted";
+        assert!(site.warnings().contains(&lite.into()), "{:?}", site.warnings());
+    }
+    // a page converted costs its two renders: nothing else
+    post(
+        "posts/c/x.md",
+        "---\ntitle: 開放中文轉換\ndate: 2001-01-01\n---\n\n漢字！\n",
+    );
+    let converted = if cfg!(feature = "opencc") { 2 } else { 1 };
+    let s = f.open(Trust::Untrusted).unwrap().build().unwrap();
+    assert_eq!(Stats { search: 0, ..s }, stats(1, converted, converted));
 }
 
 #[test]

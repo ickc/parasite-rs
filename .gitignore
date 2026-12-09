@@ -1,3 +1,5 @@
 /target
 # libpandoc's release, fetched by scripts/ci-local
 /.libpandoc
+# pixi environments (pixi.toml)
+/.pixi

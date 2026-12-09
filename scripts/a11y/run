@@ -28,7 +28,7 @@ for theme in para bootblog4; do
     sed "s/^theme = \"para\"/theme = \"$theme\"/" scripts/a11y/site/parasite.toml > "$OUT/$theme.toml"
     XDG_CACHE_HOME="$PWD/$OUT/cache-$theme" target/debug/para build scripts/a11y/site \
         --sandbox --config "$OUT/$theme.toml" -o "$OUT/$theme"
-    pages+=("/t/a11y/$theme/index.html" "/t/a11y/$theme/more/other/index.html")
+    pages+=("/t/a11y/$theme/index.html" "/t/a11y/$theme/home/index.html" "/t/a11y/$theme/more/other/index.html" "/t/a11y/$theme/first/index.html")
 done
 for page in "$@"; do
     case "$page" in

@@ -2,9 +2,11 @@
 
 para.site in Rust: a static site generator on libpandoc. See `DESIGN.md`.
 
+M3c (the site's years as one value, programs in two classes, email
+obfuscation, bootblog4's card grid, translations and OpenCC) adds to
 M3b (the small built-in theme `para`, with a sidebar and callouts, and
 the accessibility test of the built-in themes) and M4a (search, by
-Pagefind linked in, and the post graph, by paragraphic's viewer) are
+Pagefind linked in, and the post graph, by paragraphic's viewer), all
 built on M3a (collections by extension, `{stem}.html` pages,
 media copied by reference, notebooks, drafts, a few fields the bootblog4
 sites use), M2 (profiles: pages and slides; content per profile; wasm, Lua and
@@ -34,7 +36,14 @@ scripts/a11y/run target/x/index.html      # and built pages under target/
 A11Y_ALL=1 A11Y_SHOTS=1 scripts/a11y/run  # every element; screenshots in target/a11y/shots
 ```
 
-Without the default feature `search`, `parasite` leaves Pagefind out.
+Without the default feature `search`, `parasite` leaves Pagefind out;
+without `opencc`, OpenCC (pages converted into another script).
+
+The programs para.site may start (pdf2svg; pandoc-crossref, an external
+filter of trusted sites, built for libpandoc's pandoc) are declared in
+`pixi.toml`, with their hashes in `pixi.lock`: `pixi install`, then put
+`.pixi/envs/default/bin` on `PATH` to build sites. Building and testing
+para.site needs none of them.
 
 ## License
 

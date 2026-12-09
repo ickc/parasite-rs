@@ -14,19 +14,23 @@ use crate::{Document, Record};
 
 /// A derived output: a page rendered with the site's template, or bytes.
 pub(crate) enum Derived {
-    Page(Document, String),
+    Page(Document),
     Bytes(Vec<u8>),
 }
 
 /// The derived outputs of a site, by URL, from its records; and the
-/// warnings (a post without a date is in no listing).
+/// warnings (a post without a date is in no listing). `years` is the
+/// site's (the feed's copyright).
 pub(crate) fn derive<'a>(
     records: impl Iterator<Item = &'a Record>,
     site: &SiteConfig,
+    years: &str,
     warnings: &mut Vec<String>,
 ) -> Vec<(String, Derived)> {
     let records: Vec<&Record> = records.collect();
-    let mut posts: Vec<&Record> = records.iter().copied().filter(|r| r.listed).collect();
+    // a page once: not its versions in other languages
+    let listed = |r: &&Record| r.listed && r.translation.is_empty();
+    let mut posts: Vec<&Record> = records.iter().copied().filter(listed).collect();
     let undated = posts.len();
     posts.retain(|r| year(&r.date).is_some());
     if posts.len() < undated {
@@ -41,10 +45,10 @@ pub(crate) fn derive<'a>(
     let mut out = Vec::new();
     if !posts.is_empty() {
         let older = (posts.len() > k).then(|| "archive/".to_string());
-        out.push(head("", &site.title, &posts, k, older, vec![]));
+        out.push(head("", &site.title, &posts, site, older, vec![]));
         let years = by_year(&posts);
         let links = years.keys().rev().map(|y| (format!("{y}/"), y.to_string()));
-        out.push(article("archive/", "Archive", vec![list(links)], ""));
+        out.push(article("archive/", "Archive", vec![list(links)]));
         for (y, posts) in &years {
             out.push(year_page(&format!("archive/{y}/"), y, posts));
         }
@@ -69,9 +73,9 @@ pub(crate) fn derive<'a>(
         }
         for (kind, title, groups) in [("categories", "Categories", categories), ("tags", "Tags", tags)] {
             let links = groups.keys().map(|g| (format!("{g}/"), g.to_string()));
-            out.push(article(&format!("{kind}/"), title, vec![list(links)], ""));
+            out.push(article(&format!("{kind}/"), title, vec![list(links)]));
             for (g, posts) in groups {
-                out.extend(listing(&format!("{kind}/{g}/"), g, &posts, k));
+                out.extend(listing(&format!("{kind}/{g}/"), g, &posts, site));
             }
         }
     }
@@ -82,7 +86,7 @@ pub(crate) fn derive<'a>(
     if site.feed && !posts.is_empty() {
         out.push((
             "rss.xml".into(),
-            Derived::Bytes(feed(&posts[..k.min(posts.len())], site, &base)),
+            Derived::Bytes(feed(&posts[..k.min(posts.len())], site, years, &base)),
         ));
     }
     if site.sitemap {
@@ -124,15 +128,15 @@ fn by_year<'a>(posts: &[&'a Record]) -> BTreeMap<&'a str, Vec<&'a Record>> {
     years
 }
 
-/// A category's or a tag's pages: its newest `k` posts, and when it has
+/// A category's or a tag's pages: its newest posts, and when it has
 /// more, links to a page a year (and those pages).
-fn listing(url: &str, title: &str, posts: &[&Record], k: usize) -> Vec<(String, Derived)> {
-    if posts.len() <= k {
-        return vec![head(url, title, posts, k, None, vec![])];
+fn listing(url: &str, title: &str, posts: &[&Record], site: &SiteConfig) -> Vec<(String, Derived)> {
+    if posts.len() <= site.newest {
+        return vec![head(url, title, posts, site, None, vec![])];
     }
     let years = by_year(posts);
     let links = years.keys().rev().map(|y| (format!("{y}/"), y.to_string()));
-    let mut out = vec![head(url, title, posts, k, None, vec![list(links)])];
+    let mut out = vec![head(url, title, posts, site, None, vec![list(links)])];
     for (y, posts) in &years {
         out.push(year_page(&format!("{url}{y}/"), &format!("{title}, {y}"), posts));
     }
@@ -143,18 +147,24 @@ fn s(x: &str) -> MetaValue {
     MetaValue::MetaString(x.into())
 }
 
-/// A listing's front page: its newest `k` posts in the theme's listing
-/// markup, then `body`.
+/// A listing's front page: its newest posts in the theme's listing
+/// markup, the first of them as cards (`grid`), then `body`.
 fn head(
     url: &str,
     title: &str,
     posts: &[&Record],
-    k: usize,
+    site: &SiteConfig,
     older: Option<String>,
     body: Vec<Block>,
 ) -> (String, Derived) {
-    let shown = &posts[..k.min(posts.len())];
+    let shown = &posts[..site.newest.min(posts.len())];
     let item = |r: &&Record| {
+        // the preview where it is in the output (or a URL elsewhere)
+        let image = match r.files.get(&r.image) {
+            Some((out, _)) => relative(url, out),
+            None if r.image.contains("://") => r.image.clone(),
+            None => String::new(),
+        };
         let mut m = BTreeMap::new();
         for (key, v) in [
             ("url", relative(url, &r.url)),
@@ -162,6 +172,7 @@ fn head(
             ("date", r.date.clone()),
             ("author", r.author.clone()),
             ("description", r.description.clone()),
+            ("image", image),
         ] {
             if !v.is_empty() {
                 m.insert(key.into(), s(&v));
@@ -175,24 +186,24 @@ fn head(
         s(if title.is_empty() { "Home" } else { title }),
     );
     doc.meta.insert("listing".into(), MetaValue::MetaBool(true));
-    doc.meta.insert(
-        "index".into(),
-        MetaValue::MetaList(shown.iter().map(item).collect()),
-    );
+    let (grid, index) = shown.split_at(site.grid.min(shown.len()));
+    for (key, posts) in [("grid", grid), ("index", index)] {
+        let items = posts.iter().map(item).collect();
+        doc.meta.insert(key.into(), MetaValue::MetaList(items));
+    }
     if let Some(o) = older {
         doc.meta.insert("older-url".into(), s(&relative(url, &o)));
     }
     doc.blocks = body;
-    let ys = years(shown.iter().map(|r| r.date.as_str()));
-    (url.into(), Derived::Page(doc, ys))
+    (url.into(), Derived::Page(doc))
 }
 
 /// A page of the theme's article markup, titled.
-pub(crate) fn article(url: &str, title: &str, blocks: Vec<Block>, years: &str) -> (String, Derived) {
+pub(crate) fn article(url: &str, title: &str, blocks: Vec<Block>) -> (String, Derived) {
     let mut doc = Document::default();
     doc.meta.insert("title".into(), s(title));
     doc.blocks = blocks;
-    (url.into(), Derived::Page(doc, years.into()))
+    (url.into(), Derived::Page(doc))
 }
 
 /// A year's posts, newest first, under their months.
@@ -210,7 +221,7 @@ fn year_page(url: &str, title: &str, posts: &[&Record]) -> (String, Derived) {
         items.push((p.url.clone(), format!("{} — {title}", p.date)));
     }
     blocks.extend(month_list(url, month, items));
-    article(url, title, blocks, year(&posts[0].date).unwrap_or_default())
+    article(url, title, blocks)
 }
 
 const MONTHS: [&str; 12] = [
@@ -265,7 +276,7 @@ fn list(items: impl Iterator<Item = (String, String)>) -> Block {
 
 /// RSS 2.0 of `posts`: title, link, date and description, from the
 /// records.
-fn feed(posts: &[&Record], site: &SiteConfig, base: &str) -> Vec<u8> {
+fn feed(posts: &[&Record], site: &SiteConfig, years: &str, base: &str) -> Vec<u8> {
     let description = if site.description.is_empty() {
         &site.title
     } else {
@@ -281,8 +292,7 @@ fn feed(posts: &[&Record], site: &SiteConfig, base: &str) -> Vec<u8> {
         escape(&site.lang)
     );
     if !site.copyright.is_empty() {
-        let years = years(posts.iter().map(|p| p.date.as_str()));
-        let c = site.copyright.replace("{years}", &years);
+        let c = site.copyright.replace("{years}", years);
         x += &format!("<copyright>{}</copyright>\n", escape(&c));
     }
     for p in posts {
@@ -313,13 +323,16 @@ fn rfc822(date: &str) -> Option<String> {
 
 /// The sitemap: a piece a year (by the pages' own dates; `undated` for
 /// the rest) behind an index, so that one more page changes one piece.
+/// Every version of a page is in it.
 fn sitemap(records: &[&Record], base: &str) -> Vec<(String, Derived)> {
-    let mut pieces: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    let mut pieces: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     for r in records {
+        let file = crate::record::out_file(&r.url, "index.html");
+        let converted = r.converted.iter().map(|l| crate::lang::versioned(&file, l));
         pieces
             .entry(year(&r.date).unwrap_or("undated"))
             .or_default()
-            .push(&r.url);
+            .extend([r.url.clone()].into_iter().chain(converted));
     }
     let mut out = Vec::new();
     let mut index = String::from(

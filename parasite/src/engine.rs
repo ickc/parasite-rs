@@ -9,6 +9,7 @@ use libpandoc::wasm::WasmFilter;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::config::EmailObfuscation;
 use crate::{Error, Result};
 
 /// A document: pandoc's AST.
@@ -22,14 +23,29 @@ pub enum Trust {
     Trusted,
 }
 
-/// Whether this build may start a program (a JSON filter; later a PDF
-/// engine, a search indexer), and if not, why: one answer for an untrusted
-/// site and for a build without the `subprocess` feature.
-pub fn programs(trust: Trust) -> Result<(), &'static str> {
-    match (cfg!(feature = "subprocess"), trust) {
-        (false, _) => Err("this build cannot run programs"),
-        (true, Trust::Untrusted) => Err("an untrusted site cannot run programs"),
-        (true, Trust::Trusted) => Ok(()),
+/// A program para.site may start, of one of two classes (DESIGN, "Trust").
+/// Both are declared dependencies (`pixi.toml`), trusted as programs; they
+/// differ in what the site can make them do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Program {
+    /// A tool para.site itself chooses and feeds one file it has already
+    /// confined, by its resolved path, in an empty working directory
+    /// (pdf2svg): run for untrusted sites too.
+    Tool,
+    /// A program the site names (an external filter), or one whose input
+    /// can make it read other files or run commands (LaTeX; Typst until
+    /// shown otherwise): trusted sites only.
+    Steered,
+}
+
+/// Whether this build may start a program of the class `p`, and if not,
+/// why: the one place that decides, for an untrusted site and for a build
+/// without the `subprocess` feature (which runs none).
+pub fn programs(p: Program, trust: Trust) -> Result<(), &'static str> {
+    match (cfg!(feature = "subprocess"), p, trust) {
+        (false, _, _) => Err("this build cannot run programs"),
+        (true, Program::Steered, Trust::Untrusted) => Err("an untrusted site cannot run programs"),
+        (true, _, _) => Ok(()),
     }
 }
 
@@ -40,7 +56,7 @@ pub fn may_run(f: &Filter, trust: Trust) -> Result<(), &'static str> {
         Filter::Wasm(_) => Ok(()),
         Filter::Lua(_) if trust == Trust::Trusted => Ok(()),
         Filter::Lua(_) => Err("an untrusted site's Lua filters are not run"),
-        Filter::External(_) => programs(trust),
+        Filter::External(_) => programs(Program::Steered, trust),
     }
 }
 
@@ -88,6 +104,7 @@ pub struct Writer {
     /// citeproc runs after the filters, with this bibliography and style.
     pub bibliography: Option<PathBuf>,
     pub csl: Option<PathBuf>,
+    pub email_obfuscation: EmailObfuscation,
 }
 
 pub trait Engine: Send + Sync {
@@ -179,17 +196,22 @@ fn external<'a>(program: &Path, dir: &Path) -> Result<libpandoc::Filter<'a>> {
 
 #[cfg(not(feature = "subprocess"))]
 fn external<'a>(_: &Path, _: &Path) -> Result<libpandoc::Filter<'a>> {
-    Err(Error(programs(Trust::Trusted).unwrap_err().into()))
+    Err(Error(
+        programs(Program::Steered, Trust::Trusted).unwrap_err().into(),
+    ))
 }
 
-/// A PDF as SVG, by the program pdf2svg (installed, so trusted): what a
-/// page shows of a PDF image, as browsers show no PDF in `<img>`. Only
-/// where [`programs`] allows.
+/// A PDF as SVG, by pdf2svg (a [`Program::Tool`]): what a page shows of a
+/// PDF image, as browsers show no PDF in `<img>`. `pdf` is a file para.site
+/// wrote (the bytes of a confined file of the site's), given by its
+/// resolved path; pdf2svg runs in `empty`, an empty directory.
 #[cfg(feature = "subprocess")]
-pub(crate) fn pdf2svg(pdf: &Path, svg: &Path) -> Result<()> {
+pub(crate) fn pdf2svg(pdf: &Path, svg: &Path, empty: &Path) -> Result<()> {
+    let pdf = pdf.canonicalize().map_err(crate::files::io(pdf))?;
     let out = std::process::Command::new("pdf2svg")
-        .arg(pdf)
+        .arg(&pdf)
         .arg(svg)
+        .current_dir(empty)
         .output()
         .map_err(|e| Error(format!("pdf2svg: {e}")))?;
     match out.status.success() {
@@ -199,8 +221,8 @@ pub(crate) fn pdf2svg(pdf: &Path, svg: &Path) -> Result<()> {
 }
 
 #[cfg(not(feature = "subprocess"))]
-pub(crate) fn pdf2svg(_: &Path, _: &Path) -> Result<()> {
-    Err(Error(programs(Trust::Trusted).unwrap_err().into()))
+pub(crate) fn pdf2svg(_: &Path, _: &Path, _: &Path) -> Result<()> {
+    Err(Error(programs(Program::Tool, Trust::Trusted).unwrap_err().into()))
 }
 
 impl Engine for Libpandoc {
@@ -235,6 +257,11 @@ impl Engine for Libpandoc {
         if let Some(c) = &to.csl {
             options["csl"] = json!(c);
         }
+        options["email-obfuscation"] = json!(match to.email_obfuscation {
+            EmailObfuscation::None => "none",
+            EmailObfuscation::References => "references",
+            EmailObfuscation::Javascript => "javascript",
+        });
         if let Some(depth) = to.toc {
             options["table-of-contents"] = json!(true);
             options["toc-depth"] = json!(depth);

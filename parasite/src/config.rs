@@ -50,6 +50,29 @@ pub struct Config {
     /// Search (Pagefind's): its index in `pagefind/`, its page, and a form
     /// in every page's header.
     pub search: Option<Search>,
+    /// The site's other languages, by tag (`zh-Hans`): a source `x.LANG.md`
+    /// is `x.md`'s version in it, and the site's values in it.
+    #[serde(default)]
+    pub translations: BTreeMap<String, Translation>,
+}
+
+/// One of the site's other languages.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct Translation {
+    /// An OpenCC conversion (`hk2s`) making a page's version in this
+    /// language from the page, when none is written (the `opencc`
+    /// feature).
+    pub convert: Option<String>,
+    /// The language of the pages converted (default: the site's).
+    pub from: Option<String>,
+    /// The site's title on its pages in this language (default: the
+    /// site's, converted if made by conversion).
+    pub title: Option<String>,
+    /// The navigation bar on its pages (default: the site's, converted if
+    /// made by conversion).
+    #[serde(default)]
+    pub nav: Vec<NavItem>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -142,6 +165,22 @@ pub struct Profile {
     /// Raw HTML at the end of the body.
     #[serde(default)]
     pub include_after: String,
+    /// How `mailto:` links are written, pandoc's `--email-obfuscation`.
+    #[serde(default)]
+    pub email_obfuscation: EmailObfuscation,
+}
+
+/// pandoc's methods of hiding an email address from harvesters.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EmailObfuscation {
+    /// The link as written (pandoc's default).
+    #[default]
+    None,
+    /// Its letters as character references.
+    References,
+    /// Written by an inline script (`<noscript>`: the address in words).
+    Javascript,
 }
 
 impl Default for Profile {
@@ -175,21 +214,26 @@ pub struct SiteConfig {
     /// Raw HTML in every page's head.
     #[serde(default)]
     pub header_includes: String,
-    /// Raw HTML at the foot of every page; `{years}` is the years of what
-    /// the page shows, from their own dates.
+    /// Raw HTML at the foot of every page; `{years}` is a dated page's
+    /// year, else the site's years (the first to the last of its pages'
+    /// dates).
     #[serde(default)]
     pub footer: String,
     /// How many posts the front page, a tag's and a category's page, and
     /// the feed show: the newest.
     #[serde(default = "newest")]
     pub newest: usize,
+    /// How many of the newest posts a listing's front page shows as cards,
+    /// with their `image` (bootblog4's grid), before the rest.
+    #[serde(default)]
+    pub grid: usize,
     /// An RSS feed (`rss.xml`) of the newest posts; needs `url`.
     #[serde(default)]
     pub feed: bool,
     /// A sitemap (`sitemapindex.xml`, a piece a year); needs `url`.
     #[serde(default)]
     pub sitemap: bool,
-    /// The feed's copyright; `{years}` is the years of its posts.
+    /// The feed's copyright; `{years}` is the site's years.
     #[serde(default)]
     pub copyright: String,
     /// An image in the header instead of the title: a URL from the

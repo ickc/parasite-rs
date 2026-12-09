@@ -14,6 +14,9 @@ $if(description-meta)$
   <meta name="description" content="$description-meta$" />
 $endif$
   <title>$pagetitle$$if(listing)$$elseif(site-title)$ | $site-title$$endif$</title>
+$for(translations)$
+  <link rel="alternate" hreflang="$translations.lang$" href="$translations.url$" />
+$endfor$
   <style>
     $styles.html()$
   </style>
@@ -85,6 +88,26 @@ $endif$
     </div>
   </nav>
   $endif$
+  $if(grid)$
+  <div class="row mb-2">
+    $for(grid)$
+    <div class="col-md-6">
+      <div class="card flex-md-row mb-4 box-shadow h-md-250">
+        <div class="card-body d-flex flex-column align-items-start">
+          <h3 class="mb-0"><a class="text-dark" href="$grid.url$">$grid.title$</a></h3>
+          <div class="card-text mb-auto bootblog4-featured-text">
+            $if(grid.description)$<p>$grid.description$</p>$endif$
+            <p class="more"><a href="$grid.url$">Read more…</a></p>
+          </div>
+        </div>
+        $if(grid.image)$
+        <img class="card-img-right flex-auto d-none d-lg-block" src="$grid.image$" alt="$grid.title$" />
+        $endif$
+      </div>
+    </div>
+    $endfor$
+  </div>
+  $endif$
 </div>
 
 <div class="container" id="content" role="main">
@@ -123,7 +146,7 @@ $else$
         <article class="post-text h-entry hentry postpage" itemscope="itemscope" itemtype="http://schema.org/Article">
           <header>
             $if(title)$
-            <h1 class="p-name entry-title" itemprop="headline name"><a href="." class="u-url">$title$</a></h1>
+            <h1 class="p-name entry-title" itemprop="headline name"><a href="$if(self-href)$$self-href$$else$.$endif$" class="u-url">$title$</a></h1>
             $endif$
             $if(subtitle)$
             <p class="subtitle">$subtitle$</p>
@@ -139,7 +162,10 @@ $else$
               <p class="byline author vcard p-author h-card"><span class="byline-name fn p-name" itemprop="author">$author$</span></p>
               $endfor$
               $if(date)$
-              <p class="dateline"><a href="." rel="bookmark"><time class="published dt-published" datetime="$date$" itemprop="datePublished" title="$date$">$date$</time></a></p>
+              <p class="dateline"><a href="$if(self-href)$$self-href$$else$.$endif$" rel="bookmark"><time class="published dt-published" datetime="$date$" itemprop="datePublished" title="$date$">$date$</time></a></p>
+              $endif$
+              $if(translations)$
+              <p class="translations">$for(translations)$$if(translations.current)$<span lang="$translations.lang$">$translations.name$</span>$else$<a href="$translations.href$" hreflang="$translations.lang$" lang="$translations.lang$">$translations.name$</a>$endif$$sep$ · $endfor$</p>
               $endif$
             </div>
           </header>

@@ -1,8 +1,9 @@
 # The accessibility test's fixture (scripts/a11y/run): every place a colour
 # can go wrong, in the bar, the sidebar, the contents, the footer and the
-# page. scripts/a11y/run builds it once with each built-in theme.
+# page, and the front page's listing (bootblog4's cards). scripts/a11y/run
+# builds it once with each built-in theme.
 sidebar = [
-    { href = "index.md" },
+    { href = "home.md" },
     { text = "A section", menu = [
         { href = "more/other.md" },
         { href = "https://example.org/", text = "Elsewhere" },
@@ -12,17 +13,27 @@ sidebar = [
 [site]
 title = "Accessibility fixture"
 theme = "para"
+grid = 2
 footer = '<p>A footer with <a href="https://example.org/">a link</a> and <code>code</code>.</p>'
 
 [[collections]]
 dir = ""
 
+[[collections]]
+dir = "posts"
+listed = true
+
+[media]
+img = "img"
+
 [read]
 from = "markdown+mark"
 
 [[nav]]
-href = "index.md"
+href = ""
 text = "Home"
+[[nav]]
+href = "home.md"
 [[nav]]
 text = "A menu"
 menu = [
