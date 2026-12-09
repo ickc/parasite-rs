@@ -1,0 +1,141 @@
+//! `para`, the command: a thin wrapper of the `parasite` library. The trust
+//! record is the command's: the library takes `Trust` as an argument.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use parasite::{Options, Site, Trust};
+
+const USAGE: &str = "\
+usage: para build [DIR] [--sandbox] [-o OUTPUT]
+       para check [DIR] [--sandbox] [-o OUTPUT]
+       para trust [DIR]
+       para untrust [DIR]
+
+DIR is the site directory (default: the working directory). A site is built
+untrusted unless `para trust` recorded it; --sandbox builds it untrusted
+whatever the record says. -o writes the pages there instead of the config's
+output.";
+
+fn main() -> ExitCode {
+    match run(std::env::args().skip(1).collect()) {
+        Ok(code) => code,
+        Err(e) => {
+            eprintln!("para: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(args: Vec<String>) -> Result<ExitCode, String> {
+    let mut args = args.into_iter();
+    let command = args.next().unwrap_or_default();
+    let (mut dir, mut sandbox, mut output) = (None, false, None);
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            "--sandbox" => sandbox = true,
+            "-o" | "--output" => output = Some(PathBuf::from(args.next().ok_or("-o: no directory given")?)),
+            "-h" | "--help" => {
+                println!("{USAGE}");
+                return Ok(ExitCode::SUCCESS);
+            }
+            _ if a.starts_with('-') || dir.is_some() => return Err(format!("{a}: unexpected\n{USAGE}")),
+            _ => dir = Some(PathBuf::from(a)),
+        }
+    }
+    let dir = dir.unwrap_or_else(|| ".".into());
+    let open = || {
+        let trust = match !sandbox && trusted(&record_path(), &dir)? {
+            true => Trust::Trusted,
+            false => Trust::Untrusted,
+        };
+        let options = Options {
+            output: output.clone(),
+            cache: None,
+        };
+        let site = Site::open(&dir, trust, options).map_err(|e| e.to_string())?;
+        Ok::<_, String>((site, trust))
+    };
+    match command.as_str() {
+        "build" => {
+            let (mut site, trust) = open()?;
+            let s = site.build().map_err(|e| e.to_string())?;
+            let mode = format!("{trust:?}").to_lowercase();
+            eprintln!(
+                "{mode}: read {}, rendered {}, wrote {}",
+                s.read, s.render, s.write
+            );
+        }
+        "check" => {
+            let faults = open()?.0.check().map_err(|e| e.to_string())?;
+            for (page, fault) in &faults {
+                eprintln!("{page}: {fault}");
+            }
+            if !faults.is_empty() {
+                return Ok(ExitCode::FAILURE);
+            }
+        }
+        "trust" | "untrust" => record(&record_path(), &dir, command == "trust")?,
+        "-h" | "--help" => println!("{USAGE}"),
+        _ => return Err(format!("{command:?}: not a command\n{USAGE}")),
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// The builder's record of trusted directories, outside any site: one
+/// resolved path a line.
+fn record_path() -> PathBuf {
+    parasite::home("XDG_CONFIG_HOME", ".config")
+        .join("para")
+        .join("trusted")
+}
+
+/// Record `dir` as trusted, or not.
+fn record(path: &Path, dir: &Path, trust: bool) -> Result<(), String> {
+    let dir = real(dir)?;
+    let mut dirs = read_record(path)?;
+    dirs.retain(|d| *d != dir);
+    if trust {
+        dirs.push(dir);
+    }
+    let text: String = dirs.iter().map(|d| format!("{}\n", d.display())).collect();
+    let fail = |e: std::io::Error| format!("{}: {e}", path.display());
+    fs::create_dir_all(path.parent().unwrap_or(Path::new("."))).map_err(fail)?;
+    fs::write(path, text).map_err(fail)
+}
+
+fn read_record(path: &Path) -> Result<Vec<PathBuf>, String> {
+    match fs::read_to_string(path) {
+        Ok(text) => Ok(text.lines().map(PathBuf::from).collect()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+fn trusted(path: &Path, dir: &Path) -> Result<bool, String> {
+    Ok(read_record(path)?.contains(&real(dir)?))
+}
+
+fn real(dir: &Path) -> Result<PathBuf, String> {
+    dir.canonicalize().map_err(|e| format!("{}: {e}", dir.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trust_and_untrust() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (path, site) = (tmp.path().join("para/trusted"), tmp.path().join("site"));
+        fs::create_dir(&site).unwrap();
+        assert!(!trusted(&path, &site).unwrap());
+        record(&path, &site, true).unwrap();
+        record(&path, &site.join("."), true).unwrap();
+        assert!(trusted(&path, &site).unwrap());
+        assert_eq!(read_record(&path).unwrap().len(), 1);
+        record(&path, &site, false).unwrap();
+        assert!(!trusted(&path, &site).unwrap());
+    }
+}

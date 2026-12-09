@@ -1,0 +1,755 @@
+//! para.site, a static site generator on pandoc: the library (DESIGN.md).
+//!
+//! ```no_run
+//! use parasite::{Options, Site, Trust};
+//!
+//! let mut site = Site::open("my-site", Trust::Untrusted, Options::default())?;
+//! site.build()?; // everything out of date
+//! site.update(&["my-site/new.md".into()])?; // after a save
+//! # Ok::<(), parasite::Error>(())
+//! ```
+//!
+//! A site is a graph: each source is read once into a document and its
+//! [`Record`] (source → read), each page rendered from its document, the
+//! records of the pages it links to and the site inputs (render), and written
+//! when its bytes differ from what is there (write). Every node has a key, a
+//! hash of its inputs, kept in a cache outside the site: a node whose key did
+//! not change does not run.
+
+pub mod check;
+pub mod config;
+pub mod engine;
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fmt;
+use std::fs;
+use std::io::Write as _;
+use std::path::{Component, Path, PathBuf};
+use std::time::UNIX_EPOCH;
+
+use panir::{Attr, Block, Inline, Link, MetaValue, Target};
+use rayon::prelude::*;
+use serde::{Deserialize, Serialize};
+
+pub use engine::{Document, Engine, Libpandoc, Reader, Trust, Writer};
+
+/// What went wrong, said for a person.
+#[derive(Debug)]
+pub struct Error(pub String);
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<libpandoc::Error> for Error {
+    fn from(e: libpandoc::Error) -> Self {
+        Error(e.to_string())
+    }
+}
+
+pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+fn io(path: &Path) -> impl FnOnce(std::io::Error) -> Error + '_ {
+    move |e| Error(format!("{}: {e}", path.display()))
+}
+
+/// The built-in theme's template.
+const THEME: &str = include_str!("theme/page.html");
+/// The derived page: an index of every page (a stub of M1's listings).
+const INDEX: &str = "all/";
+/// The reader of every source, for now.
+const FROM: &str = "markdown";
+
+/// What the builder decides, outside the site.
+#[derive(Clone, Debug, Default)]
+pub struct Options {
+    /// Where to write, instead of the config's `output`: the builder's
+    /// choice, so taken as it is, links followed, trusted or not.
+    pub output: Option<PathBuf>,
+    /// The cache directory (default `$XDG_CACHE_HOME/para/<hash of the
+    /// site's path>`).
+    pub cache: Option<PathBuf>,
+}
+
+/// The nodes that ran.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Stats {
+    pub read: usize,
+    pub render: usize,
+    /// Outputs written: rendered, and different from what was there.
+    pub write: usize,
+}
+
+/// What other pages and derived pages may know of a page.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Record {
+    /// From the site's root, `a/b/` (`""`: the root).
+    pub url: String,
+    pub title: String,
+    pub date: String,
+    /// The sources it links to, from the site's root.
+    pub links: Vec<String>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Source {
+    size: u64,
+    mtime: u128,
+    /// The read node's key: its document's name in the cache.
+    read: String,
+    record: Record,
+}
+
+/// The cache's index: each source's last read, each output's last render.
+#[derive(Default, Serialize, Deserialize)]
+struct Index {
+    sources: BTreeMap<String, Source>,
+    outputs: BTreeMap<String, String>,
+}
+
+pub struct Site {
+    root: PathBuf,
+    trust: Trust,
+    output: PathBuf,
+    cache: PathBuf,
+    title: String,
+    template: PathBuf,
+    /// Directories in the site that hold no sources (the output, the theme).
+    skip: Vec<PathBuf>,
+    /// The reader's settings and the site inputs, hashed.
+    settings: String,
+    inputs: String,
+    engine: Box<dyn Engine>,
+    index: Index,
+}
+
+impl Site {
+    /// Open the site in `dir`: its config and theme are read now (a change to
+    /// either: open it again).
+    pub fn open(dir: impl AsRef<Path>, trust: Trust, options: Options) -> Result<Site> {
+        let dir = dir.as_ref();
+        let root = dir.canonicalize().map_err(io(dir))?;
+        let config_path = root.join("parasite.toml");
+        let config_text = match config_path.exists() {
+            true => {
+                let real = confined(&root, &config_path, trust)?;
+                fs::read_to_string(&real).map_err(io(&real))?
+            }
+            false => String::new(),
+        };
+        let config: config::Config =
+            toml::from_str(&config_text).map_err(|e| Error(format!("{}: {e}", config_path.display())))?;
+
+        let cache = match options.cache {
+            Some(c) => c,
+            None => {
+                let id = blake3::hash(root.as_os_str().as_encoded_bytes()).to_hex();
+                home("XDG_CACHE_HOME", ".cache").join("para").join(&id[..16])
+            }
+        };
+        fs::create_dir_all(cache.join("docs")).map_err(io(&cache))?;
+        let output = output_dir(&root, &config.site.output, options.output, trust)?;
+
+        let theme = match &config.site.theme {
+            Some(t) => confined(&root, &root.join(t), trust)?,
+            None => {
+                let theme = cache.join("theme");
+                fs::create_dir_all(&theme).map_err(io(&theme))?;
+                write_file(&theme.join("page.html"), THEME.as_bytes())?;
+                theme
+            }
+        };
+        if root.starts_with(&theme) {
+            return Err(Error(format!(
+                "theme: {} holds the site; a theme is a directory of its own",
+                theme.display()
+            )));
+        }
+        let engine = Libpandoc {
+            dirs: vec![root.clone(), theme.clone()],
+        };
+        let settings = key(&[
+            env!("CARGO_PKG_VERSION").as_bytes(),
+            engine.version().as_bytes(),
+            format!("{trust:?}").as_bytes(),
+        ]);
+        // the site inputs: the config, and every file of the theme
+        let mut inputs = vec![settings.clone().into_bytes(), config_text.into_bytes()];
+        for f in walk(&root, &theme, &[], trust)? {
+            let path = theme.join(&f);
+            inputs.push(f.into_bytes());
+            inputs.push(fs::read(&path).map_err(io(&path))?);
+        }
+        let inputs = key(&inputs);
+
+        let index = fs::read(cache.join("index.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        Ok(Site {
+            skip: vec![output.clone(), theme.clone()],
+            template: theme.join("page.html"),
+            title: config.site.title,
+            root,
+            trust,
+            output,
+            cache,
+            settings,
+            inputs,
+            engine: Box::new(engine),
+            index,
+        })
+    }
+
+    /// Where the pages are written.
+    pub fn output(&self) -> &Path {
+        &self.output
+    }
+
+    /// Build what is out of date, finding what changed by walking the site.
+    pub fn build(&mut self) -> Result<Stats> {
+        let sources = walk(&self.root, &self.root, &self.skip, self.trust)?
+            .into_iter()
+            .filter(|s| s.ends_with(".md"))
+            .collect();
+        self.run(sources, None)
+    }
+
+    /// Build after `changed` (files, absolute or from the site) changed,
+    /// were added or were removed: no walk, and no other source looked at.
+    pub fn update(&mut self, changed: &[PathBuf]) -> Result<Stats> {
+        let mut sources: BTreeSet<String> = self.index.sources.keys().cloned().collect();
+        let mut stat = BTreeSet::new();
+        for c in changed {
+            let Some(rel) = self.source_of(c) else {
+                continue;
+            };
+            match self.root.join(&rel).is_file() {
+                true => sources.insert(rel.clone()),
+                false => sources.remove(&rel),
+            };
+            stat.insert(rel);
+        }
+        self.run(sources.into_iter().collect(), Some(&stat))
+    }
+
+    /// One page's HTML from unsaved text, with the site inputs in memory:
+    /// no derived page refreshed, nothing written.
+    pub fn preview(&self, path: &Path, text: &str) -> Result<Vec<u8>> {
+        let rel = self
+            .source_of(path)
+            .ok_or_else(|| Error(format!("{}: not a source of the site", path.display())))?;
+        let doc = self.engine.read(text.as_bytes(), &reader(), self.trust)?;
+        let record = record(&rel, &doc);
+        self.page(&rel, &record, doc)
+    }
+
+    /// Every HTML file in the output that does not parse as XML, with its
+    /// first fault.
+    pub fn check(&self) -> Result<Vec<(String, String)>> {
+        let mut faults = Vec::new();
+        for f in walk(&self.output, &self.output, &[], self.trust)? {
+            if f.ends_with(".html") {
+                let path = self.output.join(&f);
+                let text = fs::read_to_string(&path).map_err(io(&path))?;
+                if let Err(e) = check::xhtml(&text) {
+                    faults.push((f, e));
+                }
+            }
+        }
+        Ok(faults)
+    }
+
+    /// `path`'s name in the site, if it names a source.
+    fn source_of(&self, path: &Path) -> Option<String> {
+        let rel = match path.is_absolute() {
+            true => path.strip_prefix(&self.root).ok()?,
+            false => path,
+        };
+        let abs = self.root.join(rel);
+        let names: Option<Vec<&str>> = rel.components().map(|c| c.as_os_str().to_str()).collect();
+        let names = names?;
+        let hidden = names.iter().any(|n| n.starts_with('.'));
+        let skipped = self.skip.iter().any(|s| abs.starts_with(s));
+        let rel = names.join("/");
+        (rel.ends_with(".md") && !hidden && !skipped).then_some(rel)
+    }
+
+    /// Run the graph on `sources`, looking only at those in `stat` if given
+    /// (else at all).
+    fn run(&mut self, sources: Vec<String>, stat: Option<&BTreeSet<String>>) -> Result<Stats> {
+        let mut stats = Stats::default();
+        let mut errors = Vec::new();
+        let old = std::mem::take(&mut self.index.sources);
+
+        // source and read nodes
+        let read: Vec<_> = sources
+            .into_par_iter()
+            .map(|p| {
+                let look = stat.is_none_or(|s| s.contains(&p));
+                let r = self.source(&p, old.get(&p), look);
+                (p, r)
+            })
+            .collect();
+        let mut docs = HashMap::new();
+        for (p, r) in read {
+            match r {
+                Ok((source, doc)) => {
+                    if let Some(doc) = doc {
+                        stats.read += 1;
+                        docs.insert(p.clone(), doc);
+                    }
+                    self.index.sources.insert(p, source);
+                }
+                Err(e) => errors.push(format!("{p}: {e}")),
+            }
+        }
+        for (p, s) in &old {
+            if self.index.sources.get(p).is_none_or(|n| n.read != s.read) {
+                let _ = fs::remove_file(self.doc_path(&s.read));
+            }
+        }
+
+        // render and write nodes: each page, and the derived one
+        let sources = &self.index.sources;
+        let mut jobs: Vec<(String, String, Option<&str>)> = sources
+            .iter()
+            .map(|(p, s)| {
+                let mut k = vec![self.inputs.as_bytes(), s.read.as_bytes(), s.record.url.as_bytes()];
+                for l in &s.record.links {
+                    k.push(l.as_bytes());
+                    k.push(sources.get(l).map_or(&b""[..], |t| t.record.url.as_bytes()));
+                }
+                (format!("{}index.html", s.record.url), key(&k), Some(p.as_str()))
+            })
+            .collect();
+        let mut k = vec![self.inputs.as_bytes(), INDEX.as_bytes()];
+        for s in sources.values() {
+            k.extend([s.record.url.as_bytes(), s.record.title.as_bytes()]);
+        }
+        jobs.push((format!("{INDEX}index.html"), key(&k), None));
+        jobs.sort();
+        for w in jobs.windows(2) {
+            if w[0].0 == w[1].0 {
+                errors.push(format!("{}: written by two pages", w[0].0));
+            }
+        }
+        jobs.dedup_by(|a, b| a.0 == b.0);
+
+        let outputs = std::mem::take(&mut self.index.outputs);
+        let done: Vec<_> = jobs
+            .par_iter()
+            .map(|(out, k, source)| {
+                let same = outputs.get(out) == Some(k) && (stat.is_some() || self.output.join(out).is_file());
+                if same {
+                    return (out, k, Ok(None));
+                }
+                let bytes = match source {
+                    Some(p) => self.source_page(p, docs.get(*p)),
+                    None => self.render(self.index_page(), INDEX, "All pages"),
+                };
+                (out, k, bytes.and_then(|b| self.write(out, &b)).map(Some))
+            })
+            .collect();
+        let mut written = BTreeMap::new();
+        for (out, k, r) in done {
+            match r {
+                Ok(wrote) => {
+                    if let Some(wrote) = wrote {
+                        stats.render += 1;
+                        stats.write += usize::from(wrote);
+                    }
+                    written.insert(out.clone(), k.clone());
+                }
+                Err(e) => errors.push(format!("{out}: {e}")),
+            }
+        }
+        for out in outputs.keys().filter(|o| !jobs.iter().any(|j| &j.0 == *o)) {
+            if self.below_output(out).is_ok() {
+                let _ = fs::remove_file(self.output.join(out));
+            }
+        }
+        self.index.outputs = written;
+
+        let index = serde_json::to_vec(&self.index).map_err(|e| Error(e.to_string()))?;
+        write_file(&self.cache.join("index.json"), &index)?;
+        match errors.is_empty() {
+            true => Ok(stats),
+            false => Err(Error(errors.join("\n"))),
+        }
+    }
+
+    /// The source node of `path` (and its read node if its bytes changed):
+    /// its entry, and its document if it was read.
+    fn source(&self, path: &str, old: Option<&Source>, look: bool) -> Result<(Source, Option<Document>)> {
+        if let Some(o) = old
+            && !look
+        {
+            return Ok((o.clone(), None));
+        }
+        let real = confined(&self.root, &self.root.join(path), self.trust)?;
+        let meta = fs::metadata(&real).map_err(io(&real))?;
+        let size = meta.len();
+        let mtime = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_nanos());
+        if let Some(o) = old
+            && (o.size, o.mtime) == (size, mtime)
+        {
+            return Ok((o.clone(), None));
+        }
+        let bytes = fs::read(&real).map_err(io(&real))?;
+        let read = key(&[
+            self.settings.as_bytes(),
+            FROM.as_bytes(),
+            path.as_bytes(),
+            blake3::hash(&bytes).as_bytes(),
+        ]);
+        if let Some(o) = old
+            && o.read == read
+        {
+            let record = o.record.clone();
+            return Ok((
+                Source {
+                    size,
+                    mtime,
+                    read,
+                    record,
+                },
+                None,
+            ));
+        }
+        let doc = self.engine.read(&bytes, &reader(), self.trust)?;
+        write_file(&self.doc_path(&read), panir::to_string(&doc).as_bytes())?;
+        let record = record(path, &doc);
+        Ok((
+            Source {
+                size,
+                mtime,
+                read,
+                record,
+            },
+            Some(doc),
+        ))
+    }
+
+    fn doc_path(&self, read: &str) -> PathBuf {
+        self.cache.join("docs").join(format!("{read}.json"))
+    }
+
+    /// A source's page, from its document if just read, else the cache's.
+    fn source_page(&self, path: &str, doc: Option<&Document>) -> Result<Vec<u8>> {
+        let s = &self.index.sources[path];
+        let doc = match doc {
+            Some(d) => d.clone(),
+            None => {
+                let p = self.doc_path(&s.read);
+                let json = fs::read(&p).map_err(io(&p))?;
+                panir::from_slice(&json).map_err(|e| Error(format!("{}: {e}", p.display())))?
+            }
+        };
+        self.page(path, &s.record, doc)
+    }
+
+    /// A source's page: its links to other sources made links to their pages.
+    fn page(&self, path: &str, record: &Record, mut doc: Document) -> Result<Vec<u8>> {
+        struct Links<'a>(&'a Site, &'a str, &'a str);
+        impl panir::VisitMut for Links<'_> {
+            fn visit_inline(&mut self, x: &mut Inline) {
+                if let Inline::Link(l) = x
+                    && let Some((target, fragment)) = local_page(self.1, &l.target.url)
+                    && let Some(t) = self.0.index.sources.get(&target)
+                {
+                    l.target.url = format!("{}{fragment}", relative(self.2, &t.record.url)).into();
+                }
+                panir::walk_inline(self, x);
+            }
+        }
+        panir::VisitMut::visit_pandoc(&mut Links(self, path, &record.url), &mut doc);
+        self.render(doc, &record.url, path)
+    }
+
+    /// Render a page at `url` with the site's template.
+    fn render(&self, mut doc: Document, url: &str, fallback_title: &str) -> Result<Vec<u8>> {
+        let meta = |s: &str| MetaValue::MetaString(s.into());
+        doc.meta.insert("site-title".into(), meta(&self.title));
+        if !doc.meta.contains_key("title") && !doc.meta.contains_key("pagetitle") {
+            doc.meta.insert("pagetitle".into(), meta(fallback_title));
+        }
+        let writer = Writer {
+            format: "html5".into(),
+            template: self.template.clone(),
+            variables: [("root".to_string(), relative(url, ""))].into(),
+        };
+        self.engine.write(&doc, &writer, self.trust)
+    }
+
+    /// The derived page: every page, from the records only.
+    fn index_page(&self) -> Document {
+        let mut records: Vec<&Record> = self.index.sources.values().map(|s| &s.record).collect();
+        records.sort_by(|a, b| a.url.cmp(&b.url));
+        let item = |r: &Record| {
+            let text = if r.title.is_empty() { &r.url } else { &r.title };
+            let link = Link {
+                attr: Attr::default(),
+                content: vec![Inline::Str(text.as_str().into())],
+                target: Target {
+                    url: relative(INDEX, &r.url).into(),
+                    title: "".into(),
+                },
+            };
+            vec![Block::Plain(vec![Inline::Link(Box::new(link))])]
+        };
+        let mut doc = Document::default();
+        doc.meta
+            .insert("title".into(), MetaValue::MetaString("All pages".into()));
+        doc.blocks = vec![Block::BulletList(records.into_iter().map(item).collect())];
+        doc
+    }
+
+    /// The write node: `bytes` to `out` in the output, if they differ from
+    /// what is there.
+    fn write(&self, out: &str, bytes: &[u8]) -> Result<bool> {
+        self.below_output(out)?;
+        let path = self.output.join(out);
+        if fs::read(&path).is_ok_and(|b| b == bytes) {
+            return Ok(false);
+        }
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir).map_err(io(dir))?;
+        }
+        write_file(&path, bytes)?;
+        Ok(true)
+    }
+
+    /// Untrusted, no symbolic link below the output's root on the way to
+    /// `out`: the site could have put one there, leading anywhere.
+    fn below_output(&self, out: &str) -> Result<()> {
+        if self.trust == Trust::Trusted {
+            return Ok(());
+        }
+        let mut p = self.output.clone();
+        for name in out.split('/') {
+            p.push(name);
+            if fs::symlink_metadata(&p).is_ok_and(|m| m.file_type().is_symlink()) {
+                return Err(Error(format!(
+                    "{}: a symbolic link in an untrusted site's output",
+                    p.display()
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn reader() -> Reader {
+    Reader { format: FROM.into() }
+}
+
+/// What a page tells others: its URL from its path, its title and date,
+/// and the sources it links to.
+fn record(path: &str, doc: &Document) -> Record {
+    struct Links<'a>(&'a str, BTreeSet<String>);
+    impl panir::Visit for Links<'_> {
+        fn visit_inline(&mut self, x: &Inline) {
+            if let Inline::Link(l) = x
+                && let Some((target, _)) = local_page(self.0, &l.target.url)
+            {
+                self.1.insert(target);
+            }
+            panir::walk_inline_ref(self, x);
+        }
+    }
+    let mut links = Links(path, BTreeSet::new());
+    panir::Visit::visit_pandoc(&mut links, doc);
+    let field = |k: &str| doc.meta.get(k).map(panir::stringify).unwrap_or_default();
+    let stem = path.strip_suffix(".md").unwrap_or(path);
+    let url = match stem.strip_suffix("index") {
+        Some(dir) if dir.is_empty() || dir.ends_with('/') => dir.to_string(),
+        _ => format!("{stem}/"),
+    };
+    Record {
+        url,
+        title: field("title"),
+        date: field("date"),
+        links: links.1.into_iter().collect(),
+    }
+}
+
+/// The source a link from the source `from` names, and the link's
+/// fragment (`#x` or empty): a relative link to a `.md` file.
+fn local_page(from: &str, url: &str) -> Option<(String, String)> {
+    if url.contains(':') || url.starts_with('/') {
+        return None;
+    }
+    let (path, fragment) = match url.split_once('#') {
+        Some((p, f)) => (p, format!("#{f}")),
+        None => (url, String::new()),
+    };
+    if !path.ends_with(".md") {
+        return None;
+    }
+    let mut parts: Vec<&str> = from.split('/').collect();
+    parts.pop();
+    for c in path.split('/') {
+        match c {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            c => parts.push(c),
+        }
+    }
+    Some((parts.join("/"), fragment))
+}
+
+/// The link from the page at URL `from` to the one at `to` (both from the
+/// root): relative, so a site works wherever it is served.
+fn relative(from: &str, to: &str) -> String {
+    let up = "../".repeat(from.matches('/').count());
+    match format!("{up}{to}") {
+        s if s.is_empty() => "./".into(),
+        s => s,
+    }
+}
+
+/// `path` resolved; untrusted, only inside `root`.
+fn confined(root: &Path, path: &Path, trust: Trust) -> Result<PathBuf> {
+    let real = path.canonicalize().map_err(io(path))?;
+    match trust == Trust::Untrusted && !real.starts_with(root) {
+        true => Err(Error(format!("{}: outside the site directory", path.display()))),
+        false => Ok(real),
+    }
+}
+
+/// The files under `dir` (a resolved path), from it, `/`-separated and
+/// sorted. Hidden entries, the directories in `skip` and those reached
+/// through a symbolic link are left out; untrusted, so is a file that is a
+/// link leading out of `root`.
+fn walk(root: &Path, dir: &Path, skip: &[PathBuf], trust: Trust) -> Result<Vec<String>> {
+    let mut files = Vec::new();
+    let mut todo = vec![String::new()];
+    while let Some(prefix) = todo.pop() {
+        let here = dir.join(&prefix);
+        for entry in fs::read_dir(&here).map_err(io(&here))? {
+            let entry = entry.map_err(io(&here))?;
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
+            if name.starts_with('.') {
+                continue;
+            }
+            let rel = match prefix.is_empty() {
+                true => name,
+                false => format!("{prefix}/{name}"),
+            };
+            let path = entry.path();
+            let kind = entry.file_type().map_err(io(&path))?;
+            if kind.is_dir() && !skip.contains(&path) {
+                todo.push(rel);
+            } else if kind.is_file()
+                || (kind.is_symlink() && confined(root, &path, trust).is_ok_and(|p| p.is_file()))
+            {
+                files.push(rel);
+            }
+        }
+    }
+    files.sort();
+    Ok(files)
+}
+
+/// The output directory (DESIGN, "Trust"): the builder's if given;
+/// trusted, the config's wherever it leads; untrusted, the config's only
+/// inside the site and through no symbolic link.
+fn output_dir(root: &Path, configured: &Path, given: Option<PathBuf>, trust: Trust) -> Result<PathBuf> {
+    let out = match (given, trust) {
+        (Some(o), _) => o,
+        (None, Trust::Trusted) => root.join(configured),
+        (None, Trust::Untrusted) => {
+            let mut p = root.to_path_buf();
+            for c in configured.components() {
+                let Component::Normal(name) = c else {
+                    return Err(Error(format!(
+                        "output: {} leaves the untrusted site: trust it (para trust), or give the output (-o)",
+                        configured.display()
+                    )));
+                };
+                p.push(name);
+                if fs::symlink_metadata(&p).is_ok_and(|m| m.file_type().is_symlink()) {
+                    return Err(Error(format!(
+                        "output: {} is a symbolic link in an untrusted site: trust it (para trust), or give the output (-o)",
+                        p.display()
+                    )));
+                }
+            }
+            p
+        }
+    };
+    fs::create_dir_all(&out).map_err(io(&out))?;
+    let out = out.canonicalize().map_err(io(&out))?;
+    if root.starts_with(&out) {
+        return Err(Error(format!("output: {} holds the site", out.display())));
+    }
+    Ok(out)
+}
+
+/// A hash of `parts`, each length-prefixed: a node's key.
+fn key<T: AsRef<[u8]>>(parts: &[T]) -> String {
+    let mut h = blake3::Hasher::new();
+    for p in parts {
+        let p = p.as_ref();
+        h.update(&(p.len() as u64).to_le_bytes());
+        h.update(p);
+    }
+    h.finalize().to_hex().to_string()
+}
+
+/// Write `bytes` to `path` whole or not at all (a new file renamed over
+/// it), never through a link at `path`.
+fn write_file(path: &Path, bytes: &[u8]) -> Result<()> {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".para-tmp");
+    let tmp = PathBuf::from(tmp);
+    let _ = fs::remove_file(&tmp);
+    let mut f = fs::File::create_new(&tmp).map_err(io(&tmp))?;
+    f.write_all(bytes).map_err(io(&tmp))?;
+    drop(f);
+    fs::rename(&tmp, path).map_err(io(path))
+}
+
+/// `$VAR` if set to an absolute path, else `~/fallback`.
+pub fn home(var: &str, fallback: &str) -> PathBuf {
+    match std::env::var_os(var).map(PathBuf::from) {
+        Some(p) if p.is_absolute() => p,
+        _ => std::env::home_dir().unwrap_or_default().join(fallback),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn links_and_urls() {
+        assert_eq!(
+            local_page("a/b.md", "c.md#x"),
+            Some(("a/c.md".into(), "#x".into()))
+        );
+        assert_eq!(
+            local_page("a/b.md", "../index.md"),
+            Some(("index.md".into(), "".into()))
+        );
+        assert_eq!(local_page("b.md", "../x.md"), None);
+        assert_eq!(local_page("b.md", "https://x.org/a.md"), None);
+        assert_eq!(local_page("b.md", "c.html"), None);
+        assert_eq!(relative("a/b/", "c/"), "../../c/");
+        assert_eq!(relative("", ""), "./");
+        assert_eq!(relative("a/", ""), "../");
+    }
+}
