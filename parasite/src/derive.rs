@@ -28,7 +28,9 @@ pub(crate) fn derive<'a>(
     warnings: &mut Vec<String>,
 ) -> Vec<(String, Derived)> {
     let records: Vec<&Record> = records.collect();
-    let mut posts: Vec<&Record> = records.iter().copied().filter(|r| r.listed).collect();
+    // a page once: not its versions in other languages
+    let listed = |r: &&Record| r.listed && r.translation.is_empty();
+    let mut posts: Vec<&Record> = records.iter().copied().filter(listed).collect();
     let undated = posts.len();
     posts.retain(|r| year(&r.date).is_some());
     if posts.len() < undated {
@@ -321,13 +323,16 @@ fn rfc822(date: &str) -> Option<String> {
 
 /// The sitemap: a piece a year (by the pages' own dates; `undated` for
 /// the rest) behind an index, so that one more page changes one piece.
+/// Every version of a page is in it.
 fn sitemap(records: &[&Record], base: &str) -> Vec<(String, Derived)> {
-    let mut pieces: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    let mut pieces: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     for r in records {
+        let file = crate::record::out_file(&r.url, "index.html");
+        let converted = r.converted.iter().map(|l| crate::lang::versioned(&file, l));
         pieces
             .entry(year(&r.date).unwrap_or("undated"))
             .or_default()
-            .push(&r.url);
+            .extend([r.url.clone()].into_iter().chain(converted));
     }
     let mut out = Vec::new();
     let mut index = String::from(

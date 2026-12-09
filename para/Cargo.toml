@@ -9,9 +9,10 @@ repository.workspace = true
 authors.workspace = true
 
 [features]
-default = ["subprocess", "search"]
+default = ["subprocess", "search", "opencc"]
 subprocess = ["parasite/subprocess"]
 search = ["parasite/search"]
+opencc = ["parasite/opencc"]
 
 [dependencies]
 parasite.workspace = true

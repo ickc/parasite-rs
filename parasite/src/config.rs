@@ -50,6 +50,29 @@ pub struct Config {
     /// Search (Pagefind's): its index in `pagefind/`, its page, and a form
     /// in every page's header.
     pub search: Option<Search>,
+    /// The site's other languages, by tag (`zh-Hans`): a source `x.LANG.md`
+    /// is `x.md`'s version in it, and the site's values in it.
+    #[serde(default)]
+    pub translations: BTreeMap<String, Translation>,
+}
+
+/// One of the site's other languages.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct Translation {
+    /// An OpenCC conversion (`hk2s`) making a page's version in this
+    /// language from the page, when none is written (the `opencc`
+    /// feature).
+    pub convert: Option<String>,
+    /// The language of the pages converted (default: the site's).
+    pub from: Option<String>,
+    /// The site's title on its pages in this language (default: the
+    /// site's, converted if made by conversion).
+    pub title: Option<String>,
+    /// The navigation bar on its pages (default: the site's, converted if
+    /// made by conversion).
+    #[serde(default)]
+    pub nav: Vec<NavItem>,
 }
 
 #[derive(Debug, Deserialize)]

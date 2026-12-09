@@ -23,6 +23,7 @@ mod derive;
 pub mod engine;
 mod files;
 mod graph;
+mod lang;
 mod media;
 mod nav;
 mod notebook;
@@ -196,8 +197,15 @@ pub struct Site {
     config: Config,
     /// The built-in theme (its assets are written), or none: the site's.
     builtin: Option<&'static Theme>,
-    /// The navigation bar and the sidebar, resolved.
+    /// The navigation bar and the sidebar, resolved; and the bar in each
+    /// language that has its own (`translations`), by its tag.
     nav: nav::Nav,
+    navs: BTreeMap<String, nav::Nav>,
+    /// The conversions into the site's other languages, by tag.
+    converters: BTreeMap<String, lang::Converter>,
+    /// Each page's versions (it, and in other languages), by source:
+    /// (language, URL), the page first. Set each build.
+    versions: BTreeMap<String, Vec<(String, String)>>,
     reader: Reader,
     /// citeproc's bibliography and style: it runs at the render, after the
     /// profile's filters.
@@ -336,6 +344,17 @@ impl Site {
             left_out.push("search: this build has none: skipped".into());
             config.search = None;
         }
+        let mut converters = BTreeMap::new();
+        for (l, t) in &config.translations {
+            let Some(name) = &t.convert else { continue };
+            match lang::Converter::new(name) {
+                Ok(c) => drop(converters.insert(l.clone(), c)),
+                Err(why) if cfg!(feature = "opencc") => {
+                    return Err(Error(format!("translations.{l}.convert: {why}")));
+                }
+                Err(why) => left_out.push(format!("translations.{l}: {why}: no page converted")),
+            }
+        }
         if !profiles.contains_key(HTML) {
             return Err(Error("profiles.html: the pages' profile, not a PDF".into()));
         }
@@ -404,6 +423,9 @@ impl Site {
         skip.extend(config.files.keys().map(|d| root.join(d)));
         let mut site = Site {
             nav: nav::Nav::default(),
+            navs: BTreeMap::new(),
+            converters,
+            versions: BTreeMap::new(),
             skip,
             reader,
             citeproc,
@@ -426,7 +448,7 @@ impl Site {
         if site.config.graph.is_some() && site.citeproc[0].is_some() {
             site.references = site.references()?;
         }
-        site.nav = site.resolve_nav();
+        (site.nav, site.navs) = site.resolve_nav();
         Ok(site)
     }
 
@@ -524,7 +546,7 @@ impl Site {
             .read(text.as_bytes(), &self.reader_of(&rel), self.trust)?;
         let mut record = record(&rel, &doc);
         place(&mut record, &rel, self.collection(&rel), |p| self.stem_html(p));
-        self.page(&rel, &record, doc, HTML)
+        self.page(&rel, &record, doc, HTML, None)
     }
 
     /// Every HTML file in the output that does not parse as XML, with its
@@ -576,15 +598,108 @@ impl Site {
     }
 
     /// The navigation bar and the sidebar, from the config and the pages'
-    /// records as they are placed now.
-    fn resolve_nav(&self) -> nav::Nav {
+    /// records as they are placed now; and the bars of the languages with
+    /// their own (their keys in the first's: a site input).
+    fn resolve_nav(&self) -> (nav::Nav, BTreeMap<String, nav::Nav>) {
         let page = |p: &str| {
             let (path, s) = self.index.sources.get_key_value(p)?;
             let r = &s.record;
             let title = if r.title.is_empty() { path } else { &r.title };
             (!r.draft).then_some((r.url.as_str(), title.as_str()))
         };
-        nav::Nav::new(&self.config.nav, &self.config.sidebar, page)
+        let mut nav = nav::Nav::new(&self.config.nav, &self.config.sidebar, page);
+        let mut navs = BTreeMap::new();
+        for (l, t) in self.config.translations.iter().filter(|t| !t.1.nav.is_empty()) {
+            let n = nav::Nav::new(&t.nav, &self.config.sidebar, page);
+            nav.key = key(&[&nav.key, &n.key]);
+            navs.insert(l.clone(), n);
+        }
+        (nav, navs)
+    }
+
+    /// The site's language of `lang` (`translations`) that `lang` is, or
+    /// is more specific than, if any: its tag.
+    fn translation(&self, lang: &str) -> Option<&String> {
+        let keys = self.config.translations.keys();
+        keys.filter(|k| lang::matches(lang, k)).max_by_key(|k| k.len())
+    }
+
+    /// The language of a page's version: `version`, or the page's own
+    /// (its file name's, its front matter's, else the site's).
+    fn lang_of<'a>(&'a self, record: &'a Record, version: Option<&'a str>) -> &'a str {
+        match version {
+            Some(l) => l,
+            None if !record.translation.is_empty() => &record.translation,
+            None if !record.lang.is_empty() => &record.lang,
+            None => &self.config.site.lang,
+        }
+    }
+
+    /// Where each page goes, its language and its versions: from its path
+    /// and collection, every build (the config may have changed; no read
+    /// needed).
+    fn place_all(&mut self) {
+        let collections = &self.config.collections;
+        let langs = &self.config.translations;
+        let site_lang = &self.config.site.lang;
+        let stems: Vec<&String> = self
+            .profiles
+            .iter()
+            .filter(|p| p.1.file == STEM_HTML)
+            .map(|p| p.0)
+            .collect();
+        let paths: BTreeSet<String> = self.index.sources.keys().cloned().collect();
+        // a page's group: the source its versions are of (`x.md` of
+        // `x.en.md`), with each one's language and URL, the page first
+        let mut groups: BTreeMap<String, Vec<(bool, String, String)>> = BTreeMap::new();
+        let mut members = Vec::new();
+        for (p, s) in &mut self.index.sources {
+            let c = collection(collections, p).expect("a source is in a collection");
+            let split = lang::split(p, langs.keys());
+            let at = split.as_ref().map_or(p.clone(), |s| s.0.clone());
+            let r = &mut s.record;
+            place(r, &at, c, |n| stems.iter().any(|s| *s == n));
+            r.translation.clear();
+            r.converted.clear();
+            match split {
+                Some((primary, l)) if paths.contains(&primary) => {
+                    r.translation = l.into();
+                    r.url = lang::versioned(&out_file(&r.url, "index.html"), l);
+                }
+                Some((_, l)) => r.lang = l.into(),
+                None => {}
+            }
+            if !r.draft {
+                let (group, l) = match r.translation.is_empty() {
+                    true => (p.clone(), if r.lang.is_empty() { site_lang } else { &r.lang }),
+                    false => (at, &r.translation),
+                };
+                let v = (!r.translation.is_empty(), l.clone(), r.url.clone());
+                groups.entry(group.clone()).or_default().push(v);
+                members.push((p.clone(), group));
+            }
+        }
+        // the versions made by conversion, where none is written
+        for (l, t) in langs.iter().filter(|l| self.converters.contains_key(l.0)) {
+            let from = t.from.as_ref().unwrap_or(site_lang);
+            for (p, s) in &mut self.index.sources {
+                let r = &mut s.record;
+                let own = if r.lang.is_empty() { site_lang } else { &r.lang };
+                let Some(group) = groups.get_mut(p).filter(|_| r.translation.is_empty()) else {
+                    continue;
+                };
+                if lang::matches(own, from) && !group.iter().any(|v| v.1.eq_ignore_ascii_case(l)) {
+                    let url = lang::versioned(&out_file(&r.url, "index.html"), l);
+                    group.push((true, l.clone(), url));
+                    r.converted.push(l.clone());
+                }
+            }
+        }
+        groups.values_mut().for_each(|g| g.sort());
+        self.versions = (members.into_iter())
+            .filter(|m| groups[&m.1].len() > 1)
+            .map(|(p, g)| (p, groups[&g].iter().map(|v| (v.1.clone(), v.2.clone())).collect()))
+            .collect();
     }
 
     /// Whether the theme is `para`.
@@ -640,20 +755,8 @@ impl Site {
             }
         }
 
-        // where each page goes: from its path and collection, every build
-        // (the config may have changed; no read needed)
-        let collections = &self.config.collections;
-        let stems: Vec<&String> = self
-            .profiles
-            .iter()
-            .filter(|p| p.1.file == STEM_HTML)
-            .map(|p| p.0)
-            .collect();
-        for (p, s) in &mut self.index.sources {
-            let c = collection(collections, p).expect("a source is in a collection");
-            place(&mut s.record, p, c, |n| stems.iter().any(|s| *s == n));
-        }
-        self.nav = self.resolve_nav();
+        self.place_all();
+        (self.nav, self.navs) = self.resolve_nav();
         self.warnings = self.left_out.clone();
         let records = || {
             self.index
@@ -700,7 +803,8 @@ impl Site {
         let sources = &self.index.sources;
         if let Some(g) = &self.config.graph {
             let mut pages = Vec::new();
-            for (path, s) in sources.iter().filter(|s| !s.1.record.draft) {
+            let primary = |s: &(&String, &Source)| !s.1.record.draft && s.1.record.translation.is_empty();
+            for (path, s) in sources.iter().filter(primary) {
                 let outputs = self.outputs(&s.record);
                 let outs: Vec<_> = outputs
                     .iter()
@@ -751,6 +855,9 @@ impl Site {
                 years.as_bytes(),
             ];
             k.extend(outputs.iter().map(|o| o.0.as_bytes()));
+            for (l, url) in self.versions.get(p).into_iter().flatten() {
+                k.extend([l.as_bytes(), url.as_bytes()]);
+            }
             for l in &s.record.links {
                 k.push(l.as_bytes());
                 k.push(sources.get(l).map_or(&b""[..], |t| t.record.url.as_bytes()));
@@ -758,7 +865,12 @@ impl Site {
             for (name, profile) in &outputs {
                 let out = out_file(&s.record.url, &profile.file);
                 let k = key(&[key(&k).as_bytes(), name.as_bytes()]);
-                jobs.push((out, k, Job::Page(p, name)));
+                // and its versions made by conversion, beside it
+                for l in &s.record.converted {
+                    let k = key(&[k.as_bytes(), l.as_bytes()]);
+                    jobs.push((lang::versioned(&out, l), k, Job::Page(p, name, Some(l))));
+                }
+                jobs.push((out, k, Job::Page(p, name, None)));
             }
         }
         for (url, d) in derived {
@@ -825,9 +937,11 @@ impl Site {
                     return (out, k, Ok(None));
                 }
                 let bytes = match job {
-                    Job::Page(p, name) => self.source_page(p, name, docs.get(*p)),
+                    Job::Page(p, name, l) => self.source_page(p, name, *l, docs.get(*p)),
                     Job::Derived(url, Derived::Page(doc)) => {
-                        self.render(doc.clone(), url, url, &self.years, &self.profiles[HTML], None)
+                        let lang = &self.config.site.lang;
+                        let html = &self.profiles[HTML];
+                        self.render(doc.clone(), url, url, &self.years, html, None, lang, None)
                     }
                     Job::Derived(_, Derived::Bytes(b)) => Ok(b.clone()),
                     Job::Copy(src) => {
@@ -1019,13 +1133,15 @@ impl Site {
 
     /// A source's output in the profile `name`, from its document if just
     /// read, else the cache's.
-    fn source_page(&self, path: &str, name: &str, doc: Option<&Document>) -> Result<Vec<u8>> {
-        self.page(
-            path,
-            &self.index.sources[path].record,
-            self.document(path, doc)?,
-            name,
-        )
+    fn source_page(
+        &self,
+        path: &str,
+        name: &str,
+        version: Option<&str>,
+        doc: Option<&Document>,
+    ) -> Result<Vec<u8>> {
+        let record = &self.index.sources[path].record;
+        self.page(path, record, self.document(path, doc)?, name, version)
     }
 
     /// A source's document: `doc` if just read, else the cache's.
@@ -1047,7 +1163,8 @@ impl Site {
         // each page at its first output's URL (`a/b/present.html` for a
         // page in slides alone)
         let mut pages = Vec::new();
-        for (p, s) in self.index.sources.iter().filter(|s| !s.1.record.draft) {
+        let primary = |s: &(&String, &Source)| !s.1.record.draft && s.1.record.translation.is_empty();
+        for (p, s) in self.index.sources.iter().filter(primary) {
             if let Some((_, o)) = self.outputs(&s.record).first() {
                 let url = match o.file == "index.html" {
                     true => s.record.url.clone(),
@@ -1097,9 +1214,50 @@ impl Site {
     /// A source's output in the profile `name`: the content meant for it,
     /// its links to other sources made links to their pages and its images
     /// and links to files to where they are in the output, links to its
-    /// other outputs.
-    fn page(&self, path: &str, record: &Record, mut doc: Document, name: &str) -> Result<Vec<u8>> {
+    /// other outputs and its versions; its version in `version` if given
+    /// (made by conversion).
+    fn page(
+        &self,
+        path: &str,
+        record: &Record,
+        mut doc: Document,
+        name: &str,
+        version: Option<&str>,
+    ) -> Result<Vec<u8>> {
         profile::for_profile(&mut doc, name);
+        let lang = self.lang_of(record, version);
+        let convert = version.and_then(|l| self.converters.get(l));
+        if let Some(c) = convert {
+            c.doc(&mut doc);
+        }
+        // (its file name's over its front matter's)
+        if version.is_some() || !record.translation.is_empty() || !doc.meta.contains_key("lang") {
+            doc.meta.insert("lang".into(), meta(lang));
+        }
+        // its versions, each in its language, linked (all beside it)
+        let here = match version {
+            Some(l) => lang::versioned(&out_file(&record.url, "index.html"), l),
+            None => record.url.clone(),
+        };
+        let file = |url: &str| match url.rsplit('/').next() {
+            Some("" | "index.html") | None => "./".to_string(),
+            Some(f) => f.to_string(),
+        };
+        if let Some(versions) = self.versions.get(path) {
+            let base = self.config.site.url.trim_end_matches('/');
+            let link = |(l, url): &(String, String)| {
+                let mut m = BTreeMap::from([("lang", meta(l)), ("name", meta(&lang::name(l)))]);
+                m.insert("href", meta(&file(url)));
+                m.insert("url", meta(&format!("{base}/{url}")));
+                m.insert("current", MetaValue::MetaBool(*url == here));
+                MetaValue::MetaMap(m.into_iter().map(|(k, v)| (k.into(), v)).collect())
+            };
+            let links = MetaValue::MetaList(versions.iter().map(link).collect());
+            doc.meta.insert("translations".into(), links);
+        }
+        if here != record.url || !record.translation.is_empty() {
+            doc.meta.insert("self-href".into(), meta(&file(&here)));
+        }
         struct Links<'a>(&'a Site, &'a str, &'a Record);
         impl panir::VisitMut for Links<'_> {
             fn visit_inline(&mut self, x: &mut Inline) {
@@ -1165,7 +1323,7 @@ impl Site {
             let depth = doc.meta.get("toc-depth").map(panir::stringify);
             depth.and_then(|d| d.parse().ok()).unwrap_or(3)
         });
-        self.render(doc, &record.url, path, &years, profile, Some(toc))
+        self.render(doc, &record.url, path, &years, profile, Some(toc), lang, convert)
     }
 
     /// The years a page shows: its date's, else the site's.
@@ -1175,7 +1333,9 @@ impl Site {
 
     /// Render a page at `url` in `profile` with the site's template;
     /// `{years}` in the footer is `years`; a source's page is `page`, and
-    /// says how deep a table of contents it has, if any.
+    /// says how deep a table of contents it has, if any; the site's values
+    /// are those in `lang`, converted by `convert` if given.
+    #[allow(clippy::too_many_arguments)]
     fn render(
         &self,
         mut doc: Document,
@@ -1184,10 +1344,22 @@ impl Site {
         years: &str,
         profile: &Profile,
         page: Option<Option<u8>>,
+        lang: &str,
+        convert: Option<&lang::Converter>,
     ) -> Result<Vec<u8>> {
         let site = &self.config.site;
         let root = relative(url, "");
-        doc.meta.insert("site-title".into(), meta(&site.title));
+        let translation = self.translation(lang);
+        let own = translation.map(|l| &self.config.translations[l]);
+        let mut site_title = meta(own.and_then(|t| t.title.as_ref()).unwrap_or(&site.title));
+        let nav = translation.and_then(|l| self.navs.get(l)).unwrap_or(&self.nav);
+        let mut nav = nav.meta(url);
+        if let Some(c) = convert {
+            c.meta(&mut site_title);
+            nav.values_mut().for_each(|v| c.meta(v));
+        }
+        let site_title_text = panir::stringify(&site_title);
+        doc.meta.insert("site-title".into(), site_title);
         if !doc.meta.contains_key("lang") {
             doc.meta.insert("lang".into(), meta(&site.lang));
         }
@@ -1228,8 +1400,7 @@ impl Site {
         if self.builtin.is_some() {
             doc.meta.insert("document-css".into(), MetaValue::MetaBool(false));
         }
-        doc.meta
-            .extend(self.nav.meta(url).into_iter().map(|(k, v)| (k.into(), v)));
+        doc.meta.extend(nav.into_iter().map(|(k, v)| (k.into(), v)));
         let mut variables = BTreeMap::from([
             ("root".to_string(), root),
             ("footer".to_string(), site.footer.replace("{years}", years)),
@@ -1251,7 +1422,7 @@ impl Site {
             variables.insert("search".into(), s.page.clone());
         }
         // a page titled as the site is not "X – X"
-        if title.as_deref() == Some(&site.title) {
+        if title.as_deref() == Some(&site_title_text) {
             variables.insert("site-titled".into(), "true".into());
         }
         variables.retain(|_, v| !v.is_empty());
@@ -1379,8 +1550,9 @@ fn copy(src: PathBuf, out: String) -> Option<(String, String, Job<'static>)> {
 
 /// What a render, copy and write node does.
 enum Job<'a> {
-    /// A source's output, in a profile.
-    Page(&'a str, &'a str),
+    /// A source's output, in a profile, and in a language it is converted
+    /// to.
+    Page(&'a str, &'a str, Option<&'a str>),
     /// A derived output, at its URL.
     Derived(String, Derived),
     /// A static file, from there.

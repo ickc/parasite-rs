@@ -897,6 +897,102 @@ fn a_sidebar_is_a_site_input() {
     }
 }
 
+/// A multilingual blog (kcic.github.io's): a post's version written by
+/// hand (`x.en.md`), a page in English alone (`us.en.md`), and the
+/// Simplified Chinese made by OpenCC from the Traditional pages, each
+/// beside its page and linked from the others; the site's title and bar
+/// in each page's language; listings, the feed and the graph show a page
+/// once, the sitemap every version.
+#[test]
+fn translations() {
+    let f = Fixture::blog(0);
+    let config = fs::read_to_string(f.site().join("parasite.toml")).unwrap();
+    let config = config.replace("title = \"A blog\"", "title = \"網誌\"\nlang = \"zh-Hant\"");
+    let config = format!(
+        "{config}\n[translations.en]\ntitle = \"A blog\"\nnav = [{{ text = \"Home\", href = \"\" }}]\n\n[translations.zh-Hans]\nconvert = \"hk2s\"\n"
+    );
+    fs::write(f.site().join("parasite.toml"), config).unwrap();
+    let post = |name: &str, text: &str| fs::write(f.site().join(name), text).unwrap();
+    post(
+        "posts/c/x.md",
+        "---\ntitle: 開放中文轉換\ndate: 2001-01-01\n---\n\n漢字。`漢字`\n",
+    );
+    post(
+        "posts/c/x.EN.md",
+        "---\ntitle: Chinese\ndate: 2001-01-01\n---\n\nHan.\n",
+    );
+    post(
+        "posts/c/y.md",
+        "---\ntitle: 後\ndate: 2001-01-02\nlang: en\n---\n\nAfter.\n",
+    );
+    post("pages/us.en.md", "---\ntitle: Us\n---\n\nUs.\n");
+    let mut site = f.open(Trust::Untrusted).unwrap();
+    site.build().unwrap();
+    assert_eq!(site.check().unwrap(), vec![]);
+    let x = f.out("c/x/index.html");
+    assert!(
+        x.contains(
+            r#"<link rel="alternate" hreflang="en" href="https://example.org/blog/c/x/index.en.html" />"#
+        ),
+        "{x}"
+    );
+    let en = f.out("c/x/index.en.html");
+    assert!(
+        en.contains(r#"lang="en""#) && en.contains("<title>Chinese | A blog</title>"),
+        "{en}"
+    );
+    assert!(
+        en.contains(r#"<a href="./" hreflang="zh-Hant" lang="zh-Hant">繁體中文</a>"#),
+        "{en}"
+    );
+    assert!(en.contains(r#"<a href="index.en.html" class="u-url">"#), "{en}");
+    assert!(
+        en.contains(r#"class="nav-link">Home</a>"#) && !en.contains(">More<"),
+        "{en}"
+    );
+    // a page in English alone: at its name's place, in its language
+    let us = f.out("us/index.html");
+    assert!(
+        us.contains(r#"lang="en""#) && us.contains("<title>Us | A blog</title>"),
+        "{us}"
+    );
+    assert!(!us.contains("hreflang"), "{us}");
+    // the post in English by its front matter: not converted
+    assert!(!f.site().join("output/c/y/index.zh-hans.html").exists());
+    let front = f.out("index.html");
+    assert_eq!(front.matches("class=\"u-url\"").count(), 2, "{front}");
+    let map = f.out("sitemap-2001.xml");
+    assert!(map.contains("c/x/index.en.html") && map.contains("c/y/"), "{map}");
+    if cfg!(feature = "opencc") {
+        let hans = f.out("c/x/index.zh-hans.html");
+        assert!(hans.contains(r#"lang="zh-Hans""#), "{hans}");
+        assert!(
+            hans.contains("开放中文转换") && hans.contains("汉字。<code>漢字</code>"),
+            "{hans}"
+        );
+        assert!(hans.contains("<title>开放中文转换 | 网志</title>"), "{hans}");
+        assert!(hans.contains(r#"<span lang="zh-Hans">简体中文</span>"#), "{hans}");
+        assert!(
+            x.contains(r#"<a href="index.zh-hans.html" hreflang="zh-Hans" lang="zh-Hans">简体中文</a>"#),
+            "{x}"
+        );
+        assert!(map.contains("c/x/index.zh-hans.html"), "{map}");
+        assert!(site.warnings().is_empty(), "{:?}", site.warnings());
+    } else {
+        assert!(!f.site().join("output/c/x/index.zh-hans.html").exists());
+        let lite = "translations.zh-Hans: this build has no OpenCC: no page converted";
+        assert!(site.warnings().contains(&lite.into()), "{:?}", site.warnings());
+    }
+    // a page converted costs its two renders: nothing else
+    post(
+        "posts/c/x.md",
+        "---\ntitle: 開放中文轉換\ndate: 2001-01-01\n---\n\n漢字！\n",
+    );
+    let converted = if cfg!(feature = "opencc") { 2 } else { 1 };
+    let s = f.open(Trust::Untrusted).unwrap().build().unwrap();
+    assert_eq!(Stats { search: 0, ..s }, stats(1, converted, converted));
+}
+
 #[test]
 fn preview_renders_unsaved_text() {
     let f = Fixture::new();
