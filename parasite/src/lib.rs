@@ -19,12 +19,13 @@
 pub mod check;
 pub mod config;
 pub mod engine;
+mod files;
+mod record;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::fs;
-use std::io::Write as _;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use panir::{Attr, Block, Inline, Link, MetaValue, Target};
@@ -32,6 +33,10 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 pub use engine::{Document, Engine, Libpandoc, Reader, Trust, Writer};
+pub use files::home;
+use files::{confined, io, output_dir, walk, write_file};
+pub use record::Record;
+use record::{local_page, record, relative};
 
 /// What went wrong, said for a person.
 #[derive(Debug)]
@@ -52,10 +57,6 @@ impl From<libpandoc::Error> for Error {
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
-
-fn io(path: &Path) -> impl FnOnce(std::io::Error) -> Error + '_ {
-    move |e| Error(format!("{}: {e}", path.display()))
-}
 
 /// The built-in theme's template.
 const THEME: &str = include_str!("theme/page.html");
@@ -82,17 +83,6 @@ pub struct Stats {
     pub render: usize,
     /// Outputs written: rendered, and different from what was there.
     pub write: usize,
-}
-
-/// What other pages and derived pages may know of a page.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Record {
-    /// From the site's root, `a/b/` (`""`: the root).
-    pub url: String,
-    pub title: String,
-    pub date: String,
-    /// The sources it links to, from the site's root.
-    pub links: Vec<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -553,153 +543,6 @@ fn reader() -> Reader {
     Reader { format: FROM.into() }
 }
 
-/// What a page tells others: its URL from its path, its title and date,
-/// and the sources it links to.
-fn record(path: &str, doc: &Document) -> Record {
-    struct Links<'a>(&'a str, BTreeSet<String>);
-    impl panir::Visit for Links<'_> {
-        fn visit_inline(&mut self, x: &Inline) {
-            if let Inline::Link(l) = x
-                && let Some((target, _)) = local_page(self.0, &l.target.url)
-            {
-                self.1.insert(target);
-            }
-            panir::walk_inline_ref(self, x);
-        }
-    }
-    let mut links = Links(path, BTreeSet::new());
-    panir::Visit::visit_pandoc(&mut links, doc);
-    let field = |k: &str| doc.meta.get(k).map(panir::stringify).unwrap_or_default();
-    let stem = path.strip_suffix(".md").unwrap_or(path);
-    let url = match stem.strip_suffix("index") {
-        Some(dir) if dir.is_empty() || dir.ends_with('/') => dir.to_string(),
-        _ => format!("{stem}/"),
-    };
-    Record {
-        url,
-        title: field("title"),
-        date: field("date"),
-        links: links.1.into_iter().collect(),
-    }
-}
-
-/// The source a link from the source `from` names, and the link's
-/// fragment (`#x` or empty): a relative link to a `.md` file.
-fn local_page(from: &str, url: &str) -> Option<(String, String)> {
-    if url.contains(':') || url.starts_with('/') {
-        return None;
-    }
-    let (path, fragment) = match url.split_once('#') {
-        Some((p, f)) => (p, format!("#{f}")),
-        None => (url, String::new()),
-    };
-    if !path.ends_with(".md") {
-        return None;
-    }
-    let mut parts: Vec<&str> = from.split('/').collect();
-    parts.pop();
-    for c in path.split('/') {
-        match c {
-            "" | "." => {}
-            ".." => {
-                parts.pop()?;
-            }
-            c => parts.push(c),
-        }
-    }
-    Some((parts.join("/"), fragment))
-}
-
-/// The link from the page at URL `from` to the one at `to` (both from the
-/// root): relative, so a site works wherever it is served.
-fn relative(from: &str, to: &str) -> String {
-    let up = "../".repeat(from.matches('/').count());
-    match format!("{up}{to}") {
-        s if s.is_empty() => "./".into(),
-        s => s,
-    }
-}
-
-/// `path` resolved; untrusted, only inside `root`.
-fn confined(root: &Path, path: &Path, trust: Trust) -> Result<PathBuf> {
-    let real = path.canonicalize().map_err(io(path))?;
-    match trust == Trust::Untrusted && !real.starts_with(root) {
-        true => Err(Error(format!("{}: outside the site directory", path.display()))),
-        false => Ok(real),
-    }
-}
-
-/// The files under `dir` (a resolved path), from it, `/`-separated and
-/// sorted. Hidden entries, the directories in `skip` and those reached
-/// through a symbolic link are left out; untrusted, so is a file that is a
-/// link leading out of `root`.
-fn walk(root: &Path, dir: &Path, skip: &[PathBuf], trust: Trust) -> Result<Vec<String>> {
-    let mut files = Vec::new();
-    let mut todo = vec![String::new()];
-    while let Some(prefix) = todo.pop() {
-        let here = dir.join(&prefix);
-        for entry in fs::read_dir(&here).map_err(io(&here))? {
-            let entry = entry.map_err(io(&here))?;
-            let Ok(name) = entry.file_name().into_string() else {
-                continue;
-            };
-            if name.starts_with('.') {
-                continue;
-            }
-            let rel = match prefix.is_empty() {
-                true => name,
-                false => format!("{prefix}/{name}"),
-            };
-            let path = entry.path();
-            let kind = entry.file_type().map_err(io(&path))?;
-            if kind.is_dir() && !skip.contains(&path) {
-                todo.push(rel);
-            } else if kind.is_file()
-                || (kind.is_symlink() && confined(root, &path, trust).is_ok_and(|p| p.is_file()))
-            {
-                files.push(rel);
-            }
-        }
-    }
-    files.sort();
-    Ok(files)
-}
-
-/// The output directory (DESIGN, "Trust"): the builder's if given;
-/// trusted, the config's wherever it leads; untrusted, the config's only
-/// inside the site and through no symbolic link.
-fn output_dir(root: &Path, configured: &Path, given: Option<PathBuf>, trust: Trust) -> Result<PathBuf> {
-    let out = match (given, trust) {
-        (Some(o), _) => o,
-        (None, Trust::Trusted) => root.join(configured),
-        (None, Trust::Untrusted) => {
-            let mut p = root.to_path_buf();
-            for c in configured.components() {
-                let Component::Normal(name) = c else {
-                    return Err(Error(format!(
-                        "output: {} leaves the untrusted site: trust it (para trust), or give the output (-o)",
-                        configured.display()
-                    )));
-                };
-                p.push(name);
-                if fs::symlink_metadata(&p).is_ok_and(|m| m.file_type().is_symlink()) {
-                    return Err(Error(format!(
-                        "output: {} is a symbolic link in an untrusted site: trust it (para trust), or give the output (-o)",
-                        p.display()
-                    )));
-                }
-            }
-            p
-        }
-    };
-    fs::create_dir_all(&out).map_err(io(&out))?;
-    let out = out.canonicalize().map_err(io(&out))?;
-    if root.starts_with(&out) {
-        return Err(Error(format!("output: {} holds the site", out.display())));
-    }
-    Ok(out)
-}
-
 /// A hash of `parts`, each length-prefixed: a node's key.
 fn key<T: AsRef<[u8]>>(parts: &[T]) -> String {
     let mut h = blake3::Hasher::new();
@@ -709,48 +552,4 @@ fn key<T: AsRef<[u8]>>(parts: &[T]) -> String {
         h.update(p);
     }
     h.finalize().to_hex().to_string()
-}
-
-/// Write `bytes` to `path` whole or not at all (a new file renamed over
-/// it), never through a link at `path`.
-fn write_file(path: &Path, bytes: &[u8]) -> Result<()> {
-    let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".para-tmp");
-    let tmp = PathBuf::from(tmp);
-    let _ = fs::remove_file(&tmp);
-    let mut f = fs::File::create_new(&tmp).map_err(io(&tmp))?;
-    f.write_all(bytes).map_err(io(&tmp))?;
-    drop(f);
-    fs::rename(&tmp, path).map_err(io(path))
-}
-
-/// `$VAR` if set to an absolute path, else `~/fallback`.
-pub fn home(var: &str, fallback: &str) -> PathBuf {
-    match std::env::var_os(var).map(PathBuf::from) {
-        Some(p) if p.is_absolute() => p,
-        _ => std::env::home_dir().unwrap_or_default().join(fallback),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn links_and_urls() {
-        assert_eq!(
-            local_page("a/b.md", "c.md#x"),
-            Some(("a/c.md".into(), "#x".into()))
-        );
-        assert_eq!(
-            local_page("a/b.md", "../index.md"),
-            Some(("index.md".into(), "".into()))
-        );
-        assert_eq!(local_page("b.md", "../x.md"), None);
-        assert_eq!(local_page("b.md", "https://x.org/a.md"), None);
-        assert_eq!(local_page("b.md", "c.html"), None);
-        assert_eq!(relative("a/b/", "c/"), "../../c/");
-        assert_eq!(relative("", ""), "./");
-        assert_eq!(relative("a/", ""), "../");
-    }
 }
