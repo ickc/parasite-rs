@@ -2,9 +2,11 @@
 //! into an output. A trait, so that the core does not name pandoc's binding;
 //! [`Libpandoc`] is the one there is.
 
-use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
 
+use libpandoc::wasm::WasmFilter;
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{Error, Result};
@@ -20,11 +22,54 @@ pub enum Trust {
     Trusted,
 }
 
+/// Whether this build may start a program (a JSON filter; later a PDF
+/// engine, a search indexer), and if not, why: one answer for an untrusted
+/// site and for a build without the `subprocess` feature.
+pub fn programs(trust: Trust) -> Result<(), &'static str> {
+    match (cfg!(feature = "subprocess"), trust) {
+        (false, _) => Err("this build cannot run programs"),
+        (true, Trust::Untrusted) => Err("an untrusted site cannot run programs"),
+        (true, Trust::Trusted) => Ok(()),
+    }
+}
+
+/// Whether this build may run the site's filter `f`, and if not, why: the
+/// one place that decides which of a site's code runs (DESIGN, "Trust").
+pub fn may_run(f: &Filter, trust: Trust) -> Result<(), &'static str> {
+    match f {
+        Filter::Wasm(_) => Ok(()),
+        Filter::Lua(_) if trust == Trust::Trusted => Ok(()),
+        Filter::Lua(_) => Err("an untrusted site's Lua filters are not run"),
+        Filter::External(_) => programs(trust),
+    }
+}
+
+/// A filter of the site's (DESIGN, "Filters"), as the config names it
+/// (`{ wasm = "f.wasm" }`): a path from the site's root.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub enum Filter {
+    /// A wasm filter (a WASI command), given no directory: run untrusted
+    /// too.
+    Wasm(PathBuf),
+    /// A Lua filter, run by pandoc: trusted sites only.
+    Lua(PathBuf),
+    /// A program reading and writing pandoc's JSON, run in the site's
+    /// directory (a name without `/` is found on `PATH`): trusted sites
+    /// only, and with the `subprocess` feature.
+    External(PathBuf),
+}
+
 /// How a source is read.
 #[derive(Clone, Debug)]
 pub struct Reader {
     /// pandoc's input format.
     pub format: String,
+    /// Run on the document read, in order.
+    pub filters: Vec<Filter>,
+    /// citeproc runs after the filters, with this bibliography and style.
+    pub bibliography: Option<PathBuf>,
+    pub csl: Option<PathBuf>,
 }
 
 /// How a document is written.
@@ -36,6 +81,8 @@ pub struct Writer {
     pub template: PathBuf,
     /// The template's variables.
     pub variables: BTreeMap<String, String>,
+    /// Run on the document before it is written, in order.
+    pub filters: Vec<Filter>,
 }
 
 pub trait Engine: Send + Sync {
@@ -50,23 +97,96 @@ pub trait Engine: Send + Sync {
 /// in libpandoc's directory sandbox (pandoc whole in libpandoc.wasm), which
 /// sees only `dirs`, read-only: the site and the theme.
 pub struct Libpandoc {
-    pub dirs: Vec<PathBuf>,
+    /// The site (where external filters run), then the theme.
+    dirs: Vec<PathBuf>,
+    /// The wasm filters, compiled once.
+    wasm: HashMap<PathBuf, WasmFilter>,
 }
 
 impl Libpandoc {
+    /// pandoc seeing `dirs` (the site first) when untrusted, with the wasm
+    /// filters among `filters` compiled.
+    pub fn new<'a>(dirs: Vec<PathBuf>, filters: impl Iterator<Item = &'a Filter>) -> Result<Self> {
+        let mut wasm = HashMap::new();
+        for f in filters {
+            if let Filter::Wasm(p) = f
+                && !wasm.contains_key(p)
+            {
+                let w = WasmFilter::from_file(p).map_err(|e| Error(e.to_string()))?;
+                wasm.insert(p.clone(), w.no_files().no_env());
+            }
+        }
+        Ok(Libpandoc { dirs, wasm })
+    }
+
     /// Every pandoc call passes here, so the trust mode holds by
-    /// construction.
-    fn pandoc(&self, mut options: Value, input: &[u8], trust: Trust) -> Result<Vec<u8>> {
+    /// construction. `filters` have passed [`may_run`].
+    fn pandoc(&self, mut options: Value, input: &[u8], filters: &[Filter], trust: Trust) -> Result<Vec<u8>> {
         if trust == Trust::Untrusted {
             options["sandbox"] = json!({ "read": self.dirs });
         }
-        Ok(libpandoc::convert(&options, Some(input))?.bytes)
+        let mut run = Vec::new();
+        for f in filters {
+            run.push(match f {
+                Filter::Wasm(p) => libpandoc::Filter::Wasm(self.wasm[p].clone()),
+                Filter::Lua(p) => libpandoc::Filter::lua(&p.to_string_lossy()),
+                Filter::External(p) => external(p, &self.dirs[0])?,
+            });
+        }
+        if options.get("bibliography").is_some() {
+            run.push(libpandoc::Filter::citeproc());
+        }
+        Ok(libpandoc::convert_with(&options, Some(input), run)?.bytes)
     }
+}
+
+/// A JSON filter: the program, run in `dir` (pandoc would run it in the
+/// working directory, which a library does not choose), given the
+/// document on its standard input and the output format as its argument.
+#[cfg(feature = "subprocess")]
+fn external<'a>(program: &Path, dir: &Path) -> Result<libpandoc::Filter<'a>> {
+    use std::io::Write as _;
+    use std::process::{Command, Stdio};
+    let (program, dir) = (program.to_path_buf(), dir.to_path_buf());
+    Ok(libpandoc::Filter::raw(move |json, conversion| {
+        let name = program.display();
+        let mut child = Command::new(&program)
+            .arg(conversion.format.as_deref().unwrap_or_default())
+            .current_dir(&dir)
+            .env("PANDOC_VERSION", libpandoc::pandoc_version()?)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("{name}: {e}"))?;
+        let mut stdin = child.stdin.take().expect("piped");
+        let json = json.to_vec();
+        let feed = std::thread::spawn(move || stdin.write_all(&json));
+        let out = child.wait_with_output().map_err(|e| format!("{name}: {e}"))?;
+        if !out.status.success() {
+            return Err(format!("{name}: {}", out.status).into());
+        }
+        feed.join()
+            .expect("no panic")
+            .map_err(|e| format!("{name}: {e}"))?;
+        Ok(out.stdout)
+    }))
+}
+
+#[cfg(not(feature = "subprocess"))]
+fn external<'a>(_: &Path, _: &Path) -> Result<libpandoc::Filter<'a>> {
+    Err(Error(programs(Trust::Trusted).unwrap_err().into()))
 }
 
 impl Engine for Libpandoc {
     fn read(&self, source: &[u8], from: &Reader, trust: Trust) -> Result<Document> {
-        let json = self.pandoc(json!({"from": from.format, "to": "json"}), source, trust)?;
+        let mut options = json!({"from": from.format, "to": "json"});
+        if let Some(b) = &from.bibliography {
+            options["bibliography"] = json!([b]);
+        }
+        if let Some(c) = &from.csl {
+            options["csl"] = json!(c);
+        }
+        let json = self.pandoc(options, source, &from.filters, trust)?;
         panir::from_slice(&json).map_err(|e| Error(e.to_string()))
     }
 
@@ -79,7 +199,7 @@ impl Engine for Libpandoc {
             "template": to.template,
             "variables": to.variables,
         });
-        self.pandoc(options, panir::to_string(doc).as_bytes(), trust)
+        self.pandoc(options, panir::to_string(doc).as_bytes(), &to.filters, trust)
     }
 
     fn version(&self) -> String {

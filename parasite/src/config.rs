@@ -5,6 +5,8 @@ use std::path::PathBuf;
 
 use serde::Deserialize;
 
+pub use crate::engine::Filter;
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Config {
@@ -21,6 +23,58 @@ pub struct Config {
     /// → the output's (`""`: its root).
     #[serde(default)]
     pub files: BTreeMap<String, String>,
+    /// How every source is read.
+    #[serde(default)]
+    pub read: Read,
+    /// The outputs a source may have, by name; `html` is there unless
+    /// the site sets it.
+    #[serde(default)]
+    pub profiles: BTreeMap<String, Profile>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct Read {
+    /// Filters run on every document as it is read, in order, for every
+    /// profile.
+    #[serde(default)]
+    pub filters: Vec<Filter>,
+    /// A bibliography from the site's root: citeproc runs after the
+    /// filters.
+    pub bibliography: Option<PathBuf>,
+    /// Its citation style (default: pandoc's, Chicago author-date).
+    pub csl: Option<PathBuf>,
+}
+
+/// An output of a source: a writer, a template, typed options, filters,
+/// and where it goes.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct Profile {
+    /// pandoc's writer.
+    #[serde(default = "writer")]
+    pub writer: String,
+    /// A file of the theme.
+    #[serde(default = "template")]
+    pub template: String,
+    /// Its file in the page's directory (`index.html`: the page's URL).
+    #[serde(default = "file")]
+    pub file: String,
+    /// What a link to it from the page's other outputs says (default: its
+    /// name).
+    pub label: Option<String>,
+    /// Style sheets, as URLs.
+    #[serde(default)]
+    pub css: Vec<String>,
+    /// Filters run on its documents only, after the read's.
+    #[serde(default)]
+    pub filters: Vec<Filter>,
+}
+
+impl Default for Profile {
+    fn default() -> Self {
+        toml::from_str("").expect("every field has a default")
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -84,6 +138,10 @@ pub struct Collection {
     /// post's directory below `dir` is its category.
     #[serde(default)]
     pub listed: bool,
+    /// The profiles of its sources that name none in their front matter
+    /// (`format`).
+    #[serde(default = "html")]
+    pub profiles: Vec<String>,
 }
 
 /// A link of the navigation bar, or a menu of them.
@@ -96,6 +154,22 @@ pub struct NavItem {
     pub href: String,
     #[serde(default)]
     pub menu: Vec<NavItem>,
+}
+
+fn html() -> Vec<String> {
+    vec!["html".into()]
+}
+
+fn writer() -> String {
+    "html5".into()
+}
+
+fn template() -> String {
+    "page.html".into()
+}
+
+fn file() -> String {
+    "index.html".into()
 }
 
 fn output() -> PathBuf {

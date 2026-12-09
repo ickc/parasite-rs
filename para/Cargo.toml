@@ -8,6 +8,10 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 
+[features]
+default = ["subprocess"]
+subprocess = ["parasite/subprocess"]
+
 [dependencies]
 parasite.workspace = true
 # for DEP_PANDOC_RPATH in build.rs

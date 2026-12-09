@@ -8,6 +8,12 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 
+[features]
+default = ["subprocess"]
+# what starts a process: external JSON filters (DESIGN, "Trust"); off for a
+# restricted build (the editor on iOS)
+subprocess = []
+
 [dependencies]
 libpandoc.workspace = true
 libpandoc-sys.workspace = true
@@ -23,3 +29,5 @@ dirs = "6"
 
 [dev-dependencies]
 tempfile = "3"
+# the test's wasm filter, from its text
+wat = "1"

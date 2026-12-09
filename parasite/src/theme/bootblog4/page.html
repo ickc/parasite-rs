@@ -19,6 +19,9 @@ $endif$
   </style>
   <link rel="stylesheet" href="${root}assets/css/all-nocdn.css" />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Playfair+Display:700,900" />
+$for(css)$
+  <link rel="stylesheet" href="$css$" />
+$endfor$
 $if(feed)$
   <link rel="alternate" type="application/rss+xml" title="RSS" href="${root}rss.xml" />
 $endif$
@@ -112,6 +115,9 @@ $else$
             $endif$
             $if(description)$
             <p class="description p-summary">$description$</p>
+            $endif$
+            $if(output-links)$
+            <p class="output-links">$for(output-links)$<a href="$output-links.href$">$output-links.label$</a>$sep$ · $endfor$</p>
             $endif$
             <div class="metadata">
               $for(author)$

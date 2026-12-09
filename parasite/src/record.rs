@@ -23,8 +23,10 @@ pub struct Record {
     pub author: String,
     pub description: String,
     pub tags: Vec<String>,
-    /// The outputs its front matter (`format`) asks for that are not built.
-    pub skipped: Vec<String>,
+    /// The profiles its front matter (`format`) names.
+    pub formats: Vec<String>,
+    /// Its profiles: `formats`, or else its collection's. Set by [`place`].
+    pub profiles: Vec<String>,
     /// The sources it links to, from the site's root.
     pub links: Vec<String>,
 }
@@ -62,7 +64,7 @@ pub(crate) fn record(path: &str, doc: &Document) -> Record {
         author: list("author").join(", "),
         description: field("description"),
         tags: list("tags"),
-        skipped: formats.into_iter().filter(|f| f != "html").collect(),
+        formats,
         links: links.1.into_iter().collect(),
         ..Record::default()
     }
@@ -87,6 +89,10 @@ pub(crate) fn place(record: &mut Record, path: &str, collection: &Collection) {
         _ => format!("{out}{stem}/"),
     };
     record.listed = collection.listed;
+    record.profiles = match record.formats.is_empty() {
+        true => collection.profiles.clone(),
+        false => record.formats.clone(),
+    };
     record.category = match (collection.listed, rel.rsplit_once('/')) {
         (true, Some((dir, _))) => dir.into(),
         _ => String::new(),
@@ -107,12 +113,18 @@ pub(crate) fn collection<'a>(collections: &'a [Collection], path: &str) -> Optio
         .max_by_key(|c| c.dir.len())
 }
 
-/// The file a page at `url` is written to.
-pub(crate) fn out_file(url: &str) -> String {
-    match url.is_empty() || url.ends_with('/') {
-        true => format!("{url}index.html"),
+/// The file a page at `url` is written to, as `file` (`index.html`) in
+/// its directory; a page at a file's URL, at that URL.
+pub(crate) fn out_file(url: &str, file: &str) -> String {
+    match is_dir(url) {
+        true => format!("{url}{file}"),
         false => url.into(),
     }
+}
+
+/// Whether `url` is a directory's, as most pages' are.
+pub(crate) fn is_dir(url: &str) -> bool {
+    url.is_empty() || url.ends_with('/')
 }
 
 /// The source a link from the source `from` names, and the link's
@@ -181,6 +193,7 @@ mod tests {
             dir: dir.into(),
             out: out.into(),
             listed,
+            profiles: vec![],
         };
         let cs = [c("", "", false), c("posts", "", true), c("pages", "p", false)];
         let at = |path: &str| {
@@ -194,7 +207,7 @@ mod tests {
         assert_eq!(at("pages/index.md"), ("p/".into(), false, "".into()));
         assert_eq!(at("404.md"), ("404.html".into(), false, "".into()));
         assert_eq!(at("pages/404.md"), ("p/404/".into(), false, "".into()));
-        assert_eq!(out_file("a/"), "a/index.html");
-        assert_eq!(out_file("404.html"), "404.html");
+        assert_eq!(out_file("a/", "present.html"), "a/present.html");
+        assert_eq!(out_file("404.html", "index.html"), "404.html");
     }
 }
