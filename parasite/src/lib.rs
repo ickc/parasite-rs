@@ -368,7 +368,8 @@ impl Site {
                 Err(e) => errors.push(format!("{out}: {e}")),
             }
         }
-        for out in outputs.keys().filter(|o| !jobs.iter().any(|j| &j.0 == *o)) {
+        let gone = |o: &&String| jobs.binary_search_by(|j| j.0.cmp(o)).is_err();
+        for out in outputs.keys().filter(gone) {
             if self.below_output(out).is_ok() {
                 let _ = fs::remove_file(self.output.join(out));
             }
