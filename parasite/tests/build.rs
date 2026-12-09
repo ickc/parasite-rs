@@ -852,6 +852,15 @@ fn both_themes_build_the_a11y_fixture() {
                 "{home}"
             );
             assert!(home.contains(r#"<li class="sep"><hr /></li>"#), "{home}");
+            // a section in a section, a section that is a page; a mermaid
+            // block for the browser; an included block
+            assert!(
+                home.contains(r#"<summary>A section in a section</summary><ul>"#)
+                    && home.contains(r#"<li><a href="../more/">A section that is a page</a><ul>"#),
+                "{home}"
+            );
+            assert!(home.contains(r#"<pre class="mermaid">flowchart LR"#), "{home}");
+            assert!(home.contains("An included paragraph with"), "{home}");
             assert!(
                 f.out("more/other/index.html")
                     .contains(r#"rel="prev" href="../../home/""#)
@@ -918,6 +927,64 @@ fn a_sidebar_is_a_site_input() {
         fs::write(f.site().join("parasite.toml"), config(", { href = \"p2.md\" }")).unwrap();
         assert_eq!(build(), stats(0, n + 1, n + 1));
     }
+}
+
+/// The include step (panclude's `include`, Quarto's `{{< include FILE >}}`
+/// too): a page depends on what it includes, so a change to an included
+/// file reads that page again and nothing else, 1 read, 1 render, 1 write,
+/// found by the walk and through the editor's door. A root outside the
+/// site (`..`) is read for a trusted site only.
+#[test]
+fn an_included_file_is_a_dependency() {
+    let f = Fixture::new();
+    let site = f.site();
+    fs::write(
+        site.join("parasite.toml"),
+        "[[collections]]\ndir = \"\"\nexclude = [\"parts\"]\n\n[read]\ninclude-roots = [\"..\"]\n",
+    )
+    .unwrap();
+    fs::create_dir(site.join("parts")).unwrap();
+    fs::write(site.join("parts/p.md"), "Part *one*.\n").unwrap();
+    fs::write(f.tmp.path().join("shared.md"), "Shared *one*.\n").unwrap();
+    fs::write(
+        site.join("sub/inc.md"),
+        "# Inc\n\n{{< include ../../shared.md >}}\n\n::: {include=\"../parts/p.md\"}\n:::\n\n```{include=\"../parts/p.md\"}\n```\n",
+    )
+    .unwrap();
+    let mut site = f.open(Trust::Trusted).unwrap();
+    site.build().unwrap();
+    let inc = f.out("sub/inc/index.html");
+    assert!(
+        inc.contains("Shared <em>one</em>.") && inc.contains("Part <em>one</em>."),
+        "{inc}"
+    );
+    assert!(
+        inc.contains("<code>Part *one*.</code>") && !inc.contains("include"),
+        "{inc}"
+    );
+    fs::write(f.tmp.path().join("shared.md"), "Shared *two*.\n").unwrap();
+    assert_eq!(f.open(Trust::Trusted).unwrap().build().unwrap(), stats(1, 1, 1));
+    assert!(f.out("sub/inc/index.html").contains("Shared <em>two</em>."));
+    fs::write(f.site().join("parts/p.md"), "Part *two*.\n").unwrap();
+    let mut site = f.open(Trust::Trusted).unwrap();
+    assert_eq!(site.update(&["parts/p.md".into()]).unwrap(), stats(1, 1, 1));
+    assert!(f.out("sub/inc/index.html").contains("Part <em>two</em>."));
+    assert_eq!(site.build().unwrap(), Stats::default());
+    // untrusted: the site's own file only
+    let mut site = f.open(Trust::Untrusted).unwrap();
+    site.build().unwrap();
+    assert!(
+        site.warnings()[0].contains("outside the site directory: left out"),
+        "{:?}",
+        site.warnings()
+    );
+    let inc = f.out("sub/inc/index.html");
+    assert!(
+        !inc.contains("Shared") && inc.contains("Part <em>two</em>."),
+        "{inc}"
+    );
+    assert!(inc.contains(r#"<div data-include="../../shared.md">"#), "{inc}");
+    assert_eq!(site.check().unwrap(), vec![]);
 }
 
 /// A multilingual blog (kcic.github.io's): a post's version written by

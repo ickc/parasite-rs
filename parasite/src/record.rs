@@ -19,6 +19,10 @@ pub struct Record {
     pub listed: bool,
     pub category: String,
     pub title: String,
+    /// Its first heading (in no block): what the navigation calls a page
+    /// without a title (Quarto's).
+    #[serde(default)]
+    pub heading: String,
     pub date: String,
     pub author: String,
     pub description: String,
@@ -96,6 +100,12 @@ pub(crate) fn record(path: &str, doc: &Document) -> Record {
     panir::Visit::visit_pandoc(&mut seen, &shown);
     Record {
         title: field("title"),
+        heading: (doc.blocks.iter())
+            .find_map(|b| match b {
+                panir::Block::Header(h) => Some(panir::stringify(&h.content)),
+                _ => None,
+            })
+            .unwrap_or_default(),
         date: field("date"),
         author: list("author").join(", "),
         description: field("description"),
@@ -205,7 +215,8 @@ pub(crate) fn is_dir(url: &str) -> bool {
 }
 
 /// The source a link from the source `from` names, and the link's
-/// fragment (`#x` or empty): a relative link to a `.md` file.
+/// fragment (`#x` or empty): a relative link to a `.md` file (or Quarto's
+/// `.qmd`).
 pub(crate) fn local_page(from: &str, url: &str) -> Option<(String, String)> {
     if url.contains(':') || url.starts_with('/') {
         return None;
@@ -214,7 +225,7 @@ pub(crate) fn local_page(from: &str, url: &str) -> Option<(String, String)> {
         Some((p, f)) => (p, format!("#{f}")),
         None => (url, String::new()),
     };
-    if !path.ends_with(".md") {
+    if !path.ends_with(".md") && !path.ends_with(".qmd") {
         return None;
     }
     let mut parts: Vec<&str> = from.split('/').collect();

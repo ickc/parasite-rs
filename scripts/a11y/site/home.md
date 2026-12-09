@@ -74,6 +74,18 @@ Term with `code`
 A margin note with `code` and [a link](more/other.md).
 :::
 
+## Included
+
+::: {include="parts/included.md"}
+:::
+
+## A diagram
+
+```mermaid
+flowchart LR
+  a["A box with text"] --> b["Another"]
+```
+
 ## Code
 
 ```python

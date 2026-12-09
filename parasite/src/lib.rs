@@ -637,7 +637,7 @@ impl Site {
     fn resolve_nav(&self) -> (nav::Nav, BTreeMap<String, nav::Nav>) {
         let pages: nav::Pages = (self.index.sources.iter())
             .filter(|s| !s.1.record.draft)
-            .map(|(p, s)| (p.as_str(), (s.record.url.as_str(), s.record.title.as_str())))
+            .map(|(p, s)| (p.as_str(), (s.record.url.as_str(), title(&s.record))))
             .collect();
         let mut nav = nav::Nav::new(&self.config.nav, &self.config.sidebar, &pages);
         let mut navs = BTreeMap::new();
@@ -1691,6 +1691,11 @@ fn raw_page(url: &str, title: &str, html: String, css: Option<String>) -> (Strin
 
 fn meta(s: &str) -> MetaValue {
     MetaValue::MetaString(s.into())
+}
+
+/// What the navigation calls a page: its title, else its first heading.
+fn title(r: &Record) -> &str {
+    if r.title.is_empty() { &r.heading } else { &r.title }
 }
 
 /// A file's path, size and modification time (0, 0 if it is gone).

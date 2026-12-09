@@ -125,7 +125,8 @@ fn auto(dir: &str, pages: &Pages) -> Vec<Item> {
         let index = |n: &&str| n.rsplit_once('.').is_some_and(|s| s.0 == "index");
         let mut out = Vec::new();
         for (n, p) in t.pages.iter().filter(|p| !index(&p.0)) {
-            out.push((false, n.to_uppercase(), page(n, *p)));
+            let stem = n.rsplit_once('.').map_or(*n, |s| s.0);
+            out.push((false, stem.to_uppercase(), page(n, *p)));
         }
         for (n, sub) in &t.dirs {
             let menu = entries(sub, page);
