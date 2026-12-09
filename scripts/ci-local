@@ -37,4 +37,6 @@ fi
 
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
+# the build without `subprocess` (the editor on iOS) keeps compiling
+cargo clippy --workspace --all-targets --no-default-features -- -D warnings
 cargo test --workspace

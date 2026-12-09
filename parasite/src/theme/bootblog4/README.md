@@ -8,6 +8,9 @@ it. Embedded in the binary.
   pandoc's `default.html5` (BSD-3-Clause) and Nikola's bootblog4 markup (MIT).
   The Python theme's `post.html` and `index.html` in one: a listing
   (`listing` set) shows its posts in bootblog4's index markup.
+- `slidy.html`: slides, pandoc's `default.slidy` (BSD-3-Clause) as the
+  Python theme has it, with a bar linking home and to the page's other
+  outputs.
 - The style sheets, bundled in this order into `assets/css/all-nocdn.css`:
   - `bootstrap.css`: Bootstrap 4 (MIT);
   - `rst_base.css`: docutils' base style sheet, by Günter Milde (BSD-2-Clause);
