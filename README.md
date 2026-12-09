@@ -2,11 +2,11 @@
 
 para.site in Rust: a static site generator on libpandoc. See `DESIGN.md`.
 
-Not yet usable for a real site (M0, the core, is built). The Python generator
+M1 (a blog on the built-in bootblog4 theme) is built. The Python generator
 is `ickc/parasite`.
 
 ```sh
-para build [DIR] [--sandbox] [-o OUTPUT]   # untrusted unless `para trust DIR`
+para build [DIR] [--sandbox] [-o OUTPUT] [--config FILE]  # untrusted unless `para trust DIR`
 para check [DIR]                           # every page parses as XML
 ```
 
