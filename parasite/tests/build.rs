@@ -192,6 +192,8 @@ fn a_blog() {
     let f = Fixture::blog(12);
     fs::create_dir_all(f.site().join("static/img")).unwrap();
     fs::write(f.site().join("static/img/x.png"), "PNG").unwrap();
+    // the site's own HTML, copied as it is: not checked
+    fs::write(f.site().join("static/raw.html"), "<p>raw<br></p>").unwrap();
     fs::write(f.site().join("pages/404.md"), "# Not here\n").unwrap();
     fs::write(
         f.site().join("posts/undated.md"),
@@ -232,6 +234,7 @@ fn a_blog() {
         "categories/index.html",
         "img/x.png",
         "index.html",
+        "raw.html",
         "rss.xml",
         "sitemap-2000.xml",
         "sitemap-undated.xml",

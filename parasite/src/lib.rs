@@ -283,11 +283,15 @@ impl Site {
     }
 
     /// Every HTML file in the output that does not parse as XML, with its
-    /// first fault.
+    /// first fault; not the static files, which are the site's as they are.
     pub fn check(&self) -> Result<Vec<(String, String)>> {
+        let mut copied = BTreeSet::new();
+        for (dir, to) in &self.config.files {
+            copied.extend(self.static_files(dir, to)?.into_iter().map(|j| j.0));
+        }
         let mut faults = Vec::new();
         for f in walk(&self.output, &self.output, &[], self.trust)? {
-            if f.ends_with(".html") {
+            if f.ends_with(".html") && !copied.contains(&f) {
                 let path = self.output.join(&f);
                 let text = fs::read_to_string(&path).map_err(io(&path))?;
                 if let Err(e) = check::xhtml(&text) {
