@@ -2,8 +2,10 @@
 
 para.site in Rust: a static site generator on libpandoc. See `DESIGN.md`.
 
-M4a (search, by Pagefind linked in, and the post graph, by paragraphic's
-viewer) is built on M3a (collections by extension, `{stem}.html` pages,
+M3b (the small built-in theme `para`, with a sidebar and callouts, and
+the accessibility test of the built-in themes) and M4a (search, by
+Pagefind linked in, and the post graph, by paragraphic's viewer) are
+built on M3a (collections by extension, `{stem}.html` pages,
 media copied by reference, notebooks, drafts, a few fields the bootblog4
 sites use), M2 (profiles: pages and slides; content per profile; wasm, Lua and
 external filters; citeproc; maths by MathJax) and M1 (a blog on the
@@ -19,6 +21,20 @@ Building needs libpandoc 1.17 or later, found as libpandoc-rs finds it
 (`LIBPANDOC_PREFIX`, an unpacked release; its README, "Finding libpandoc"),
 and libpandoc.wasm for untrusted sites (`LIBPANDOC_WASM`). `scripts/ci-local`
 fetches both when unset, and runs the format check, clippy and the tests.
+
+The accessibility test of the built-in themes (axe-core, WCAG 2 AA, light
+and dark, on `scripts/a11y/site` built with each) needs podman and
+Playwright's image (`mcr.microsoft.com/playwright:v1.65.1-noble`), and the
+network once for `npm ci` (`scripts/a11y/package-lock.json`); it is not
+part of `scripts/ci-local`:
+
+```sh
+scripts/a11y/run                          # the fixture, both themes
+scripts/a11y/run target/x/index.html      # and built pages under target/
+A11Y_ALL=1 A11Y_SHOTS=1 scripts/a11y/run  # every element; screenshots in target/a11y/shots
+```
+
+Without the default feature `search`, `parasite` leaves Pagefind out.
 
 ## License
 

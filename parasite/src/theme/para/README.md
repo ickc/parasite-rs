@@ -1,0 +1,26 @@
+# para
+
+para.site's small built-in theme (`theme = "para"`), for the sites the
+Python generator built with its quarto theme: the same pages and
+navigation, not Quarto's look. No framework. Embedded in the binary.
+
+- `page.html`: the one pandoc template, for pages and listings (a plain
+  list), from pandoc's `default.html5` (BSD-3-Clause): the bar (the site's
+  name, `[[nav]]` with menus, search, the mode's toggle), the sidebar
+  (`sidebar`), the table of contents (pandoc's `--toc`, on unless a page
+  says `toc: false`), the title block, previous and next, the footer.
+- `item.html`: the partial for an entry of the bar or the sidebar: a link,
+  a header, a separator (`---`), or a menu (a section), `<details>`,
+  calling itself for its entries.
+- `para.css` (written to `assets/para.css`): the colours are custom
+  properties, light and dark in one `light-dark()` each; a site's style
+  sheet (`[profiles.html] css`) comes after it and may set them, and
+  `--font-body`, `--font-mono`, `--measure`.
+- `para.js` (`assets/para.js`, loaded in the head): the mode (the system's,
+  or the toggle's, remembered in `localStorage`), a copy button on each
+  code block, the sidebar and contents folded on a narrow screen, a menu
+  closed on a click elsewhere or Escape.
+
+Callouts get their title from a transform built in (`src/callout.rs`).
+Every colour pair is tested by `scripts/a11y/run` (WCAG 2 AA, light and
+dark).
