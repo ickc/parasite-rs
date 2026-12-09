@@ -31,6 +31,10 @@ pub struct Record {
     pub tags: Vec<String>,
     /// The profiles its front matter (`format`) names.
     pub formats: Vec<String>,
+    /// The filters its metadata (`filters`, Quarto's) names: an entry's
+    /// name, or its `path`.
+    #[serde(default)]
+    pub filters: Vec<String>,
     /// Its profiles: `formats`, or else its collection's. Set by [`place`].
     pub profiles: Vec<String>,
     /// The sources it links to, from the site's root.
@@ -87,6 +91,16 @@ pub(crate) fn record(path: &str, doc: &Document) -> Record {
         Some(v) => vec![panir::stringify(v)],
         None => vec![],
     };
+    // a filter by its name, or a map's `path` (Quarto's `{path, at}`)
+    let filters = match doc.meta.get("filters") {
+        Some(MetaValue::MetaList(l)) => (l.iter())
+            .map(|f| match f {
+                MetaValue::MetaMap(m) => m.get("path").map(panir::stringify).unwrap_or_default(),
+                f => panir::stringify(f),
+            })
+            .collect(),
+        _ => list("filters"),
+    };
     // `format: [html, slides]` or `format: {html: …, slides: …}`
     let formats = match doc.meta.get("format") {
         Some(MetaValue::MetaMap(m)) => m.keys().map(|k| k.to_string()).collect(),
@@ -112,6 +126,7 @@ pub(crate) fn record(path: &str, doc: &Document) -> Record {
         image: field("image"),
         tags: list("tags"),
         formats,
+        filters,
         links: links.1.into_iter().collect(),
         urls: seen.2,
         cites: seen.3.into_iter().collect(),
@@ -201,6 +216,19 @@ pub(crate) fn out_file(url: &str, file: &str) -> String {
     match is_dir(url) {
         true => format!("{url}{file}"),
         false => url.into(),
+    }
+}
+
+/// The file a page at `url` is written to in a profile whose file is
+/// `file`: [`out_file`]; at a file's URL, in a profile `{stem}.X`, the file
+/// beside it (`a/b.html`, `a/b.pdf`).
+pub(crate) fn out_of(url: &str, file: &str) -> String {
+    match file.strip_prefix("{stem}.") {
+        Some(ext) if !is_dir(url) => {
+            let stem = url.rsplit_once('.').map_or(url, |s| s.0);
+            format!("{stem}.{ext}")
+        }
+        _ => out_file(url, file),
     }
 }
 
@@ -313,5 +341,7 @@ mod tests {
         assert_eq!(page_dir("a/b/"), "a/b/");
         assert_eq!(out_file("a/", "present.html"), "a/present.html");
         assert_eq!(out_file("404.html", "index.html"), "404.html");
+        assert_eq!(out_of("a/b.html", "{stem}.pdf"), "a/b.pdf");
+        assert_eq!(out_of("a/b/", "present.html"), "a/b/present.html");
     }
 }

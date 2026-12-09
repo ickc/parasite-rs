@@ -54,6 +54,35 @@ pub struct Config {
     /// is `x.md`'s version in it, and the site's values in it.
     #[serde(default)]
     pub translations: BTreeMap<String, Translation>,
+    /// The filters a page may name (its metadata's `filters`, Quarto's),
+    /// by the name it gives: run at its render, before the profile's, in
+    /// the order it names them (DESIGN, "Filters").
+    #[serde(default)]
+    pub filters: BTreeMap<String, Filter>,
+}
+
+/// The repository a site's pages are from: links to each page's source
+/// (Quarto's `repo-actions`).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct Repo {
+    /// `https://github.com/o/r`.
+    pub url: String,
+    /// The site's directory in it (`docs`; default its root).
+    #[serde(default)]
+    pub subdir: String,
+    #[serde(default = "branch")]
+    pub branch: String,
+    /// `source` (view it), `edit`, `issue` (report one), in this order.
+    pub actions: Vec<RepoAction>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RepoAction {
+    Source,
+    Edit,
+    Issue,
 }
 
 /// One of the site's other languages.
@@ -172,6 +201,22 @@ pub struct Profile {
     /// How `mailto:` links are written, pandoc's `--email-obfuscation`.
     #[serde(default)]
     pub email_obfuscation: EmailObfuscation,
+    /// For `writer = "pdf"`: the program that typesets it (a page's
+    /// `pdf-engine` may choose another).
+    #[serde(default)]
+    pub engine: PdfEngine,
+}
+
+/// What makes a PDF: a TeX engine (from pandoc's LaTeX) or Typst (from
+/// its Typst), each a steered program (DESIGN, "Trust").
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PdfEngine {
+    #[default]
+    Lualatex,
+    Xelatex,
+    Pdflatex,
+    Typst,
 }
 
 /// pandoc's methods of hiding an email address from harvesters.
@@ -234,7 +279,8 @@ pub struct SiteConfig {
     /// An RSS feed (`rss.xml`) of the newest posts; needs `url`.
     #[serde(default)]
     pub feed: bool,
-    /// A sitemap (`sitemapindex.xml`, a piece a year); needs `url`.
+    /// A sitemap (`sitemap.xml`, the index of a piece a year) and a
+    /// `robots.txt` naming it; needs `url`.
     #[serde(default)]
     pub sitemap: bool,
     /// The feed's copyright; `{years}` is the site's years.
@@ -251,6 +297,12 @@ pub struct SiteConfig {
     /// title, description (else the site's) and first image (with `url`).
     #[serde(default)]
     pub open_graph: bool,
+    /// A table of contents on each page of the `para` theme unless it says
+    /// `toc: false`; `false`: on none unless it says `toc: true`.
+    #[serde(default = "yes")]
+    pub toc: bool,
+    /// Links to each page's source in its repository.
+    pub repo: Option<Repo>,
 }
 
 impl Default for SiteConfig {
@@ -303,6 +355,14 @@ pub struct NavItem {
     /// site's root, `""`: all), as Quarto's `auto` makes them (DESIGN,
     /// "The navigation").
     pub auto: Option<String>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn branch() -> String {
+    "main".into()
 }
 
 fn html() -> Vec<String> {

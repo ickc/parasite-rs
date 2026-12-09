@@ -1,7 +1,8 @@
 //! Quarto's spellings the sites use, each the smallest transform: a
 //! ```` ```{mermaid} ```` fence (as pandoc's ```` ```mermaid ````), a
 //! mermaid block drawn in the browser (`<pre class="mermaid">`), an
-//! image's `fig-alt`, and `{{< include FILE >}}` (panclude's `include`).
+//! image's `fig-alt`, a tabset's headings, `{{< include FILE >}}`
+//! (panclude's `include`), and `shift-heading-level-by`.
 
 use std::borrow::Cow;
 use std::path::Path;
@@ -44,11 +45,22 @@ pub(crate) fn fences(text: &[u8]) -> Cow<'_, [u8]> {
 /// as mermaid's script finds it, its text in a `<pre class="mermaid">`
 /// alone (pandoc's writer would put it in a `<code>`, which mermaid would
 /// read as part of the diagram); an image's `fig-alt` its alternative text
-/// (pandoc's writer takes the image's own).
+/// (pandoc's writer takes the image's own); the headings of a tabset (a
+/// div of class `panel-tabset`, whose headings the theme's script makes
+/// tabs) in no table of contents and unnumbered, as Quarto's.
 pub(crate) fn render(doc: &mut Document) {
     struct M;
     impl VisitMut for M {
         fn visit_block(&mut self, x: &mut Block) {
+            if let Block::Div(d) = x
+                && d.attr.classes.iter().any(|c| c == "panel-tabset")
+            {
+                for b in &mut d.content {
+                    if let Block::Header(h) = b {
+                        h.attr.classes.extend(["unlisted".into(), "unnumbered".into()]);
+                    }
+                }
+            }
             if let Block::CodeBlock(c) = x
                 && c.attr.classes.iter().any(|c| c == "mermaid")
             {
@@ -76,6 +88,38 @@ pub(crate) fn render(doc: &mut Document) {
         }
     }
     M.visit_pandoc(doc);
+}
+
+/// pandoc's `--shift-heading-level-by`, by `by`: a heading shifted to
+/// level 0 that is the document's first block (looking into a div first:
+/// an include) is its title, and any other a paragraph.
+pub(crate) fn shift(doc: &mut Document, by: i64) {
+    fn first(blocks: &mut Vec<Block>, level: i64) -> Option<Vec<panir::Inline>> {
+        match blocks.first_mut()? {
+            Block::Div(d) => first(&mut d.content, level),
+            Block::Header(h) if h.level == level => match blocks.remove(0) {
+                Block::Header(h) => Some(h.content),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+    if let Some(title) = first(&mut doc.blocks, -by) {
+        doc.meta.insert("title".into(), panir::MetaValue::MetaInlines(title));
+    }
+    struct S(i64);
+    impl VisitMut for S {
+        fn visit_block(&mut self, x: &mut Block) {
+            if let Block::Header(h) = x {
+                match h.level + self.0 {
+                    level if level > 0 => h.level = level,
+                    _ => *x = Block::Para(std::mem::take(&mut h.content)),
+                }
+            }
+            panir::walk_block(self, x);
+        }
+    }
+    S(by).visit_pandoc(doc);
 }
 
 /// Before the include step: a paragraph that is Quarto's `{{< include
@@ -175,6 +219,16 @@ mod tests {
         .unwrap();
         includes(&mut doc, Path::new("/s/d"));
         render(&mut doc);
+        let mut shifted: Document = panir::from_str(
+            r#"{"pandoc-api-version":[1,23,1],"meta":{},"blocks":[{"t":"Div","c":[["",[],[]],[
+            {"t":"Header","c":[1,["",[],[]],[{"t":"Str","c":"T"}]]},{"t":"Header","c":[2,["a",[],[]],[{"t":"Str","c":"A"}]]},
+            {"t":"Header","c":[1,["",[],[]],[{"t":"Str","c":"P"}]]}]]}]}"#,
+        )
+        .unwrap();
+        shift(&mut shifted, -1);
+        assert_eq!(shifted.meta.get("title").map(panir::stringify).as_deref(), Some("T"));
+        let Block::Div(d) = &shifted.blocks[0] else { panic!() };
+        assert!(matches!(&d.content[..], [Block::Header(h), Block::Para(_)] if h.level == 1));
         let Block::Div(d) = &doc.blocks[0] else { panic!() };
         assert_eq!(d.attr.get("include"), Some("/s/d/../C.md"));
         let Block::RawBlock(r) = &doc.blocks[1] else {

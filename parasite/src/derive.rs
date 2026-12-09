@@ -332,8 +332,9 @@ pub(crate) fn redirect(url: &str, lang: &str) -> Vec<u8> {
 }
 
 /// The sitemap: a piece a year (by the pages' own dates; `undated` for
-/// the rest) behind an index, so that one more page changes one piece.
-/// Every version of a page is in it.
+/// the rest) behind an index, `sitemap.xml`, so that one more page changes
+/// one piece; and `robots.txt`, naming the index. Every version of a page
+/// is in it.
 fn sitemap(records: &[&Record], base: &str) -> Vec<(String, Derived)> {
     let mut pieces: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     for r in records {
@@ -365,7 +366,10 @@ fn sitemap(records: &[&Record], base: &str) -> Vec<(String, Derived)> {
         out.push((name, Derived::Bytes(x.into_bytes())));
     }
     index += "</sitemapindex>\n";
-    out.push(("sitemapindex.xml".into(), Derived::Bytes(index.into_bytes())));
+    out.push(("sitemap.xml".into(), Derived::Bytes(index.into_bytes())));
+    // naming it, for crawlers (the name crawlers look for first)
+    let robots = format!("Sitemap: {base}sitemap.xml\n");
+    out.push(("robots.txt".into(), Derived::Bytes(robots.into_bytes())));
     out
 }
 

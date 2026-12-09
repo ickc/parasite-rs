@@ -48,7 +48,7 @@ use derive::{Derived, derive, segment, year, years};
 pub use engine::{Document, Engine, Filter, Libpandoc, Program, Reader, Trust, Writer, may_run, programs};
 use files::{confined, copy_file, io, output_dir, walk, write_file};
 pub use record::Record;
-use record::{collection, flag, is_dir, local_page, out_file, page_dir, place, record, relative};
+use record::{collection, flag, is_dir, local_page, out_file, out_of, page_dir, place, record, relative};
 
 /// What went wrong, said for a person.
 #[derive(Debug)]
@@ -123,10 +123,17 @@ const VIEWER: [(&str, &str); 3] = [
 ];
 /// Where the site's MathJax config is written.
 const MATHJAX: &str = "assets/js/mathjax-config.js";
+/// The cache's layout and what a read keeps: a new one reads everything
+/// again.
+const CACHE: &str = "m3e";
+/// A folder's metadata, under each of its pages' (Quarto's).
+const FOLDER: &str = "_metadata.yml";
 /// The reader of every source but notebooks.
 const FROM: &str = "markdown";
 /// A profile's file that is the page itself (`a/b.md` at `a/b.html`).
 const STEM_HTML: &str = "{stem}.html";
+/// A profile's file beside it, as it (`{stem}.pdf`: `a/b.pdf`).
+const STEM: &str = "{stem}.";
 /// The profile of the derived pages, and of a page at a file's URL
 /// (`404.html`).
 const HTML: &str = "html";
@@ -186,7 +193,10 @@ struct Index {
 /// those it may run.
 struct Profile {
     writer: String,
-    template: PathBuf,
+    /// A PDF's typesetter (its writer `pdf`).
+    engine: Option<config::PdfEngine>,
+    /// The theme's template; pandoc's own for a PDF.
+    template: Option<PathBuf>,
     file: String,
     label: String,
     css: Vec<String>,
@@ -222,6 +232,8 @@ pub struct Site {
     /// graph: read once, at open.
     references: BTreeMap<String, Vec<String>>,
     profiles: BTreeMap<String, Profile>,
+    /// The filters pages may name (`filters`), those this build runs.
+    named: BTreeMap<String, Filter>,
     /// What opening left out, and why: the first warnings of each build.
     left_out: Vec<String>,
     /// Directories in the site that hold no sources (the output, the theme).
@@ -324,14 +336,15 @@ impl Site {
             ipynb_output: read.ipynb.output.clone(),
             include: None,
         };
-        let mut profiles = BTreeMap::new();
-        let mut pdf = Vec::new();
+        let (mut profiles, mut skipped) = (BTreeMap::new(), vec![]);
         for (name, p) in &config.profiles {
-            if p.writer == "pdf" {
-                pdf.push(name);
+            // a PDF: typeset by an engine its input steers (LaTeX, Typst)
+            let pdf = p.writer == "pdf";
+            if let Some(why) = pdf.then(|| programs(Program::Steered, trust).err()).flatten() {
+                skipped.push(format!("profile `{name}`: PDF: {why}: skipped"));
                 continue;
             }
-            if !segment(&p.file) || (p.file.contains('{') && p.file != STEM_HTML) {
+            if !segment(&p.file) || (p.file.contains('{') && !p.file.starts_with(STEM)) {
                 return Err(Error(format!(
                     "profiles.{name}.file: {}: not a file name",
                     p.file
@@ -339,7 +352,9 @@ impl Site {
             }
             let profile = Profile {
                 writer: p.writer.clone(),
-                template: theme.join(&p.template),
+                engine: pdf.then_some(p.engine),
+                // (a PDF's: pandoc's own)
+                template: (!pdf).then(|| theme.join(&p.template)),
                 file: p.file.clone(),
                 label: p.label.clone().unwrap_or_else(|| name.clone()),
                 css: p.css.clone(),
@@ -349,6 +364,19 @@ impl Site {
             };
             profiles.insert(name.clone(), profile);
         }
+        // the filters a page may name, by that name; a Lua one with
+        // Quarto's `quarto.doc` (the shim, in the cache)
+        let mut named = BTreeMap::new();
+        for (n, f) in &config.filters {
+            for f in filters(std::slice::from_ref(f), &format!("filters.\"{n}\""))? {
+                let f = match f {
+                    Filter::Lua(p) => Filter::Lua(lua_shim(&cache, &p)?),
+                    f => f,
+                };
+                named.insert(n.clone(), f);
+            }
+        }
+        left_out.append(&mut skipped);
         // the include step's roots: the site, and those the config names
         // (outside the site, trusted only: DESIGN, "Trust")
         let includes = config.read.include_roots.as_ref().map(|roots| {
@@ -378,14 +406,8 @@ impl Site {
                 Err(why) => left_out.push(format!("translations.{l}: {why}: no page converted")),
             }
         }
-        if !profiles.contains_key(HTML) {
+        if profiles.get(HTML).is_none_or(|p| p.engine.is_some()) {
             return Err(Error("profiles.html: the pages' profile, not a PDF".into()));
-        }
-        for name in pdf {
-            // (a PDF engine is steered by its input: LaTeX, Typst)
-            let why = programs(Program::Steered, trust).err();
-            let why = why.unwrap_or("not built by this version");
-            left_out.push(format!("profile `{name}`: PDF: {why}: skipped"));
         }
         // citeproc's files, read inside the site when untrusted
         let mut citeproc = [None, None];
@@ -396,15 +418,15 @@ impl Site {
                 *field = Some(real);
             }
         }
-        let all = reader
-            .filters
-            .iter()
-            .chain(profiles.values().flat_map(|p| &p.filters));
+        let all = (reader.filters.iter())
+            .chain(profiles.values().flat_map(|p| &p.filters))
+            .chain(named.values());
         let engine = Libpandoc::new(vec![root.clone(), theme.clone()], all)?;
         // the reads' settings: the versions, the mode, the filters and
         // citeproc's files
         let mut settings = vec![
             env!("CARGO_PKG_VERSION").as_bytes().to_vec(),
+            CACHE.as_bytes().to_vec(),
             engine.version().into_bytes(),
             format!("{trust:?}").into_bytes(),
         ];
@@ -455,6 +477,7 @@ impl Site {
             citeproc,
             references: BTreeMap::new(),
             profiles,
+            named,
             left_out,
             builtin,
             config,
@@ -479,14 +502,7 @@ impl Site {
     /// Every entry of the bibliography, by key, with the URLs it names:
     /// citeproc's own list, all cited (`nocite: '@*'`), in one call.
     fn references(&self) -> Result<BTreeMap<String, Vec<String>>> {
-        let reader = Reader {
-            format: FROM.into(),
-            filters: vec![],
-            default_image_extension: None,
-            ipynb_output: None,
-            include: None,
-        };
-        let doc = (self.engine).read(b"---\nnocite: '@*'\n---\n", &reader, self.trust)?;
+        let doc = (self.engine).read(b"---\nnocite: '@*'\n---\n", &Reader::plain(FROM), self.trust)?;
         let writer = Writer {
             format: "json".into(),
             template: self.profiles[HTML].template.clone(),
@@ -496,6 +512,10 @@ impl Site {
             bibliography: self.citeproc[0].clone(),
             csl: self.citeproc[1].clone(),
             email_obfuscation: Default::default(),
+            number_sections: false,
+            top_level_division: None,
+            dir: None,
+            post: None,
         };
         let json = self.engine.write(&doc, &writer, self.trust)?;
         let doc: Document = panir::from_slice(&json).map_err(|e| Error(e.to_string()))?;
@@ -548,8 +568,8 @@ impl Site {
         let mut sources: BTreeSet<String> = self.index.sources.keys().cloned().collect();
         let mut stat = BTreeSet::new();
         for c in changed {
-            // a file a page includes: that page
-            let file = fs::canonicalize(self.root.join(c)).unwrap_or_default();
+            // a file a page includes (or a folder's metadata): that page
+            let file = fs::canonicalize(self.root.join(c)).unwrap_or(self.root.join(c));
             let includes = |s: &&Source| s.includes.iter().any(|i| Path::new(&i.0) == file);
             let by = self.index.sources.iter().filter(|s| includes(&s.1));
             stat.extend(by.map(|s| s.0.clone()));
@@ -812,17 +832,17 @@ impl Site {
                 "{pdfs} pages show their PDF images as PDF (pdf2svg: {why})"
             ));
         }
-        let mut unknown: BTreeMap<&str, usize> = BTreeMap::new();
+        let mut unknown: BTreeMap<(&str, &str), usize> = BTreeMap::new();
         for s in self.index.sources.values() {
-            for f in &s.record.profiles {
-                if !self.config.profiles.contains_key(f) {
-                    *unknown.entry(f).or_default() += 1;
-                }
+            let profiles = s.record.profiles.iter().filter(|f| !self.config.profiles.contains_key(*f));
+            let filters = s.record.filters.iter().filter(|f| !self.config.filters.contains_key(*f));
+            for f in profiles.map(|f| ("ask for", f)).chain(filters.map(|f| ("name the filter", f))) {
+                *unknown.entry((f.0, f.1)).or_default() += 1;
             }
         }
-        for (f, n) in unknown {
-            self.warnings
-                .push(format!("{n} pages ask for `{f}`: no such profile"));
+        for ((what, f), n) in unknown {
+            let why = if what == "ask for" { "no such profile" } else { "not in [filters]: not run" };
+            self.warnings.push(format!("{n} pages {what} `{f}`: {why}"));
         }
 
         // render, copy and write nodes: each page and the files it names,
@@ -840,7 +860,7 @@ impl Site {
                 let outputs = self.outputs(&s.record);
                 let outs: Vec<_> = outputs
                     .iter()
-                    .map(|o| out_file(&s.record.url, &o.1.file))
+                    .map(|o| out_of(&s.record.url, &o.1.file))
                     .collect();
                 if !outs.is_empty() {
                     let record = &s.record;
@@ -906,7 +926,7 @@ impl Site {
                 k.push(sources.get(l).map_or(&b""[..], |t| t.record.url.as_bytes()));
             }
             for (name, profile) in &outputs {
-                let out = out_file(&s.record.url, &profile.file);
+                let out = out_of(&s.record.url, &profile.file);
                 let k = key(&[key(&k).as_bytes(), name.as_bytes()]);
                 // and its versions made by conversion, beside it
                 for l in &s.record.converted {
@@ -1106,7 +1126,7 @@ impl Site {
             reader.format = from;
             doc = self.engine.read(&text, &reader, self.trust)?;
         }
-        let includes: Vec<_> = match (&reader.include, &self.includes) {
+        let mut includes: Vec<_> = match (&reader.include, &self.includes) {
             (Some((_, dir)), Some(roots)) => (quarto::included(&mut doc, dir).iter())
                 .filter_map(|p| fs::canonicalize(p).ok())
                 .filter(|p| roots.iter().any(|r| p.starts_with(r)))
@@ -1114,6 +1134,9 @@ impl Site {
                 .collect(),
             _ => vec![],
         };
+        // its folders' metadata, there or not (one made later is a change)
+        let folders = self.folders(path);
+        includes.extend(folders.iter().map(|f| stat(&f.to_string_lossy())));
         let read = read_key(&format, &includes);
         // the files it puts beside its page: kept with its document
         let dir = self.own_dir(&read);
@@ -1136,16 +1159,7 @@ impl Site {
             Ok(svg)
         };
         if path.ends_with(".ipynb") {
-            let read = |text: &str, from: &str| {
-                let reader = Reader {
-                    format: from.into(),
-                    filters: vec![],
-                    default_image_extension: None,
-                    ipynb_output: None,
-                    include: None,
-                };
-                self.engine.read(text.as_bytes(), &reader, self.trust)
-            };
+            let read = |text: &str, from: &str| self.engine.read(text.as_bytes(), &Reader::plain(from), self.trust);
             notebook::pannb(&mut doc, self.config.read.ipynb.keep_inputs, read)?;
             let shown: BTreeSet<String> = media::named(&doc).into_iter().map(|n| n.0).collect();
             let mut names = BTreeMap::new();
@@ -1158,6 +1172,25 @@ impl Site {
                 }
             }
             media::rename(&mut doc, &names);
+            notebook::ansi(&mut doc);
+        }
+        // under its own metadata, its folders' (the deepest first), read
+        // as every read is
+        for f in folders.iter().rev() {
+            let Ok(text) = confined(&self.root, f, self.trust).and_then(|r| fs::read(&r).map_err(io(&r))) else {
+                continue;
+            };
+            let text = [&b"---\n"[..], &text, b"\n---\n"].concat();
+            let folder = self.engine.read(&text, &Reader::plain(FROM), self.trust)?;
+            for (k, v) in folder.meta {
+                doc.meta.entry(k).or_insert(v);
+            }
+        }
+        // pandoc's option, from its metadata, after the include step (as
+        // Quarto's textual include)
+        let by = doc.meta.get("shift-heading-level-by").map(panir::stringify);
+        if let Some(by) = by.and_then(|b| b.parse().ok()) {
+            quarto::shift(&mut doc, by);
         }
         let dirs: Vec<media::Dir> = (self
             .config
@@ -1193,6 +1226,15 @@ impl Site {
         ))
     }
 
+    /// The metadata files of the folders holding the source `path`, from
+    /// the site's root to its own.
+    fn folders(&self, path: &str) -> Vec<PathBuf> {
+        let dirs: Vec<&str> = path.split('/').collect();
+        (0..dirs.len())
+            .map(|i| self.root.join(dirs[..i].join("/")).join(FOLDER))
+            .collect()
+    }
+
     fn doc_path(&self, read: &str) -> PathBuf {
         self.cache.join("docs").join(format!("{read}.json"))
     }
@@ -1208,7 +1250,8 @@ impl Site {
     fn outputs(&self, record: &Record) -> Vec<(&str, &Profile)> {
         let made = |n: &String| self.profiles.get_key_value(n).map(|(n, p)| (n.as_str(), p));
         let mut outputs: Vec<_> = record.profiles.iter().filter_map(made).collect();
-        outputs.retain(|o| is_dir(&record.url) == (o.1.file != STEM_HTML) || o.1.file == "index.html");
+        let beside = |p: &Profile| p.file.starts_with(STEM);
+        outputs.retain(|o| is_dir(&record.url) != beside(o.1) || o.1.file == "index.html");
         outputs.dedup_by_key(|o| o.0);
         outputs
     }
@@ -1250,7 +1293,7 @@ impl Site {
             if let Some((_, o)) = self.outputs(&s.record).first() {
                 let url = match o.file == "index.html" {
                     true => s.record.url.clone(),
-                    false => out_file(&s.record.url, &o.file),
+                    false => out_of(&s.record.url, &o.file),
                 };
                 pages.push((p, s, url));
             }
@@ -1407,7 +1450,8 @@ impl Site {
         }
         let outputs = self.outputs(record);
         let link = |(_, p): &(&str, &Profile)| {
-            let href = if p.file == "index.html" { "./" } else { &p.file };
+            let out = out_of(&record.url, &p.file);
+            let href = if p.file == "index.html" { "./" } else { out.rsplit('/').next().unwrap_or_default() };
             let m = [("href", meta(href)), ("label", meta(&p.label))];
             MetaValue::MetaMap(m.into_iter().map(|(k, v)| (k.into(), v)).collect())
         };
@@ -1416,26 +1460,47 @@ impl Site {
             doc.meta
                 .insert("output-links".into(), MetaValue::MetaList(others));
         }
+        // links to its source in the site's repository
+        if let Some(r) = &self.config.site.repo {
+            let base = r.url.trim_end_matches('/');
+            let file = [r.subdir.trim_matches('/'), path].join("/");
+            let file = file.trim_start_matches('/');
+            let link = |a: &config::RepoAction| {
+                let (href, text) = match a {
+                    config::RepoAction::Source => (format!("{base}/blob/{}/{file}", r.branch), "View source"),
+                    config::RepoAction::Edit => (format!("{base}/edit/{}/{file}", r.branch), "Edit this page"),
+                    config::RepoAction::Issue => (format!("{base}/issues/new"), "Report an issue"),
+                };
+                let m = [("href", meta(&href)), ("text", meta(text))];
+                MetaValue::MetaMap(m.into_iter().map(|(k, v)| (k.into(), v)).collect())
+            };
+            let links = r.actions.iter().map(link).collect();
+            doc.meta.insert("repo-links".into(), MetaValue::MetaList(links));
+        }
         let years = self.years_of(record);
         let profile = self
             .profiles
             .get(name)
             .ok_or_else(|| Error(format!("{name}: no such profile")))?;
-        if self.para() {
-            callout::callouts(&mut doc);
-            quarto::render(&mut doc);
-        }
-        // `toc: true` in its front matter (in `para`, unless `toc: false`):
-        // a table of contents, `toc-depth` deep (pandoc's default, 3)
+        // `toc: true` in its front matter (in `para`, unless `toc: false`
+        // or the site's `toc`; not in a PDF): a table of contents,
+        // `toc-depth` deep (pandoc's default, 3)
         let on = match doc.meta.contains_key("toc") {
             true => flag(&doc.meta, "toc"),
-            false => self.para(),
+            false => self.para() && self.config.site.toc && profile.engine.is_none(),
         };
         let toc = on.then(|| {
             let depth = doc.meta.get("toc-depth").map(panir::stringify);
             depth.and_then(|d| d.parse().ok()).unwrap_or(3)
         });
-        self.render(doc, &record.url, path, &years, profile, Some(toc), lang, convert)
+        // the filters it names, those this build runs; a Lua one finds
+        // the source in `para-input-file` (the shim's `quarto.doc`)
+        let filters = record.filters.iter().filter_map(|n| self.named.get(n).cloned()).collect();
+        let source = self.root.join(path);
+        doc.meta.insert("para-input-file".into(), meta(&source.to_string_lossy()));
+        let dir = source.parent().map(Path::to_path_buf);
+        let page = Page { toc, filters, dir };
+        self.render(doc, &record.url, path, &years, profile, Some(page), lang, convert)
     }
 
     /// The years a page shows: its date's, else the site's.
@@ -1455,7 +1520,7 @@ impl Site {
         fallback_title: &str,
         years: &str,
         profile: &Profile,
-        page: Option<Option<u8>>,
+        page: Option<Page>,
         lang: &str,
         convert: Option<&lang::Converter>,
     ) -> Result<Vec<u8>> {
@@ -1542,18 +1607,45 @@ impl Site {
             variables.insert("site-titled".into(), "true".into());
         }
         variables.retain(|_, v| !v.is_empty());
+        // a PDF: by its page's `pdf-engine` if one of the profile's kind,
+        // from pandoc's LaTeX or Typst; none of the theme's variables
+        let pdf = profile.engine.map(|e| {
+            let named = doc.meta.get("pdf-engine").map(panir::stringify);
+            let named = named.and_then(|n| toml::Value::String(n).try_into().ok());
+            named.unwrap_or(e)
+        });
+        let format = match pdf {
+            Some(config::PdfEngine::Typst) => "typst".into(),
+            Some(_) => "latex".into(),
+            None => profile.writer.clone(),
+        };
+        if pdf.is_some() {
+            variables.clear();
+        }
+        let (toc, mut filters, dir) = page.map_or((None, vec![], None), |p| (p.toc, p.filters, p.dir));
+        filters.extend(profile.filters.iter().cloned());
+        let division = doc.meta.get("top-level-division").map(panir::stringify);
         let writer = Writer {
-            format: profile.writer.clone(),
+            format,
             template: profile.template.clone(),
             variables,
-            filters: profile.filters.clone(),
-            toc: page.flatten(),
+            filters,
+            toc,
             // a source's page: citeproc (a derived page cites nothing)
-            bibliography: page.and(self.citeproc[0].clone()),
-            csl: page.and(self.citeproc[1].clone()),
+            bibliography: dir.as_ref().and(self.citeproc[0].clone()),
+            csl: dir.as_ref().and(self.citeproc[1].clone()),
             email_obfuscation: profile.email_obfuscation,
+            number_sections: flag(&doc.meta, "number-sections"),
+            top_level_division: division,
+            dir,
+            // the theme's transforms, after the page's filters
+            post: self.para().then_some(theme_transforms as fn(&mut Document)),
         };
-        self.engine.write(&doc, &writer, self.trust)
+        let bytes = self.engine.write(&doc, &writer, self.trust)?;
+        match pdf {
+            Some(e) => engine::typeset(&bytes, e, &self.cache.join("pdf").join(key(&[url]))),
+            None => Ok(bytes),
+        }
     }
 
     /// The static files of the site's directory `dir`, copied to `to` in
@@ -1662,6 +1754,66 @@ fn copy(src: PathBuf, out: String) -> Option<(String, String, Job<'static>)> {
         &mtime(&meta).to_le_bytes(),
     ]);
     Some((out, k, Job::Copy(src)))
+}
+
+/// What a source's page renders with: its table of contents' depth if it
+/// has one, the filters it names, and its directory (where its external
+/// filters run).
+struct Page {
+    toc: Option<u8>,
+    filters: Vec<Filter>,
+    dir: Option<PathBuf>,
+}
+
+/// The `para` theme's transforms of a page, after its filters (as
+/// Quarto's processing follows the user's): callouts, Quarto's spellings,
+/// tabsets.
+fn theme_transforms(doc: &mut Document) {
+    callout::callouts(doc);
+    quarto::render(doc);
+}
+
+/// A Lua filter of the site's, with Quarto's API its filters use
+/// (`quarto.doc.input_file`, the page's source; `is_format`), as the
+/// Python build gave them: a file in the cache running it.
+fn lua_shim(cache: &Path, filter: &Path) -> Result<PathBuf> {
+    let q = |p: &Path| format!("{:?}", p.to_string_lossy());
+    let lua = format!(
+        r#"-- para.site: Quarto's quarto.doc for {path}, then it
+PANDOC_SCRIPT_FILE = {path}
+local function is_format(name)
+  if FORMAT == "latex" then return name == "latex" or name == "pdf" end
+  if FORMAT == "typst" then return name == "typst" end
+  return name == "html" or name == "html:js"
+end
+quarto = {{ doc = {{ input_file = "", is_format = is_format }} }}
+-- a program it runs, in the page's folder (Quarto ran the filter there)
+local pipe = pandoc.pipe
+pandoc.pipe = function(command, args, input)
+  local dir = quarto.doc.input_file:match("^(.*)/") or "."
+  return pipe("sh", {{ "-c", 'cd "$0" && exec "$@"', dir, command, table.unpack(args) }}, input)
+end
+local filters = dofile({path})
+if filters == nil then
+  local own = {{}}
+  for name, f in pairs(_G) do
+    if type(f) == "function" and name:match("^%u") then own[name] = f end
+  end
+  filters = {{ own }}
+elseif filters[1] == nil then
+  filters = {{ filters }}
+end
+table.insert(filters, 1, {{ Meta = function(m)
+  quarto.doc.input_file = pandoc.utils.stringify(m["para-input-file"] or "")
+end }})
+return filters
+"#,
+        path = q(filter)
+    );
+    let file = cache.join("lua").join(format!("{}.lua", key(&[&lua])));
+    fs::create_dir_all(cache.join("lua")).map_err(io(cache))?;
+    write_file(&file, lua.as_bytes())?;
+    Ok(file)
 }
 
 /// What a render, copy and write node does.

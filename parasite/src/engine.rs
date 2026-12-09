@@ -9,7 +9,7 @@ use libpandoc::wasm::WasmFilter;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::config::EmailObfuscation;
+use crate::config::{EmailObfuscation, PdfEngine};
 use crate::{Error, Result};
 
 /// A document: pandoc's AST.
@@ -91,13 +91,26 @@ pub struct Reader {
     pub include: Option<(Vec<PathBuf>, PathBuf)>,
 }
 
+impl Reader {
+    /// `format`, alone: no filter, no option.
+    pub fn plain(format: &str) -> Reader {
+        Reader {
+            format: format.into(),
+            filters: vec![],
+            default_image_extension: None,
+            ipynb_output: None,
+            include: None,
+        }
+    }
+}
+
 /// How a document is written.
 #[derive(Clone, Debug)]
 pub struct Writer {
     /// pandoc's output format.
     pub format: String,
-    /// pandoc's template, a file.
-    pub template: PathBuf,
+    /// pandoc's template, a file (none: pandoc's own).
+    pub template: Option<PathBuf>,
     /// The template's variables.
     pub variables: BTreeMap<String, String>,
     /// Run on the document before it is written, in order.
@@ -108,6 +121,14 @@ pub struct Writer {
     pub bibliography: Option<PathBuf>,
     pub csl: Option<PathBuf>,
     pub email_obfuscation: EmailObfuscation,
+    /// pandoc's `--number-sections` and `--top-level-division`.
+    pub number_sections: bool,
+    pub top_level_division: Option<String>,
+    /// Where its external filters run: its source's directory (Quarto's).
+    pub dir: Option<PathBuf>,
+    /// A transform after the filters, before citeproc: the theme's own,
+    /// as Quarto's processing follows the user's filters.
+    pub post: Option<fn(&mut Document)>,
 }
 
 pub trait Engine: Send + Sync {
@@ -146,12 +167,17 @@ impl Libpandoc {
 
     /// Every pandoc call passes here, so the trust mode holds by
     /// construction. `filters` have passed [`may_run`].
+    /// External filters run in `dir` (default: the site); `post` after
+    /// the filters.
+    #[allow(clippy::too_many_arguments)]
     fn pandoc<'a>(
         &self,
         mut options: Value,
         input: &[u8],
         mut run: Vec<libpandoc::Filter<'a>>,
         filters: &[Filter],
+        dir: Option<&Path>,
+        post: Option<fn(&mut Document)>,
         trust: Trust,
     ) -> Result<Vec<u8>> {
         if trust == Trust::Untrusted {
@@ -161,8 +187,14 @@ impl Libpandoc {
             run.push(match f {
                 Filter::Wasm(p) => libpandoc::Filter::Wasm(self.wasm[p].clone()),
                 Filter::Lua(p) => libpandoc::Filter::lua(&p.to_string_lossy()),
-                Filter::External(p) => external(p, &self.dirs[0])?,
+                Filter::External(p) => external(p, dir.unwrap_or(&self.dirs[0]))?,
             });
+        }
+        if let Some(f) = post {
+            run.push(libpandoc::Filter::func(move |doc, _| {
+                f(doc);
+                Ok(())
+            }));
         }
         if options.get("bibliography").is_some() {
             run.push(libpandoc::Filter::citeproc());
@@ -234,6 +266,51 @@ pub(crate) fn pdf2svg(_: &Path, _: &Path, _: &Path) -> Result<()> {
     Err(Error(programs(Program::Tool, Trust::Trusted).unwrap_err().into()))
 }
 
+/// A PDF typeset by `engine` from `source` (pandoc's LaTeX, or its Typst
+/// for Typst), in `dir`, a scratch directory holding that file alone
+/// (made and removed here): a [`Program::Steered`] (LaTeX's `\input`,
+/// `\write18`; Typst's reads). LaTeX runs again while its log asks
+/// (cross-references, contents), three times at most, as pandoc does.
+#[cfg(feature = "subprocess")]
+pub(crate) fn typeset(source: &[u8], engine: PdfEngine, dir: &Path) -> Result<Vec<u8>> {
+    use std::process::Command;
+    let io = crate::files::io;
+    let _ = std::fs::remove_dir_all(dir);
+    std::fs::create_dir_all(dir).map_err(io(dir))?;
+    let (name, input) = match engine {
+        PdfEngine::Lualatex => ("lualatex", "doc.tex"),
+        PdfEngine::Xelatex => ("xelatex", "doc.tex"),
+        PdfEngine::Pdflatex => ("pdflatex", "doc.tex"),
+        PdfEngine::Typst => ("typst", "doc.typ"),
+    };
+    std::fs::write(dir.join(input), source).map_err(io(dir))?;
+    for _ in 0..3 {
+        let mut c = Command::new(name);
+        match engine {
+            PdfEngine::Typst => c.args(["compile", input, "doc.pdf"]),
+            _ => c.args(["-interaction=nonstopmode", "-halt-on-error", input]),
+        };
+        let out = c.current_dir(dir).output().map_err(|e| Error(format!("{name}: {e}")))?;
+        let log = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
+        if !out.status.success() {
+            let tail: Vec<&str> = log.lines().rev().take(15).collect();
+            let tail: Vec<&str> = tail.into_iter().rev().collect();
+            return Err(Error(format!("{name}: {}\n{}", out.status, tail.join("\n"))));
+        }
+        if engine == PdfEngine::Typst || !log.contains("Rerun") {
+            break;
+        }
+    }
+    let pdf = std::fs::read(dir.join("doc.pdf")).map_err(io(dir));
+    let _ = std::fs::remove_dir_all(dir);
+    pdf
+}
+
+#[cfg(not(feature = "subprocess"))]
+pub(crate) fn typeset(_: &[u8], _: PdfEngine, _: &Path) -> Result<Vec<u8>> {
+    Err(Error(programs(Program::Steered, Trust::Trusted).unwrap_err().into()))
+}
+
 impl Engine for Libpandoc {
     fn read(&self, source: &[u8], from: &Reader, trust: Trust) -> Result<Document> {
         let mut options = json!({"from": from.format, "to": "json"});
@@ -254,7 +331,7 @@ impl Engine for Libpandoc {
             let roots = roots.iter().map(|r| r.to_string_lossy().into_owned());
             first.push(libpandoc::Filter::panclude_roots(roots));
         }
-        let json = self.pandoc(options, source, first, &from.filters, trust)?;
+        let json = self.pandoc(options, source, first, &from.filters, None, None, trust)?;
         panir::from_slice(&json).map_err(|e| Error(e.to_string()))
     }
 
@@ -266,9 +343,15 @@ impl Engine for Libpandoc {
             "wrap": "none",
             // TeX in the page, typeset by MathJax (DESIGN, "Profiles")
             "html-math-method": {"method": "mathjax"},
-            "template": to.template,
             "variables": to.variables,
+            "number-sections": to.number_sections,
         });
+        if let Some(t) = &to.template {
+            options["template"] = json!(t);
+        }
+        if let Some(d) = &to.top_level_division {
+            options["top-level-division"] = json!(d);
+        }
         if let Some(b) = &to.bibliography {
             options["bibliography"] = json!([b]);
         }
@@ -284,13 +367,9 @@ impl Engine for Libpandoc {
             options["table-of-contents"] = json!(true);
             options["toc-depth"] = json!(depth);
         }
-        self.pandoc(
-            options,
-            panir::to_string(doc).as_bytes(),
-            vec![],
-            &to.filters,
-            trust,
-        )
+        let input = panir::to_string(doc);
+        let dir = to.dir.as_deref();
+        self.pandoc(options, input.as_bytes(), vec![], &to.filters, dir, to.post, trust)
     }
 
     fn version(&self) -> String {

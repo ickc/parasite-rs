@@ -84,6 +84,13 @@ $table-of-contents$
 </nav>
 </details>
 $endif$
+$if(repo-links)$
+<nav class="repo" aria-label="Source"><ul>
+$for(repo-links)$
+<li><a href="$repo-links.href$">$repo-links.text$</a></li>
+$endfor$
+</ul></nav>
+$endif$
 <div id="margin"></div>
 </aside>
 <main id="content">

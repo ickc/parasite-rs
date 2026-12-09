@@ -533,11 +533,12 @@ fn a_blog() {
         "paragraphic.css",
         "paragraphic.js",
         "raw.html",
+        "robots.txt",
         "rss.xml",
         "search/index.html",
         "sitemap-2000.xml",
         "sitemap-undated.xml",
-        "sitemapindex.xml",
+        "sitemap.xml",
         "tags/index.html",
         "tags/t/2000/index.html",
         "tags/t/index.html",
@@ -624,7 +625,8 @@ fn a_blog() {
         map.contains("<loc>https://example.org/blog/about/</loc>"),
         "{map}"
     );
-    for xml in ["rss.xml", "sitemapindex.xml", "sitemap-2000.xml"] {
+    assert_eq!(f.out("robots.txt"), "Sitemap: https://example.org/blog/sitemap.xml\n");
+    for xml in ["rss.xml", "sitemap.xml", "sitemap-2000.xml"] {
         parasite::check::xhtml(&f.out(xml)).unwrap();
     }
     // a static file changed: copied again, nothing else
@@ -786,10 +788,8 @@ tex.packages = ["physics"]
     assert!(page.contains("Quiet LUA"), "{page}");
     if cfg!(all(unix, feature = "subprocess")) {
         assert!(page.contains("EXTMARK"), "{page}");
-        assert_eq!(
-            warned(&site),
-            ["profile `pdf`: PDF: not built by this version: skipped"]
-        );
+        // (the PDF profile is made: no page asks for it)
+        assert!(warned(&site).is_empty(), "{:?}", warned(&site));
     }
 }
 

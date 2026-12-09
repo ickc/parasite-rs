@@ -64,7 +64,7 @@ sup, sub { line-height: 0; }
 .bar nav { flex: 1; }
 @media (max-width: 40rem) { .bar nav { order: 3; flex-basis: 100%; } }
 .bar nav > ul { display: flex; flex-wrap: wrap; gap: 0 0.25rem; }
-.bar ul, .side ul, .toc ul { list-style: none; margin: 0; padding: 0; }
+.bar ul, .side ul, .toc ul, .repo ul { list-style: none; margin: 0; padding: 0; }
 .bar nav > ul > li > a, .bar nav > ul > li > span, .bar summary { display: block; padding: 0.3rem 0.5rem; }
 .bar a { text-decoration: none; }
 .bar a:hover, .side a:hover, .toc a:hover { text-decoration: underline; }
@@ -120,6 +120,7 @@ main { max-width: var(--measure); margin: 0 auto; min-width: 0; }
 .side ul ul, .toc ul ul { padding-left: 0.9rem; }
 .side details > summary { font-weight: bold; padding: 0.15rem 0; }
 .toc a, .side a { text-decoration: none; }
+.repo { margin: 0.75rem 0; font-size: 0.85rem; }
 #margin { display: none; }
 @media (min-width: 64rem) {
   .page {
@@ -194,6 +195,23 @@ code span.al, code span.er, code span.wa { color: light-dark(#ad1f17, #ff9c8a); 
 .callout-warning { --kind: var(--warning); }
 .callout-important { --kind: var(--important); }
 .callout-caution { --kind: var(--caution); }
+
+/* a tabset (Quarto's .panel-tabset): its headings made tabs by the script;
+   without it, each panel under its heading */
+[role="tablist"] { display: flex; flex-wrap: wrap; gap: 0.25rem; margin-top: 1rem; border-bottom: 1px solid var(--line); }
+[role="tab"] { margin-bottom: -1px; padding: 0.3rem 0.8rem; color: var(--link); background: none; border: 1px solid transparent; border-radius: 0.3rem 0.3rem 0 0; }
+[role="tab"][aria-selected="true"] { color: var(--fg); background: var(--bg); border-color: var(--line) var(--line) var(--bg); font-weight: bold; }
+[role="tabpanel"] { padding-top: 0.5rem; }
+
+/* a program's colours (ANSI, a notebook's output), bright as the others;
+   black and white are the text's */
+.ansi-red { color: light-dark(#ad1f17, #ff9c8a); }
+.ansi-green { color: light-dark(#17631a, #a6dc7c); }
+.ansi-yellow { color: light-dark(#8a4b00, #f2b45a); }
+.ansi-blue { color: light-dark(#0a4fa8, #8cb8f5); }
+.ansi-magenta { color: light-dark(#7a2899, #dcb4ec); }
+.ansi-cyan { color: light-dark(#035f6b, #72cfe8); }
+.ansi-bold { font-weight: bold; }
 
 /* a margin note (Quarto's .column-margin), shown inline as an aside */
 .column-margin { margin: 0.75rem 0; padding: 0.25rem 0.75rem; border-left: 2px dashed var(--line); color: var(--muted); font-size: 0.9rem; }
