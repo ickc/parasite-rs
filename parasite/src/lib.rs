@@ -744,7 +744,8 @@ impl Site {
         let mut own = BTreeSet::new();
         let mut keep = |bytes: Vec<u8>, ext: &str| -> Result<String> {
             fs::create_dir_all(&dir).map_err(io(&dir))?;
-            let name = format!("{}.{ext}", sha1_smol::Sha1::from(&bytes).digest());
+            let dot = if ext.is_empty() { "" } else { "." };
+            let name = format!("{}{dot}{ext}", sha1_smol::Sha1::from(&bytes).digest());
             write_file(&dir.join(&name), &bytes)?;
             own.insert(name.clone());
             // a PDF is shown as SVG, where a program may make it

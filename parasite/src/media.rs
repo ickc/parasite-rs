@@ -70,7 +70,8 @@ pub(crate) fn find(
             if image && is_file(&c) {
                 let real = confined(root, &root.join(&c), trust)?;
                 let bytes = std::fs::read(&real).map_err(crate::files::io(&real))?;
-                let ext = c.rsplit_once('.').map_or("", |e| e.1).to_string();
+                let name = c.rsplit('/').next().unwrap_or_default();
+                let ext = name.rsplit_once('.').map_or("", |e| e.1).to_string();
                 renamed.insert(url.clone(), own(bytes, &ext)?);
                 break 'found;
             }
