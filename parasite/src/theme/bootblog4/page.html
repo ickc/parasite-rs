@@ -34,6 +34,9 @@ $endif$
 $if(header-includes)$
   $header-includes$
 $endif$
+$if(graph)$
+  <link rel="stylesheet" href="${root}paragraphic.css" />
+$endif$
 </head>
 <body>
 <a href="#content" class="sr-only sr-only-focusable">Skip to main content</a>
@@ -44,6 +47,15 @@ $endif$
         <button class="navbar-toggler navbar-light bg-light nbb-navbar-toggler" type="button" data-toggle="collapse" data-target=".bs-nav-collapsible" aria-controls="bs-navbar" aria-expanded="false" aria-label="Toggle navigation">
           <span class="navbar-toggler-icon"></span>
         </button>
+        <div class="collapse bs-nav-collapsible bootblog4-search-form-holder">
+          $if(search)$
+          <form class="navbar-form navbar-left" action="${root}$search$" role="search">
+            <div class="form-group">
+              <input type="text" class="form-control" name="q" placeholder="Search" autocomplete="off" />
+            </div>
+          </form>
+          $endif$
+        </div>
       </div>
       $if(site-title)$
       <div class="col-md-6 col-xs-10 col-sm-10 bootblog4-brand" style="width: auto;">
@@ -177,6 +189,9 @@ $endif$
 </script>
 $if(include-after)$
 $include-after$
+$endif$
+$if(graph)$
+<script src="${root}paragraphic-local.js" data-src="${root}graph.json" data-page="${root}graph/" data-after="article" defer="defer"></script>
 $endif$
 </body>
 </html>

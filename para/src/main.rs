@@ -69,8 +69,8 @@ fn run(args: Vec<String>) -> Result<ExitCode, String> {
             let s = built.map_err(|e| e.to_string())?;
             let mode = format!("{trust:?}").to_lowercase();
             eprintln!(
-                "{mode}: read {}, rendered {}, wrote {}",
-                s.read, s.render, s.write
+                "{mode}: read {}, rendered {}, wrote {}; search wrote {}",
+                s.read, s.render, s.write, s.search
             );
         }
         "check" => {

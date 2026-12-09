@@ -29,6 +29,12 @@ pub struct Record {
     pub profiles: Vec<String>,
     /// The sources it links to, from the site's root.
     pub links: Vec<String>,
+    /// Every link's URL as written, in order, in what its first profile
+    /// shows (the post graph's links and external links).
+    pub urls: Vec<String>,
+    /// The keys it cites, in its text and its `nocite` (`*`: all), whether
+    /// or not the bibliography has them (pandoc-crossref's `fig:x` too).
+    pub cites: Vec<String>,
     /// `draft: true`: not built, in no listing.
     pub draft: bool,
     /// The local files it names (images, links, raw HTML's `src` and
@@ -44,18 +50,23 @@ pub struct Record {
 /// What a page tells others from its document: its title, date, author,
 /// description, tags, and the sources it links to.
 pub(crate) fn record(path: &str, doc: &Document) -> Record {
-    struct Links<'a>(&'a str, BTreeSet<String>);
+    struct Links<'a>(&'a str, BTreeSet<String>, Vec<String>, BTreeSet<String>);
     impl panir::Visit for Links<'_> {
         fn visit_inline(&mut self, x: &Inline) {
-            if let Inline::Link(l) = x
-                && let Some((target, _)) = local_page(self.0, &l.target.url)
-            {
-                self.1.insert(target);
+            match x {
+                Inline::Link(l) => {
+                    if let Some((target, _)) = local_page(self.0, &l.target.url) {
+                        self.1.insert(target);
+                    }
+                    self.2.push(l.target.url.to_string());
+                }
+                Inline::Cite(c) => self.3.extend(c.citations.iter().map(|c| c.id.to_string())),
+                _ => {}
             }
             panir::walk_inline_ref(self, x);
         }
     }
-    let mut links = Links(path, BTreeSet::new());
+    let mut links = Links(path, BTreeSet::new(), Vec::new(), BTreeSet::new());
     panir::Visit::visit_pandoc(&mut links, doc);
     let field = |k: &str| doc.meta.get(k).map(panir::stringify).unwrap_or_default();
     let list = |k: &str| match doc.meta.get(k) {
@@ -68,6 +79,12 @@ pub(crate) fn record(path: &str, doc: &Document) -> Record {
         Some(MetaValue::MetaMap(m)) => m.keys().map(|k| k.to_string()).collect(),
         _ => list("format"),
     };
+    // the graph's links and citations: what its first profile shows, as
+    // the Python build saw its page (its render's links: every profile's)
+    let mut shown = doc.clone();
+    crate::profile::for_profile(&mut shown, formats.first().map_or(crate::HTML, |f| f.as_str()));
+    let mut seen = Links(path, BTreeSet::new(), Vec::new(), BTreeSet::new());
+    panir::Visit::visit_pandoc(&mut seen, &shown);
     Record {
         title: field("title"),
         date: field("date"),
@@ -76,6 +93,8 @@ pub(crate) fn record(path: &str, doc: &Document) -> Record {
         tags: list("tags"),
         formats,
         links: links.1.into_iter().collect(),
+        urls: seen.2,
+        cites: seen.3.into_iter().collect(),
         draft: flag(&doc.meta, "draft"),
         ..Record::default()
     }

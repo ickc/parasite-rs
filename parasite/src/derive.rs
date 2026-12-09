@@ -188,7 +188,7 @@ fn head(
 }
 
 /// A page of the theme's article markup, titled.
-fn article(url: &str, title: &str, blocks: Vec<Block>, years: &str) -> (String, Derived) {
+pub(crate) fn article(url: &str, title: &str, blocks: Vec<Block>, years: &str) -> (String, Derived) {
     let mut doc = Document::default();
     doc.meta.insert("title".into(), s(title));
     doc.blocks = blocks;

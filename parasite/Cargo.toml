@@ -29,6 +29,9 @@ dirs = "6"
 # notebooks' images: decoded, and named as pandoc's reader names them
 base64 = "0.22"
 sha1_smol = "1"
+# search: Pagefind's indexer, linked in (DESIGN, "Search"); its API is async
+pagefind = { version = "1.6", default-features = false }
+tokio = { version = "1", features = ["rt"] }
 
 [dev-dependencies]
 tempfile = "3"
