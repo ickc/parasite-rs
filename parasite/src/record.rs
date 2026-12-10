@@ -26,6 +26,15 @@ pub struct Record {
     pub date: String,
     pub author: String,
     pub description: String,
+    /// Its subtitle, and the beginning of its first paragraph (what a
+    /// listing says of a page without a description).
+    #[serde(default)]
+    pub subtitle: String,
+    #[serde(default)]
+    pub excerpt: String,
+    /// The listings it shows (its `listing`, Quarto's).
+    #[serde(default)]
+    pub listings: Vec<crate::listing::Listing>,
     /// Its preview (`image`), as written: a file it names (`files`).
     pub image: String,
     pub tags: Vec<String>,
@@ -123,6 +132,9 @@ pub(crate) fn record(path: &str, doc: &Document) -> Record {
         date: field("date"),
         author: list("author").join(", "),
         description: field("description"),
+        subtitle: field("subtitle"),
+        excerpt: crate::listing::excerpt(&doc.blocks, 175),
+        listings: crate::listing::listings(doc.meta.get("listing")),
         image: field("image"),
         tags: list("tags"),
         formats,

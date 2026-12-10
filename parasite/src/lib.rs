@@ -24,6 +24,7 @@ pub mod engine;
 mod files;
 mod graph;
 mod lang;
+mod listing;
 mod media;
 mod nav;
 mod notebook;
@@ -47,6 +48,7 @@ use config::{Collection, Config};
 use derive::{Derived, derive, segment, year, years};
 pub use engine::{Document, Engine, Filter, Libpandoc, Program, Reader, Trust, Writer, may_run, programs};
 use files::{confined, copy_file, io, output_dir, walk, write_file};
+pub use listing::Listing;
 pub use record::Record;
 use record::{collection, flag, is_dir, local_page, out_file, out_of, page_dir, place, record, relative};
 
@@ -664,10 +666,11 @@ impl Site {
             .filter(|s| !s.1.record.draft)
             .map(|(p, s)| (p.as_str(), (s.record.url.as_str(), title(&s.record))))
             .collect();
-        let mut nav = nav::Nav::new(&self.config.nav, &self.config.sidebar, &pages);
+        let (side, sides) = (&self.config.sidebar, &self.config.sidebars);
+        let mut nav = nav::Nav::new(&self.config.nav, side, sides, &pages);
         let mut navs = BTreeMap::new();
         for (l, t) in self.config.translations.iter().filter(|t| !t.1.nav.is_empty()) {
-            let n = nav::Nav::new(&t.nav, &self.config.sidebar, &pages);
+            let n = nav::Nav::new(&t.nav, side, sides, &pages);
             nav.key = key(&[&nav.key, &n.key]);
             navs.insert(l.clone(), n);
         }
@@ -942,6 +945,26 @@ impl Site {
                 k.push(l.as_bytes());
                 k.push(sources.get(l).map_or(&b""[..], |t| t.record.url.as_bytes()));
             }
+            // the pages its listings show, by what they show of each
+            let listed = self.listed(p, &s.record);
+            let listed: Vec<String> = (listed.iter().flatten())
+                .map(|r| {
+                    format!(
+                        "{:?}",
+                        (
+                            &r.url,
+                            &r.title,
+                            &r.heading,
+                            &r.subtitle,
+                            &r.date,
+                            &r.author,
+                            &r.description,
+                            &r.excerpt
+                        )
+                    )
+                })
+                .collect();
+            k.extend(listed.iter().map(String::as_bytes));
             for (name, profile) in &outputs {
                 let out = out_of(&s.record.url, &profile.file);
                 let k = key(&[key(&k).as_bytes(), name.as_bytes()]);
@@ -1473,6 +1496,12 @@ impl Site {
             }
         }
         panir::VisitMut::visit_pandoc(&mut Links(self, path, record), &mut doc);
+        // its listings, in their divs or after its content (its `listing`
+        // is not the template's, which says a derived page is a listing)
+        doc.meta.remove("listing");
+        for (l, items) in record.listings.iter().zip(self.listed(path, record)) {
+            listing::place(&mut doc.blocks, &l.id, l.block(&record.url, &items));
+        }
         // a post's tags, linking to their pages
         if record.listed {
             let tag = |t: &String| {
@@ -1549,6 +1578,24 @@ impl Site {
         let dir = source.parent().map(Path::to_path_buf);
         let page = Page { toc, filters, dir };
         self.render(doc, &record.url, path, &years, profile, Some(page), lang, convert)
+    }
+
+    /// The pages each of a page's listings shows, in its order: those its
+    /// `contents` name, from the source `path`'s directory, but itself,
+    /// drafts and written versions. From the records (no read): O(N) a
+    /// listing, in memory.
+    fn listed(&self, path: &str, record: &Record) -> Vec<Vec<&Record>> {
+        let dir = path.rsplit_once('/').map_or("", |d| d.0);
+        let each = |l: &Listing| {
+            let mut items: Vec<&Record> = (self.index.sources.iter())
+                .filter(|(p, s)| *p != path && !s.record.draft && s.record.translation.is_empty())
+                .filter(|(p, _)| l.names(dir, p))
+                .map(|(_, s)| &s.record)
+                .collect();
+            l.sort(&mut items);
+            items
+        };
+        record.listings.iter().map(each).collect()
     }
 
     /// The years a page shows: its date's, else the site's.

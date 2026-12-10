@@ -24,6 +24,10 @@ pub struct Config {
     /// its previous and next.
     #[serde(default)]
     pub sidebar: Vec<NavItem>,
+    /// Sidebars each shown on the pages it names (Quarto's several, by
+    /// id): a page shows the first naming it, else `sidebar`.
+    #[serde(default)]
+    pub sidebars: Vec<Sidebar>,
     /// Directories copied to the output as they are: the site's directory
     /// → the output's (`""`: its root).
     #[serde(default)]
@@ -345,6 +349,14 @@ pub struct Collection {
     /// Files and directories left out, from `dir` (no globs).
     #[serde(default)]
     pub exclude: Vec<String>,
+}
+
+/// A sidebar shown on the pages it names.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct Sidebar {
+    /// Its entries, as `sidebar`'s.
+    pub contents: Vec<NavItem>,
 }
 
 /// A link of the navigation bar or the sidebar, or a menu (a section) of

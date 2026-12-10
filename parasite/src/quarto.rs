@@ -125,7 +125,8 @@ pub(crate) fn shift(doc: &mut Document, by: i64) {
 
 /// Before the include step: a paragraph that is Quarto's `{{< include
 /// FILE >}}` made a div including FILE (panclude's, which reads it as a
-/// document by its extension); and each `include` of a div or a code block
+/// document by its extension), a code block that is one a code block
+/// including FILE's text (site-10's source pages); and each `include` of a div or a code block
 /// made absolute, from `dir`, the source's directory (the step reads a
 /// relative path from the working directory: the input is given), as
 /// written kept in [`INCLUDED`].
@@ -153,6 +154,14 @@ pub(crate) fn includes(doc: &mut Document, dir: &Path) {
                     attr,
                     content: vec![],
                 }));
+            }
+            if let Block::CodeBlock(c) = x
+                && let Some(file) = (c.text.trim().strip_prefix("{{< include "))
+                    .and_then(|r| r.strip_suffix(">}}"))
+                    .map(str::trim)
+            {
+                c.attr.attributes.push(("include".into(), file.into()));
+                c.text = "".into();
             }
             let attr = match x {
                 Block::Div(d) => &mut d.attr,
