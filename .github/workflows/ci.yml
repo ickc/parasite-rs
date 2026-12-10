@@ -5,6 +5,12 @@
 # (LaTeX) skip that part themselves. The accessibility test
 # (scripts/a11y/run) is not run here: it needs podman, Playwright's image
 # and the network.
+#
+# Then the release (README, "Install"; DESIGN, "Distribution"): `package`
+# builds `para` with libpandoc beside it for each platform, on every run,
+# and builds the accessibility fixture with what it packed; `publish`, on
+# main only and once CI has passed, replaces the `continuous` release's
+# files with them.
 name: CI
 
 on:
@@ -16,9 +22,11 @@ on:
 permissions:
   contents: read
 
+# a pull request's older run is cancelled; main's run in order, so that the
+# release is the newest commit's
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   ci-local:
@@ -38,3 +46,164 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: scripts/ci-local
+
+  # para-PLATFORM.tar.gz: bin/para (a launcher pointing at libpandoc.wasm),
+  # libexec/para (the binary, default features, finding libpandoc by the
+  # relative rpath $ORIGIN/../lib), lib/ (libpandoc's shared library),
+  # share/libpandoc/libpandoc.wasm, share/doc/para/ (licences, notices,
+  # BUILDINFO); and its checksum, made here. No build cache: a release is
+  # built from the commit alone. Linux on Ubuntu 22.04, so that the binary
+  # needs glibc 2.35 at most.
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-22.04, platform: linux-64 }
+          - { os: macos-15, platform: osx-arm64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      PLATFORM: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc --version
+      - name: libpandoc
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/libpandoc/prefix"
+          cd "$RUNNER_TEMP/libpandoc"
+          files="libpandoc-$PLATFORM.tar.gz libpandoc.wasm libpandoc-wasm-THIRD-PARTY-NOTICES.txt"
+          gh release download continuous -R ickc/libpandoc -p SHA256SUMS $(printf -- '-p %s ' $files)
+          # each file fetched checked, none missing from SHA256SUMS
+          for f in $files; do grep -E "^[0-9a-f]{64}  $f\$" SHA256SUMS; done > fetched.sha256
+          test "$(wc -l < fetched.sha256)" -eq 3
+          if command -v sha256sum > /dev/null; then sha256sum -c fetched.sha256
+          else shasum -a 256 -c fetched.sha256; fi
+          tar -xzf "libpandoc-$PLATFORM.tar.gz" -C prefix
+      - name: Build
+        env:
+          LIBPANDOC_PREFIX: ${{ runner.temp }}/libpandoc/prefix
+          LIBPANDOC_WASM: ${{ runner.temp }}/libpandoc/libpandoc.wasm
+          # libpandoc found beside the binary, wherever the tree is unpacked
+          LIBPANDOC_RPATH: $ORIGIN/../lib
+          PARA_COMMIT: ${{ github.sha }}
+        run: cargo build --release --locked -p para
+      - name: Package
+        run: |
+          lp="$RUNNER_TEMP/libpandoc" pkg="$RUNNER_TEMP/pkg" out="$RUNNER_TEMP/out"
+          mkdir -p "$pkg/bin" "$pkg/libexec" "$pkg/share/libpandoc" "$pkg/share/doc/para" "$out"
+          cp target/release/para "$pkg/libexec/para"
+          cp -R "$lp/prefix/lib" "$pkg/lib"
+          rm -r "$pkg/lib/pkgconfig"
+          cp "$lp/libpandoc.wasm" "$pkg/share/libpandoc/"
+          # libpandoc.wasm's path is built in at compile time (libpandoc-rs);
+          # the launcher gives the one beside it instead
+          cat > "$pkg/bin/para" <<'EOF'
+          #!/bin/sh
+          # para, with the libpandoc.wasm unpacked beside it (the sandbox an
+          # untrusted site builds in), unless LIBPANDOC_WASM names another
+          root=$(dirname "$(dirname "$(readlink -f "$0")")")
+          LIBPANDOC_WASM=${LIBPANDOC_WASM:-$root/share/libpandoc/libpandoc.wasm}
+          export LIBPANDOC_WASM
+          exec "$root/libexec/para" "$@"
+          EOF
+          chmod 755 "$pkg/bin/para"
+          doc="$pkg/share/doc/para"
+          cp LICENSE README.md "$doc/"
+          cp "$lp/prefix/COPYING.md" "$doc/libpandoc-COPYING.md"
+          cp "$lp/prefix/THIRD-PARTY-NOTICES" "$doc/libpandoc-THIRD-PARTY-NOTICES"
+          cp "$lp/libpandoc-wasm-THIRD-PARTY-NOTICES.txt" "$doc/"
+          {
+            echo "para $("$pkg/libexec/para" --version | cut -d' ' -f2-) for $PLATFORM"
+            echo "source: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$GITHUB_SHA"
+            echo "built by: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "rustc: $(rustc --version)"
+            echo "libpandoc: ickc/libpandoc's continuous release, these files:"
+            cat "$lp/fetched.sha256"
+          } > "$doc/BUILDINFO"
+          cat "$doc/BUILDINFO"
+          tar -czf "$out/para-$PLATFORM.tar.gz" -C "$pkg" bin libexec lib share
+          cd "$out"
+          if command -v sha256sum > /dev/null; then sha256sum "para-$PLATFORM.tar.gz"
+          else shasum -a 256 "para-$PLATFORM.tar.gz"; fi > "para-$PLATFORM.tar.gz.sha256"
+          cat "para-$PLATFORM.tar.gz.sha256"
+          ls -l
+      # the tarball unpacked elsewhere, in an empty environment, with the
+      # libpandoc it was built against moved away: the fixture built
+      # untrusted (libpandoc.wasm) and trusted (libpandoc in process)
+      - name: Test the package
+        run: |
+          mv "$RUNNER_TEMP/libpandoc" "$RUNNER_TEMP/libpandoc-away"
+          t="$RUNNER_TEMP/try"
+          mkdir -p "$t/home" "$t/opt"
+          tar -xzf "$RUNNER_TEMP/out/para-$PLATFORM.tar.gz" -C "$t/opt"
+          para() { env -i HOME="$t/home" PATH=/usr/bin:/bin "$t/opt/bin/para" "$@"; }
+          para --version | tee /dev/stderr | grep -qF "$GITHUB_SHA"
+          para build scripts/a11y/site --sandbox -o "$t/untrusted"
+          para check scripts/a11y/site --sandbox -o "$t/untrusted"
+          para trust scripts/a11y/site
+          para build scripts/a11y/site -o "$t/trusted"
+          para check scripts/a11y/site -o "$t/trusted"
+          test -s "$t/untrusted/index.html" && test -s "$t/trusted/index.html"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: para-${{ matrix.platform }}
+          path: ${{ runner.temp }}/out/para-${{ matrix.platform }}.tar.gz*
+          if-no-files-found: error
+          retention-days: 7
+
+  # The `continuous` pre-release: replaced on every push to main once CI has
+  # passed, never from a pull request. The only job with write access, and it
+  # runs no code of the repository's (no checkout): the tarballs, their
+  # checksums made where they were built, a build provenance attestation.
+  publish:
+    needs: [ci-local, package]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    concurrency:
+      group: publish-continuous
+      cancel-in-progress: false
+    permissions:
+      contents: write # the release and its tag
+      id-token: write # the attestation's signing certificate (Sigstore)
+      attestations: write # the attestation, stored with the repository
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: para-*
+          merge-multiple: true
+      - name: Checksums
+        run: |
+          cat para-*.tar.gz.sha256 > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          test "$(wc -l < SHA256SUMS)" -eq 2
+      - name: Attest build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            para-*.tar.gz
+            SHA256SUMS
+      # SHA256SUMS last: while the files are being replaced, an install
+      # checked against it fails rather than passes. Then the tag moves to
+      # the commit built, so that scripts/install at `continuous` is its.
+      - name: Upload to the continuous release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          notes="para built from $GITHUB_SHA, replaced on every push to main. Install and verify: README.md, \"Install\"."
+          gh release view continuous > /dev/null 2>&1 ||
+            gh release create continuous --prerelease --title continuous --target "$GITHUB_SHA" --notes "$notes"
+          gh release upload continuous para-*.tar.gz --clobber
+          gh release upload continuous SHA256SUMS --clobber
+          gh api -X PATCH "repos/$GH_REPO/git/refs/tags/continuous" -f sha="$GITHUB_SHA" -F force=true > /dev/null
+          gh release edit continuous --notes "$notes"
