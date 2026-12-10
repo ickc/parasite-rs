@@ -186,8 +186,11 @@ Nodes, each a pure function with a key (a hash of its inputs) and a value:
   reader, the source's path and its bytes' hash; the reads' settings (the
   filters this build runs, a wasm or Lua filter by its bytes, a program by
   its name; citeproc's bibliography and style by their bytes;
-  `metadata-file`'s bytes; the include roots). The index records the
-  settings: when they differ, every source is read again. Included files
+  `metadata-file`'s bytes; the include roots; and every setting the read
+  consults, `[read]` and `[read.ipynb]` whole, `[media]` and `[files]`).
+  The index records the settings: when they differ, every source is read
+  again (`a_read_setting_changed_reads_every_page`), as a source whose
+  bytes did not change is not hashed again. Included files
   and folder metadata are a page's own inputs (their bytes in its key,
   their size and time in its cache entry).
 - **The site inputs:** those versions and mode, the config's bytes, and

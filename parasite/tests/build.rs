@@ -214,6 +214,61 @@ fn nothing_changed_runs_nothing() {
     );
 }
 
+/// Every setting the read consults is in the reads' settings: each field of
+/// `[read]` and `[read.ipynb]`, the files they name, and `[media]` and
+/// `[files]` (where the read finds the files a page names). A change to one
+/// reads every page again, with a warm cache, as an empty one would; the
+/// same config again reads nothing (DESIGN, "Keys").
+#[test]
+fn a_read_setting_changed_reads_every_page() {
+    let f = Fixture::new();
+    let site = f.site();
+    fs::write(site.join("a.md"), "# A.B\n").unwrap();
+    fs::write(site.join("q.wasm"), wat::parse_str(WASM_FILTER).unwrap()).unwrap();
+    fs::write(site.join("m.yml"), "who: one\n").unwrap();
+    fs::write(site.join("refs.json"), "[]\n").unwrap();
+    fs::write(
+        site.join("s.csl"),
+        r#"<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0"><info><title>S</title><id>s</id><updated>2000-01-01T00:00:00+00:00</updated></info><citation><layout><text variable="title"/></layout></citation></style>"#,
+    )
+    .unwrap();
+    fs::create_dir(site.join("m")).unwrap();
+    fs::create_dir(site.join("st")).unwrap();
+    let build = |field: &str| {
+        let config = format!("[site]\ntitle = \"T\"\n\n{field}\n");
+        fs::write(f.site().join("parasite.toml"), config).unwrap();
+        f.open(Trust::Untrusted).unwrap().build().unwrap()
+    };
+    build("");
+    assert!(f.out("a/index.html").contains(r#"id="a.b""#));
+    let fields = [
+        "[read]\nfrom = \"markdown+gfm_auto_identifiers\"",
+        "[read]\ndefault-image-extension = \"png\"",
+        "[read]\nfilters = [{ wasm = \"q.wasm\" }]",
+        "[read]\nbibliography = \"refs.json\"",
+        "[read]\nbibliography = \"refs.json\"\ncsl = \"s.csl\"",
+        "[read]\nmetadata-file = \"m.yml\"",
+        "[read]\ninclude-roots = []",
+        "[read.ipynb]\nfrom = \"ipynb\"",
+        "[read.ipynb]\noutput = \"all\"",
+        "[read.ipynb]\nkeep-inputs = true",
+        "[read.ipynb]\ndisplay = true",
+        "[media]\nm = \"m\"",
+        "[files]\nst = \"st\"",
+    ];
+    for field in fields {
+        assert_eq!(build(field).read, 3, "{field}");
+        assert_eq!(build(field).read, 0, "{field}, again");
+        if field.contains("gfm") {
+            assert!(f.out("a/index.html").contains(r#"id="ab""#), "{field}");
+        }
+    }
+    // a file a setting names, changed
+    build("[read]\nmetadata-file = \"m.yml\"");
+    fs::write(site.join("m.yml"), "who: two\n").unwrap();
+    assert_eq!(build("[read]\nmetadata-file = \"m.yml\"").read, 3);
+}
+
 /// Every file under `dir`, from it, sorted.
 fn files_under(dir: &Path) -> Vec<String> {
     let mut found = Vec::new();

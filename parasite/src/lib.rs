@@ -552,8 +552,12 @@ impl Site {
             .chain(profiles.values().flat_map(|p| &p.filters))
             .chain(named.values());
         let engine = Libpandoc::new(vec![root.clone(), theme.clone()], all)?;
-        // the reads' settings: the versions, the mode, the filters and
-        // citeproc's files
+        // the reads' settings: the versions, the mode, the files the
+        // settings name (filters, citeproc's, the metadata file), and every
+        // setting the read consults: `[read]` whole, and `[media]` and
+        // `[files]` (where it finds the files a page names). A source whose
+        // bytes did not change is not hashed again, so a setting missing
+        // here is a change no warm build sees.
         let mut settings = vec![
             env!("CARGO_PKG_VERSION").as_bytes().to_vec(),
             CACHE.as_bytes().to_vec(),
@@ -561,7 +565,8 @@ impl Site {
             format!("{trust:?}").into_bytes(),
         ];
         settings.extend(code);
-        settings.push(format!("{:?}", config.read.ipynb).into_bytes());
+        let consulted = (&config.read, &config.media, &config.files);
+        settings.push(format!("{consulted:?}").into_bytes());
         let settings = key(&settings);
         // the site inputs: the config, the MathJax macros, and every file
         // of the theme
