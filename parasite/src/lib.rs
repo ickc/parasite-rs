@@ -40,7 +40,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use panir::{Inline, MetaValue};
+use panir::{Block, Inline, MetaValue};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -280,6 +280,9 @@ pub struct Site {
     profiles: BTreeMap<String, Profile>,
     /// The filters pages may name (`filters`), those this build runs.
     named: BTreeMap<String, Filter>,
+    /// The pandoc templates that show listings, by the `template` they
+    /// name (`[listing-templates]`), those this build reads.
+    listing_templates: BTreeMap<String, PathBuf>,
     /// What opening left out, and why: the first warnings of each build.
     left_out: Vec<String>,
     /// Directories in the site that hold no sources (the output, the theme).
@@ -520,6 +523,21 @@ impl Site {
             inputs.push(f.into_bytes());
             inputs.push(fs::read(&path).map_err(io(&path))?);
         }
+        // the listings' templates, the site's code: read inside the site
+        // when untrusted (pandoc then reads them, and the partials they
+        // name, in its sandbox, as the site's theme); site inputs, as the
+        // theme's files are
+        let mut listing_templates = BTreeMap::new();
+        for (name, t) in &config.listing_templates {
+            match confined(&root, &root.join(t), trust) {
+                Ok(real) => {
+                    inputs.push(name.clone().into_bytes());
+                    inputs.push(fs::read(&real).map_err(io(&real))?);
+                    listing_templates.insert(name.clone(), real);
+                }
+                Err(e) => left_out.push(format!("listing-templates.\"{name}\": {e}: its listings are lists")),
+            }
+        }
         let inputs = key(&inputs);
 
         let index = fs::read(cache.join("index.json"))
@@ -540,6 +558,7 @@ impl Site {
             references: BTreeMap::new(),
             profiles,
             named,
+            listing_templates,
             left_out,
             builtin,
             config,
@@ -927,6 +946,18 @@ impl Site {
             };
             self.warnings.push(format!("{n} pages {what} `{f}`: {why}"));
         }
+        // listings naming a template the site does not give
+        let mut lists: BTreeMap<String, usize> = BTreeMap::new();
+        for s in self.index.sources.values() {
+            let named = s.record.listings.iter().map(|l| &l.template);
+            for t in named.filter(|t| !t.is_empty() && !self.listing_templates.contains_key(*t)) {
+                *lists.entry(t.clone()).or_default() += 1;
+            }
+        }
+        for (t, n) in lists {
+            let why = "not in [listing-templates]: shown as a list";
+            self.warnings.push(format!("{n} listings name the template `{t}`: {why}"));
+        }
 
         // render, copy and write nodes: each page and the files it names,
         // the derived ones, the static files
@@ -1238,6 +1269,22 @@ impl Site {
         for b in self.bibliographies(path, &doc.meta)? {
             includes.push(stat(&b.to_string_lossy()));
         }
+        // the items of the YAML files its listings name, read with it (as
+        // every read), the files as included files
+        let mut listings = listing::listings(doc.meta.get("listing"));
+        for l in &mut listings {
+            let files: Vec<String> = l.yaml().map(String::from).collect();
+            for f in files {
+                let at = match f.strip_prefix('/') {
+                    Some(f) => self.root.join(f),
+                    None => self.root.join(path).with_file_name(&f),
+                };
+                let real = confined(&self.root, &at, self.trust)?;
+                let text = fs::read_to_string(&real).map_err(io(&real))?;
+                includes.push(stat(&real.to_string_lossy()));
+                l.items.extend(self.yaml_items(&text)?);
+            }
+        }
         let read = read_key(&format, &includes);
         // the files it puts beside its page: kept with its document
         let dir = self.own_dir(&read);
@@ -1312,6 +1359,7 @@ impl Site {
         // (where the page is: its URL is set again each build, from the
         // records; a file named from there is found from where it is now)
         let mut record = record(path, &doc);
+        record.listings = listings;
         let stems = |p: &str| self.stem_html(p);
         place(&mut record, path, self.collection(path), stems);
         let page = page_dir(&record.url).to_string();
@@ -1329,6 +1377,69 @@ impl Site {
             },
             Some(doc),
         ))
+    }
+
+    /// The items of a listing's YAML file (Quarto's: a list of maps, or a
+    /// map), read by pandoc as front matter is.
+    fn yaml_items(&self, text: &str) -> Result<Vec<MetaValue>> {
+        let lines: Vec<String> = text.lines().map(|l| format!("  {l}")).collect();
+        let text = format!("---\nitems:\n{}\n---\n", lines.join("\n"));
+        let doc = (self.engine).read(text.as_bytes(), &Reader::plain(FROM), self.trust)?;
+        Ok(match doc.meta.get("items") {
+            Some(MetaValue::MetaList(l)) => l.iter().filter(|i| matches!(i, MetaValue::MetaMap(_))).cloned().collect(),
+            Some(m @ MetaValue::MetaMap(_)) => vec![m.clone()],
+            _ => vec![],
+        })
+    }
+
+    /// A listing shown by its template (HTML), given its `items`: its
+    /// pages' front matter (as text, `path` their URL from `from`, the
+    /// title and description a list shows when they have none) and its
+    /// YAML files' items, in its order. Raw HTML in its div.
+    fn template_listing(&self, l: &Listing, template: &Path, from: &str, pages: &[&Record]) -> Result<Block> {
+        let page = |r: &&Record| {
+            let mut m = r.meta.clone();
+            m.insert("path".into(), meta(&relative(from, &r.url)));
+            for f in ["title", "description"] {
+                if !m.contains_key(f) {
+                    m.insert(f.into(), meta(&listing::value(r, f)));
+                }
+            }
+            MetaValue::MetaMap(m.into_iter().map(|(k, v)| (k.into(), v)).collect())
+        };
+        let mut items: Vec<MetaValue> = pages.iter().map(page).chain(l.items.iter().cloned()).collect();
+        l.sort_items(&mut items);
+        let mut doc = Document::default();
+        doc.meta.insert("items".into(), MetaValue::MetaList(items));
+        let writer = Writer {
+            format: "html5".into(),
+            template: Some(template.into()),
+            variables: BTreeMap::from([("pagetitle".into(), "listing".into())]),
+            page_filters: vec![],
+            filters: vec![],
+            toc: None,
+            bibliography: vec![],
+            csl: None,
+            email_obfuscation: Default::default(),
+            number_sections: false,
+            top_level_division: None,
+            slide_level: None,
+            dir: None,
+            post: None,
+        };
+        let html = self.engine.write(&doc, &writer, self.trust)?;
+        let html = String::from_utf8(html).map_err(|e| Error(e.to_string()))?;
+        Ok(Block::Div(Box::new(panir::Div {
+            attr: panir::Attr {
+                identifier: l.id.as_str().into(),
+                classes: vec!["listing".into()],
+                ..Default::default()
+            },
+            content: vec![Block::RawBlock(Box::new(panir::RawBlock {
+                format: "html".into(),
+                text: html.into(),
+            }))],
+        })))
     }
 
     /// The source `path`'s own `bibliography` (Quarto's: a file or a list,
@@ -1577,7 +1688,10 @@ impl Site {
         // is not the template's, which says a derived page is a listing)
         doc.meta.remove("listing");
         for (l, items) in record.listings.iter().zip(self.listed(path, record)) {
-            let block = l.block(&from, &items, self.config.site.date_format.as_deref());
+            let block = match self.listing_templates.get(&l.template) {
+                Some(t) if !l.template.is_empty() => self.template_listing(l, t, &from, &items)?,
+                _ => l.block(&from, &items, self.config.site.date_format.as_deref()),
+            };
             listing::place(&mut doc.blocks, &l.id, block);
         }
         // a post's tags, linking to their pages

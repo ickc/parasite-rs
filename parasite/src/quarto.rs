@@ -117,6 +117,74 @@ pub(crate) fn render(doc: &mut Document) {
         }
     }
     M.visit_pandoc(doc);
+    equations(doc);
+}
+
+/// Quarto's cross-references to equations: a display equation followed by
+/// `{#eq-x}` is numbered in order (`\tag{n}`, in a span of that id), and
+/// `@eq-x` is a link to it, "Equation n" (site-15's note).
+/// Other kinds of reference are not built (DESIGN, "Later").
+fn equations(doc: &mut Document) {
+    struct Label(Vec<String>);
+    impl VisitMut for Label {
+        fn visit_block(&mut self, x: &mut Block) {
+            if let Block::Para(inlines) | Block::Plain(inlines) = x {
+                let mut i = 0;
+                while i < inlines.len() {
+                    let id = match (inlines.get(i), inlines.get(i + 1), inlines.get(i + 2)) {
+                        (Some(Inline::Math(m)), Some(Inline::Space), Some(Inline::Str(s)))
+                            if matches!(m.math_type, panir::MathType::DisplayMath) =>
+                        {
+                            s.strip_prefix("{#eq-").and_then(|s| s.strip_suffix('}'))
+                        }
+                        _ => None,
+                    };
+                    if let Some(id) = id.map(|id| format!("eq-{id}")) {
+                        self.0.push(id.clone());
+                        let Inline::Math(mut m) = inlines.remove(i) else { unreachable!() };
+                        inlines.drain(i..i + 2);
+                        m.text = format!("{} \\tag{{{}}}", m.text, self.0.len()).into();
+                        let span = panir::Span {
+                            attr: Attr {
+                                identifier: id.into(),
+                                ..Attr::default()
+                            },
+                            content: vec![Inline::Math(m)],
+                        };
+                        inlines.insert(i, Inline::Span(Box::new(span)));
+                    }
+                    i += 1;
+                }
+            }
+            panir::walk_block(self, x);
+        }
+    }
+    struct Refer<'a>(&'a [String]);
+    impl VisitMut for Refer<'_> {
+        fn visit_inline(&mut self, x: &mut Inline) {
+            if let Inline::Cite(c) = x
+                && let [one] = &c.citations[..]
+                && let Some(n) = self.0.iter().position(|id| *id == one.id.as_str())
+            {
+                let link = panir::Link {
+                    attr: Attr::default(),
+                    content: vec![Inline::Str(format!("Equation\u{a0}{}", n + 1).into())],
+                    target: panir::Target {
+                        url: format!("#{}", one.id).into(),
+                        title: "".into(),
+                    },
+                };
+                *x = Inline::Link(Box::new(link));
+                return;
+            }
+            panir::walk_inline(self, x);
+        }
+    }
+    let mut labels = Label(vec![]);
+    labels.visit_pandoc(doc);
+    if !labels.0.is_empty() {
+        Refer(&labels.0).visit_pandoc(doc);
+    }
 }
 
 /// pandoc's `--shift-heading-level-by`, by `by`: a heading shifted to
@@ -361,6 +429,22 @@ pub(crate) fn included(doc: &mut Document, dir: &Path, root: &Path) -> Vec<Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn equation_references() {
+        let mut doc: Document = panir::from_str(
+            r#"{"pandoc-api-version":[1,23,1],"meta":{},"blocks":[
+            {"t":"Para","c":[{"t":"Math","c":[{"t":"DisplayMath"},"x"]},{"t":"Space"},{"t":"Str","c":"{#eq-a}"}]},
+            {"t":"Para","c":[{"t":"Cite","c":[[{"citationId":"eq-a","citationPrefix":[],"citationSuffix":[],"citationMode":{"t":"AuthorInText"},"citationNoteNum":1,"citationHash":0}],[{"t":"Str","c":"@eq-a"}]]},
+            {"t":"Space"},{"t":"Cite","c":[[{"citationId":"knuth","citationPrefix":[],"citationSuffix":[],"citationMode":{"t":"AuthorInText"},"citationNoteNum":2,"citationHash":0}],[{"t":"Str","c":"@knuth"}]]}]}]}"#,
+        )
+        .unwrap();
+        equations(&mut doc);
+        let html = panir::to_string(&doc);
+        assert!(html.contains(r#"{"t":"Span","c":[["eq-a",[],[]],[{"t":"Math","c":[{"t":"DisplayMath"},"x \\tag{1}"]}]]}"#), "{html}");
+        assert!(html.contains("\"#eq-a\"") && html.contains("Equation\u{a0}1"), "{html}");
+        assert!(html.contains("\"citationId\":\"knuth\""), "{html}");
+    }
 
     #[test]
     fn spellings() {

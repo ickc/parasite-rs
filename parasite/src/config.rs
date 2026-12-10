@@ -63,6 +63,12 @@ pub struct Config {
     /// the order it names them (DESIGN, "Filters").
     #[serde(default)]
     pub filters: BTreeMap<String, Filter>,
+    /// The pandoc templates (HTML) that show a listing naming a `template`
+    /// (Quarto's EJS file, as its page writes it), from the site's root
+    /// (outside it, trusted only): given the listing's `items`, each a map
+    /// of a page's front matter and its `path` (DESIGN, "Listings").
+    #[serde(default)]
+    pub listing_templates: BTreeMap<String, PathBuf>,
 }
 
 /// The repository a site's pages are from: links to each page's source

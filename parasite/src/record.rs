@@ -38,6 +38,10 @@ pub struct Record {
     /// The listings it shows (its `listing`, Quarto's).
     #[serde(default)]
     pub listings: Vec<crate::listing::Listing>,
+    /// Its front matter's values that are text or lists of text (no
+    /// maps), as written: what a listing's template shows of it.
+    #[serde(default)]
+    pub meta: BTreeMap<String, MetaValue>,
     /// Its `output-file` (Quarto's): its file's name in its directory,
     /// instead of its source's (an extension is dropped: the profile's).
     #[serde(default)]
@@ -151,6 +155,14 @@ pub(crate) fn record(path: &str, doc: &Document) -> Record {
     crate::profile::for_profile(&mut shown, formats.first().map_or(crate::HTML, |f| f.as_str()));
     let mut seen = Links(path, BTreeSet::new(), Vec::new(), BTreeSet::new());
     panir::Visit::visit_pandoc(&mut seen, &shown);
+    let text = |v: &MetaValue| !matches!(v, MetaValue::MetaMap(_) | MetaValue::MetaList(_));
+    let meta = (doc.meta.iter())
+        .filter(|(k, v)| match v {
+            MetaValue::MetaList(l) => l.iter().all(text),
+            v => text(v) && k.as_str() != "para-input-file",
+        })
+        .map(|(k, v)| (k.to_string(), v.clone()))
+        .collect();
     Record {
         title: field("title"),
         heading: (doc.blocks.iter())
@@ -165,6 +177,7 @@ pub(crate) fn record(path: &str, doc: &Document) -> Record {
         subtitle: field("subtitle"),
         excerpt: crate::listing::excerpt(&doc.blocks, 175),
         listings: crate::listing::listings(doc.meta.get("listing")),
+        meta,
         output_file: field("output-file"),
         output_files,
         aliases: list("aliases"),
