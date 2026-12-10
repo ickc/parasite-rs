@@ -504,6 +504,7 @@ fn notebooks_media_and_drafts() {
         "nbformat": 4, "nbformat_minor": 5, "metadata": {},
         "cells": [
             {"cell_type": "raw", "metadata": {}, "source": "---\ntitle: Notebook\ndate: 2000-04-01\n---"},
+            {"cell_type": "markdown", "metadata": {}, "source": "A \"quoted\" word.[^n]\n\n[^n]: The cell's note."},
             {"cell_type": "code", "execution_count": 1, "metadata": {}, "source": "print(1)", "outputs": [
                 {"output_type": "execute_result", "execution_count": 1, "metadata": {},
                  "data": {"text/html": "<table><tr><td>cellvalue</td></tr></table>", "text/plain": "x"}},
@@ -551,6 +552,12 @@ fn notebooks_media_and_drafts() {
     assert!(nb.contains("<title>Notebook | A blog</title>"), "{nb}");
     assert!(
         nb.contains("<td>cellvalue</td>") && !nb.contains("print(1)"),
+        "{nb}"
+    );
+    // its Markdown cells read with `smart` and `footnotes` by default
+    assert!(nb.contains("A “quoted” word."), "{nb}");
+    assert!(
+        nb.contains(r##"href="#fn1""##) && nb.contains("The cell’s note."),
         "{nb}"
     );
     let img = fs::read_dir(out.join("c/nb")).unwrap().filter_map(|e| {

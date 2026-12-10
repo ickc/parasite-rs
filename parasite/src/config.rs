@@ -187,7 +187,8 @@ pub struct Read {
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Ipynb {
-    /// pandoc's reader, with extensions (default `ipynb`).
+    /// pandoc's reader, with extensions (default `ipynb+smart+footnotes`:
+    /// the Markdown cells read with the two pandoc's Markdown has on).
     pub from: Option<String>,
     /// pandoc's `--ipynb-output` (`all`, `none`; default `best`).
     pub output: Option<String>,

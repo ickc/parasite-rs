@@ -670,7 +670,10 @@ shows the PDF, one warning counting the pages. A link to a source
 ### Notebooks
 
 Read by pandoc's ipynb reader as stored: nothing in them runs.
-`[read.ipynb]` has `from` (the reader with extensions), `output`
+`[read.ipynb]` has `from` (the reader with extensions; default
+`ipynb+smart+footnotes`, as pandoc's `ipynb` reader has off the two
+extensions its Markdown has on: curly quotes, and footnotes, defined in
+the cell that cites them, as the reader reads each cell alone), `output`
 (`--ipynb-output`), `keep-inputs` and `display`. Built in, after the read's
 filters: jupytext's front matter (a first raw cell) is the metadata, over
 the reader's (`metadata-file`'s keys reach a notebook); a

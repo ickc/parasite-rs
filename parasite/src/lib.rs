@@ -175,6 +175,10 @@ const CACHE: &str = "m3i";
 const FOLDER: &str = "_metadata.yml";
 /// The reader of every source but notebooks.
 const FROM: &str = "markdown";
+/// The reader of notebooks: pandoc's, its Markdown cells with the two
+/// extensions pandoc's Markdown has on and its `ipynb` reader off (curly
+/// quotes, footnotes within a cell).
+const IPYNB: &str = "ipynb+smart+footnotes";
 /// A profile's file that is the page itself (`a/b.md` at `a/b.html`).
 const STEM_HTML: &str = "{stem}.html";
 /// A profile's file beside it, named after it (`{stem}.pdf`: `a/b.pdf`;
@@ -764,7 +768,7 @@ impl Site {
     fn reader_of(&self, path: &str) -> Reader {
         let mut reader = self.reader.clone();
         if path.ends_with(".ipynb") {
-            reader.format = self.config.read.ipynb.from.clone().unwrap_or("ipynb".into());
+            reader.format = self.config.read.ipynb.from.clone().unwrap_or(IPYNB.into());
         }
         let dir = self.root.join(path).parent().map(Path::to_path_buf);
         if let Some(roots) = &self.includes {
