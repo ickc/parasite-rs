@@ -14,8 +14,9 @@
 # font.kolen.dev (delete it to fetch them again). The check runs with no
 # network, in one `podman run --rm`: nothing is left running; the pages
 # are served to the browser over localhost inside it (axe.cjs), so that
-# the `para` theme's sidebar, a file each page fetches, is fetched, opened
-# and checked.
+# the `para` theme's sidebar and its menu of the bar a directory fills,
+# files each page fetches, are fetched, opened and checked, and the
+# sidebar's state, remembered for the visit, is tested.
 # libpandoc as scripts/ci-local finds it (run that once first).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -36,8 +37,9 @@ for theme in para bootblog4; do
         --sandbox --config "$OUT/$theme.toml" -o "$OUT/$theme"
     pages+=("/t/a11y/$theme/index.html" "/t/a11y/$theme/home/index.html" "/t/a11y/$theme/more/other/index.html" "/t/a11y/$theme/first/index.html" "/t/a11y/$theme/output/index.html")
 done
-# the sidebar's own file, as a reader without script is sent to it
-pages+=("/t/a11y/para/assets/sidebar.html")
+# the sidebar's own file and a fetched menu's, as a reader without script
+# is sent to them
+pages+=("/t/a11y/para/assets/sidebar.html" "/t/a11y/para/assets/menu-1.html")
 for page in "$@"; do
     case "$page" in
         target/*) pages+=("/t/${page#target/}") ;;

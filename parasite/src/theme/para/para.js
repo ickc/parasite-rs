@@ -1,6 +1,8 @@
 // para.site's `para` theme: the colour mode, copy buttons on code, the
-// folds (menus, the contents) and the sidebar, fetched. Loaded in the head, so the mode
-// is set before the page is drawn; the rest waits for the document.
+// folds (menus, the contents), and the sidebar and the bar's menus that a
+// directory fills, fetched. Loaded in the head, so the mode and the
+// sidebar's remembered state are set before the page is drawn; the rest
+// waits for the document.
 (function () {
   "use strict";
   var root = document.documentElement;
@@ -9,6 +11,25 @@
     var saved = localStorage.getItem(KEY);
     if (saved === "light" || saved === "dark") root.dataset.theme = saved;
   } catch (e) {}
+
+  // the sidebar, opened by the reader, is open on the next page of the
+  // visit: opened as soon as it is parsed (or, if the parser gave no
+  // moment between, when the document is), its link hidden until its list
+  // is in place (para.css); without storage it starts closed
+  var SIDE = "para-side";
+  var sideOpen = false;
+  try { sideOpen = sessionStorage.getItem(SIDE) === "open"; } catch (e) {}
+  if (sideOpen && window.MutationObserver) {
+    root.dataset.side = "open";
+    var openSide = function (last) {
+      var d = document.querySelector("details.side");
+      if (d) d.open = true;
+      if (d || last) watch.disconnect();
+    };
+    var watch = new MutationObserver(function () { openSide(false); });
+    watch.observe(root, { childList: true, subtree: true });
+    document.addEventListener("DOMContentLoaded", function () { openSide(true); });
+  }
 
   function dark() {
     if (root.dataset.theme) return root.dataset.theme === "dark";
@@ -106,52 +127,66 @@
       document.querySelectorAll("details.toc").forEach(function (d) { d.open = false; });
     }
 
-    // the sidebar: a file of its own, the same for every page showing it,
-    // fetched now and put in place of its link; its links made from here,
-    // this page's marked current. Without script, or if the fetch fails
-    // (a page opened from a file), the link to it stays.
-    var side = document.querySelector("details.side[data-src]");
-    if (side && window.fetch) {
-      var src = new URL(side.dataset.src, location.href);
-      var bare = function (u) { return u.split(/[?#]/)[0].replace(/\/index\.html$/, "/").replace(/\.html$/, ""); };
-      var here = bare(location.href);
+    // the sidebar, and a menu of the bar that a directory fills: a file
+    // of its own, the same for every page showing it, fetched now and its
+    // list put in place of the fold's link (the fold's last element: the
+    // file's first of its kind, its `nav` for the sidebar, its list for a
+    // menu); its links made from here, this page's marked current.
+    // Without script, or if the fetch fails (a page opened from a file),
+    // the link to it stays.
+    var bare = function (u) { return u.split(/[?#]/)[0].replace(/\/index\.html$/, "/").replace(/\.html$/, ""); };
+    var here = bare(location.href);
+    var shown = function () { delete root.dataset.side; };
+    document.querySelectorAll("details[data-src]").forEach(function (fold) {
+      var src = new URL(fold.dataset.src, location.href);
+      var old = fold.lastElementChild;
+      if (!window.fetch || !old) return shown();
       fetch(src).then(function (r) {
         if (!r.ok) throw new Error(r.status);
         return r.text();
       }).then(function (text) {
-        var nav = new DOMParser().parseFromString(text, "text/html").querySelector("main nav");
-        var old = side.querySelector("nav");
-        if (!nav || !old) return;
-        nav.querySelectorAll("a[href]").forEach(function (a) {
+        var list = new DOMParser().parseFromString(text, "text/html").querySelector("main " + old.localName);
+        if (!list) return;
+        list.querySelectorAll("a[href]").forEach(function (a) {
           var url = new URL(a.getAttribute("href"), src);
           a.href = url.href;
           if (!url.hash && bare(url.href) === here) a.setAttribute("aria-current", "page");
         });
         // the reader on its link keeps the focus, on its page's entry
         var focused = old.contains(document.activeElement);
-        old.replaceWith(document.importNode(nav, true));
+        var fresh = document.importNode(list, true);
+        old.replaceWith(fresh);
         // its maths (site-03's titles), by the page's MathJax if any
         var mj = window.MathJax;
         if (mj && mj.startup && mj.startup.promise) {
-          mj.startup.promise.then(function () { return mj.typesetPromise([side]); }).catch(function () {});
+          mj.startup.promise.then(function () { return mj.typesetPromise([fold]); }).catch(function () {});
         }
         if (focused) {
-          var to = side.querySelector("[aria-current]") || side.querySelector("nav a");
+          var to = fresh.querySelector("[aria-current]") || fresh.querySelector("a");
           if (to) to.focus();
         }
-      }).catch(function () {});
+      }).catch(function () {}).then(function () { if (fold.classList.contains("side")) shown(); });
+    });
+
+    // the sidebar's state, remembered for the visit
+    var side = document.querySelector("details.side");
+    if (side) {
+      side.addEventListener("toggle", function () {
+        try { sessionStorage.setItem(SIDE, side.open ? "open" : "closed"); } catch (e) {}
+      });
     }
 
-    // a menu of the bar closes on a click elsewhere and on Escape
-    var menus = document.querySelectorAll(".bar details");
+    // a menu of the bar (and one in it) closes on a click elsewhere and
+    // on Escape
+    var menus = function () { return document.querySelectorAll(".bar details"); };
     document.addEventListener("click", function (e) {
-      menus.forEach(function (d) { if (!d.contains(e.target)) d.open = false; });
+      menus().forEach(function (d) { if (!d.contains(e.target)) d.open = false; });
     });
     document.addEventListener("keydown", function (e) {
       if (e.key !== "Escape") return;
-      menus.forEach(function (d) {
-        if (d.open) { d.open = false; d.querySelector("summary").focus(); }
-      });
+      var open = Array.prototype.filter.call(menus(), function (d) { return d.open; });
+      open.forEach(function (d) { d.open = false; });
+      if (open.length) open[0].querySelector("summary").focus();
     });
   });
 })();

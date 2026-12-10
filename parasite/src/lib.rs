@@ -754,10 +754,19 @@ impl Site {
             .collect();
         let (side, sides) = (&self.config.sidebar, &self.config.sidebars);
         let near = self.config.site.page_navigation;
-        let mut nav = nav::Nav::new(&self.config.nav, side, sides, near, &pages);
+        // a theme that fetches a file (`para`): the bar's menus that a
+        // directory fills are files too, a language's named by its tag
+        let fetch = |l: &str| {
+            self.sidebar_template
+                .is_some()
+                .then(|| format!("assets/menu-{l}"))
+        };
+        let main = fetch("");
+        let mut nav = nav::Nav::new(&self.config.nav, side, sides, near, main.as_deref(), &pages);
         let mut navs = BTreeMap::new();
         for (l, t) in self.config.translations.iter().filter(|t| !t.1.nav.is_empty()) {
-            let n = nav::Nav::new(&t.nav, side, sides, near, &pages);
+            let prefix = fetch(&format!("{l}-"));
+            let n = nav::Nav::new(&t.nav, side, sides, near, prefix.as_deref(), &pages);
             nav.key = key(&[&nav.key, &n.key]);
             navs.insert(l.clone(), n);
         }
@@ -1128,16 +1137,25 @@ impl Site {
             };
             jobs.push((out_file(&url, "index.html"), k, Job::Derived(url, d)));
         }
-        // each sidebar, a file its pages fetch: keyed by its entries, so
-        // a page added to one writes it and not every page showing it
+        // each sidebar and each menu of a bar that a directory fills, a
+        // file its pages fetch: keyed by its entries, so a page added to
+        // one writes it and not every page showing it
         if let Some(template) = &self.sidebar_template {
-            for (out, items) in self.nav.sidebars() {
+            let menus = self.navs.values().flat_map(|n| n.menus());
+            for (out, title, items) in self
+                .nav
+                .sidebars()
+                .into_iter()
+                .chain(self.nav.menus())
+                .chain(menus)
+            {
                 let k = key(&[
                     self.inputs.as_bytes(),
                     out.as_bytes(),
+                    title.as_bytes(),
                     format!("{items:?}").as_bytes(),
                 ]);
-                jobs.push((out, k, Job::Sidebar(template, items)));
+                jobs.push((out, k, Job::Sidebar(template, title, items)));
             }
         }
         if !self.config.mathjax.is_empty() {
@@ -1207,7 +1225,7 @@ impl Site {
                         self.render(doc.clone(), url, url, &self.years, html, None, lang, None)
                     }
                     Job::Derived(_, Derived::Bytes(b)) => Ok(b.clone()),
-                    Job::Sidebar(template, items) => self.sidebar(template, items),
+                    Job::Sidebar(template, title, items) => self.sidebar(template, title, items),
                     Job::Copy(src) => {
                         let copied = self
                             .below_output(out)
@@ -1520,19 +1538,21 @@ impl Site {
         })))
     }
 
-    /// A sidebar's file (`assets/sidebar.html`): its entries by the
-    /// theme's `sidebar.html`, a small page of its own that the pages
-    /// showing the sidebar fetch, and link to for a reader without script.
-    fn sidebar(&self, template: &Path, items: &MetaValue) -> Result<Vec<u8>> {
+    /// A sidebar's file (`assets/sidebar.html`), or a fetched menu's
+    /// (`assets/menu-N.html`), called `title`: its entries by the theme's
+    /// `sidebar.html`, a small page of its own that the pages showing it
+    /// fetch, and link to for a reader without script.
+    fn sidebar(&self, template: &Path, title: &str, items: &MetaValue) -> Result<Vec<u8>> {
         let site = &self.config.site;
         let mut doc = Document::default();
         doc.meta.insert("sidebar".into(), items.clone());
+        doc.meta.insert("pagetitle".into(), meta(title));
         doc.meta.insert("site-title".into(), meta(&site.title));
         doc.meta.insert("lang".into(), meta(&site.lang));
         let writer = Writer {
             format: "html5".into(),
             template: Some(template.into()),
-            variables: BTreeMap::from([("pagetitle".into(), "Pages".into())]),
+            variables: BTreeMap::new(),
             page_filters: vec![],
             filters: vec![],
             toc: None,
@@ -2285,7 +2305,7 @@ enum Job<'a> {
     /// A derived output, at its URL.
     Derived(String, Derived),
     /// A sidebar's file, by the theme's template, from its entries.
-    Sidebar(&'a Path, MetaValue),
+    Sidebar(&'a Path, String, MetaValue),
     /// A static file, from there.
     Copy(PathBuf),
 }

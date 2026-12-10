@@ -1141,6 +1141,100 @@ fn a_sidebar_is_a_file_of_its_own() {
     }
 }
 
+/// A menu of the bar that a directory fills (an `auto` entry) is a file of
+/// its own, as a sidebar is (site-10's four): a page carries its label
+/// and a link to the file; a menu written out by hand stays in the page. A
+/// page added under that directory costs itself and the files (the menu's,
+/// and here the sidebar's of the same directory), with `page-navigation`
+/// its previous and next too, in a site of 10 and of 1,000 pages.
+#[test]
+fn a_bar_menu_a_directory_fills_is_a_file_of_its_own() {
+    let config = |near: bool| {
+        format!(
+            r#"[site]
+theme = "para"
+page-navigation = {near}
+
+[[nav]]
+href = "p0.md"
+[[nav]]
+text = "By hand"
+menu = [{{ href = "p1.md", text = "One" }}]
+[[nav]]
+text = "Notes"
+menu = [{{ text = "Notes" }}, {{ auto = "notes" }}]
+
+[[sidebars]]
+contents = [{{ href = "notes/index.md", menu = [{{ auto = "notes" }}] }}]
+"#
+        )
+    };
+    for n in [10, 1000] {
+        let tmp = tempfile::tempdir().unwrap();
+        let f = Fixture { tmp };
+        fs::create_dir_all(f.site().join("notes")).unwrap();
+        fs::write(f.site().join("parasite.toml"), config(false)).unwrap();
+        let page = |path: &str, title: &str| {
+            let text = format!("---\ntitle: {title}\n---\n\nText of {path}.\n");
+            fs::write(f.site().join(path), text).unwrap();
+        };
+        page("p0.md", "Page 0");
+        page("p1.md", "Page 1");
+        page("notes/index.md", "Notes");
+        for i in 0..n {
+            page(&format!("notes/n{:04}.md", 2 * i), &format!("Note {}", 2 * i));
+        }
+        let build = || f.open(Trust::Untrusted).unwrap().build().unwrap();
+        build();
+        assert_eq!(f.open(Trust::Untrusted).unwrap().check().unwrap(), vec![]);
+        let one = f.out("p1/index.html");
+        // the fetched menu: its label, a link to its file; by hand: in place
+        assert!(
+            one.contains(r#"<li><details name="menu" data-src="../assets/menu-1.html"><summary>Notes</summary><ul><li><a href="../assets/menu-1.html">Notes</a></li></ul></details></li>"#),
+            "{one}"
+        );
+        assert!(
+            one.contains(r#"<summary>By hand</summary><ul>"#)
+                && one.contains(r#"<li><a href="../p1/" aria-current="page">One</a></li>"#),
+            "{one}"
+        );
+        assert!(!one.contains("n0002"), "{one}");
+        let menu = f.out("assets/menu-1.html");
+        assert!(
+            menu.contains("<title>Notes</title>")
+                && menu.contains(r#"<nav aria-label="Notes"><ul>"#)
+                && menu.contains(r#"<li><span>Notes</span></li>"#)
+                && menu.contains(r#"<li><a href="../notes/n0002/">Note 2</a></li>"#)
+                && !menu.contains("aria-current"),
+            "{menu}"
+        );
+        // a page not under it: itself
+        page("q.md", "Q");
+        assert_eq!(build(), stats(1, 1, 1));
+        // a page added under it: itself, the menu's file and the sidebar's
+        page("notes/n0005.md", "Note 5");
+        assert_eq!(build(), stats(1, 3, 3));
+        assert!(f.out("assets/menu-1.html").contains(">Note 5</a>"));
+        // retitled: the same
+        page("notes/n0005.md", "Note five");
+        assert_eq!(build(), stats(1, 3, 3));
+        assert!(f.out("assets/menu-1.html").contains(">Note five</a>"));
+        // with previous and next: its two neighbours too
+        fs::write(f.site().join("parasite.toml"), config(true)).unwrap();
+        build();
+        page("notes/n0003.md", "Note 3");
+        assert_eq!(build(), stats(1, 5, 5));
+        // the menu written out by hand: every page and the front page (a
+        // listing `para` makes), and the two files rendered again (the
+        // config is an input), their bytes unchanged
+        let all = n + 6;
+        let by_hand = config(true).replace(r#"text = "One" }]"#, r#"text = "Uno" }]"#);
+        fs::write(f.site().join("parasite.toml"), by_hand).unwrap();
+        assert_eq!(build(), stats(0, all + 2, all));
+        assert!(f.out("q/index.html").contains(">Uno</a>"));
+    }
+}
+
 /// A page's listings (Quarto's `listing`): the pages its `contents` name,
 /// as a table or a list, in its div or after its content. A listing page
 /// depends on the fields it shows of each page it lists: one more page it

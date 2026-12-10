@@ -1,12 +1,15 @@
 //! The navigation: the bar's links and menus and the sidebars' trees, from
 //! the config, resolved once a build (a link to a source is its page's, an
 //! entry without text says that page's title, an `auto` entry is the pages
-//! under a directory). The bar is on each page, relative to it, its own
-//! entry current. A sidebar is one file of its own (`assets/sidebar.html`,
-//! `assets/sidebar-N.html` for the `N`th of `[[sidebars]]`) that a page
-//! names and fetches (the `para` theme's script), so a page depends on
-//! which sidebar it shows, not on what is in it; and, with
-//! `page-navigation`, on its previous and next in that sidebar's order.
+//! under a directory). What an `auto` entry fills is a file of its own
+//! that a page names and fetches (the `para` theme's script): each sidebar
+//! (`assets/sidebar.html`, `assets/sidebar-N.html` for the `N`th of
+//! `[[sidebars]]`), and a menu of the bar holding an `auto` entry
+//! (`assets/menu-N.html`, the `N`th such menu). So a page depends on which
+//! sidebar it shows and on the bar as written, not on what a directory
+//! holds; and, with `page-navigation`, on its previous and next in its
+//! sidebar's order. The rest of the bar is on each page, relative to it,
+//! its own entry current.
 
 use std::collections::BTreeMap;
 
@@ -24,17 +27,25 @@ struct Item {
     text: String,
     href: Option<(String, bool)>,
     menu: Vec<Item>,
+    /// A fetched menu's file, from the root (its entries are there).
+    src: Option<String>,
 }
 
 /// A sidebar: its entries, and its pages in order (URL from the root,
 /// text).
 type Side = (Vec<Item>, Vec<(String, String)>);
 
+/// A file a page fetches: its path from the root, its title, its entries.
+pub(crate) type Fetched = (String, String, MetaValue);
+
 /// The bar and the sidebars, resolved, and the bar's key (a site input:
 /// every page shows it).
 #[derive(Debug, Default)]
 pub(crate) struct Nav {
     bar: Vec<Item>,
+    /// The bar's fetched menus: each one's file (from the root), text and
+    /// entries.
+    menus: Vec<(String, String, Vec<Item>)>,
     /// The sidebars, each with its pages in order (URL from the root,
     /// text): `sidebar` (on the pages the others do not name; it may be
     /// empty), then `[[sidebars]]` (on the pages they name).
@@ -45,8 +56,30 @@ pub(crate) struct Nav {
 }
 
 impl Nav {
-    pub fn new(bar: &[NavItem], side: &[NavItem], sides: &[Sidebar], near: bool, pages: &Pages) -> Nav {
-        let bar = items(bar, pages);
+    /// `fetch`: the theme fetches files (`para`); the bar's fetched
+    /// menus' files are named from it (`assets/menu-`).
+    pub fn new(
+        bar: &[NavItem],
+        side: &[NavItem],
+        sides: &[Sidebar],
+        near: bool,
+        fetch: Option<&str>,
+        pages: &Pages,
+    ) -> Nav {
+        // a menu holding an `auto` entry, with a theme that fetches: a
+        // file of its own, the bar keeping its text and the file's name
+        let mut menus = Vec::new();
+        let mut one = |i: &NavItem| match fetch {
+            Some(prefix) if i.auto.is_none() && i.href.is_none() && filled(&i.menu) => {
+                let mut item = item(i, pages);
+                let file = format!("{prefix}{}.html", menus.len() + 1);
+                menus.push((file.clone(), item.text.clone(), std::mem::take(&mut item.menu)));
+                item.src = Some(file);
+                vec![item]
+            }
+            _ => items(std::slice::from_ref(i), pages),
+        };
+        let bar: Vec<Item> = bar.iter().flat_map(&mut one).collect();
         let one = |list: &[NavItem]| {
             let items = items(list, pages);
             let mut order = Vec::new();
@@ -61,6 +94,7 @@ impl Nav {
         let key = crate::key(&[format!("{bar:?}")]);
         Nav {
             bar,
+            menus,
             sides,
             near,
             key,
@@ -116,12 +150,20 @@ impl Nav {
     }
 
     /// Each sidebar's file, and its entries for the template from there
-    /// (none current: the page's script marks its own).
-    pub fn sidebars(&self) -> Vec<(String, MetaValue)> {
+    /// (none current: the page's script marks its own), its sections open.
+    pub fn sidebars(&self) -> Vec<Fetched> {
         let shown = self.sides.iter().enumerate().filter(|s| !s.1.0.is_empty());
-        shown
-            .map(|(i, s)| (file(i), list(&s.0, &file(i), true, "menu")))
-            .collect()
+        let one = |(i, s): (usize, &Side)| (file(i), "Pages".into(), list(&s.0, &file(i), true, "menu"));
+        shown.map(one).collect()
+    }
+
+    /// Each fetched menu of the bar's file, as the sidebars' (its sections
+    /// closed, as in the bar).
+    pub fn menus(&self) -> Vec<Fetched> {
+        let one = |(f, t, items): &(String, String, Vec<Item>)| {
+            (f.clone(), t.clone(), list(items, f, false, "menu"))
+        };
+        self.menus.iter().map(one).collect()
     }
 
     /// The first page of the sidebar on every page, else of the first
@@ -138,6 +180,11 @@ fn file(i: usize) -> String {
         0 => "assets/sidebar.html".into(),
         i => format!("assets/sidebar-{i}.html"),
     }
+}
+
+/// Whether entries hold an `auto` entry, at any depth.
+fn filled(list: &[NavItem]) -> bool {
+    list.iter().any(|i| i.auto.is_some() || filled(&i.menu))
 }
 
 fn items(list: &[NavItem], pages: &Pages) -> Vec<Item> {
@@ -168,7 +215,12 @@ fn item(i: &NavItem, pages: &Pages) -> Item {
             }
         }
     };
-    Item { text, href, menu }
+    Item {
+        text,
+        href,
+        menu,
+        src: None,
+    }
 }
 
 /// Quarto's `auto`: the pages under `dir` (`""`: all) as a tree, a
@@ -190,7 +242,7 @@ fn auto(dir: &str, pages: &Pages) -> Vec<Item> {
             title.into()
         },
         href: Some((url.into(), true)),
-        menu: vec![],
+        ..Item::default()
     };
     fn entries(t: &Tree, page: &dyn Fn(&str, (&str, &str)) -> Item) -> Vec<Item> {
         let index = |n: &&str| n.rsplit_once('.').is_some_and(|s| s.0 == "index");
@@ -291,6 +343,9 @@ fn list(items: &[Item], url: &str, open: bool, key: &str) -> MetaValue {
             None if i.text == "---" => drop(m.insert("separator".into(), MetaValue::MetaBool(true))),
             None => {}
         }
+        if let Some(src) = &i.src {
+            m.insert("src".into(), s(&relative(url, src)));
+        }
         if !i.menu.is_empty() {
             m.insert(key.into(), list(&i.menu, url, open, next));
             m.insert("open".into(), MetaValue::MetaBool(open));
@@ -322,21 +377,21 @@ mod tests {
             .try_into()
             .unwrap();
         let pages = Pages::from([("a.md", ("a.html", "A")), ("b/c.md", ("b/c.html", "C!"))]);
-        let nav = Nav::new(&[], &side, &[], true, &pages);
+        let nav = Nav::new(&[], &side, &[], true, None, &pages);
         let m = nav.meta("b/c.html");
         let text = |k: &str| m.get(k).map(panir::stringify);
         assert_eq!(text("prev").as_deref(), Some("../a.htmlA"));
         assert_eq!(text("next"), None);
         assert_eq!(text("sidebar").as_deref(), Some("../assets/sidebar.html"));
         // without `page-navigation`, none
-        let off = Nav::new(&[], &side, &[], false, &pages);
+        let off = Nav::new(&[], &side, &[], false, None, &pages);
         assert_eq!(off.meta("b/c.html").get("prev"), None);
         assert_ne!(off.key_of("b/c.html"), nav.key_of("b/c.html"));
         // the sidebar's own file: its links from there, none current
         let sides = nav.sidebars();
         assert_eq!(sides.len(), 1);
         assert_eq!(sides[0].0, "assets/sidebar.html");
-        let MetaValue::MetaList(l) = &sides[0].1 else {
+        let MetaValue::MetaList(l) = &sides[0].2 else {
             panic!()
         };
         assert_eq!(panir::stringify(&l[0]), "false../a.htmlA");
@@ -359,7 +414,7 @@ mod tests {
             ("q/index.md", ("q/index.html", "Q")),
         ]);
         let side: Vec<NavItem> = vec![toml::from_str("auto = \"\"").unwrap()];
-        let nav = Nav::new(&[], &side, &[], false, &pages);
+        let nav = Nav::new(&[], &side, &[], false, None, &pages);
         let text = |items: &[Item]| items.iter().map(|i| i.text.clone()).collect::<Vec<_>>();
         let items = &nav.sides[0].0;
         assert_eq!(text(items), ["B of the C", "CONTEXT", "Q", "P", "Notes"]);
@@ -368,6 +423,9 @@ mod tests {
         assert_eq!(text(&items[4].menu), ["X", "1 Intro Call"]);
         assert_eq!(nav.first(), Some("b-of-the-c.html"));
         let side: Vec<NavItem> = vec![toml::from_str("auto = \"p\"").unwrap()];
-        assert_eq!(text(&Nav::new(&[], &side, &[], false, &pages).sides[0].0), ["Z"]);
+        assert_eq!(
+            text(&Nav::new(&[], &side, &[], false, None, &pages).sides[0].0),
+            ["Z"]
+        );
     }
 }

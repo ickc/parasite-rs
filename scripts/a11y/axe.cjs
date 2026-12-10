@@ -9,10 +9,14 @@
 // no network): each page says which families it loaded, and a page linking
 // font.kolen.dev that did not load its body face fails. The pages are
 // served over localhost from /t (as a site is served: the `para` theme's
-// sidebar is a file each page fetches, which a page opened from a file
-// cannot), and a page with a sidebar has it opened, fetched late on
-// purpose with the focus on its link: the focus must move to the page's
-// own entry (else the first) when the list arrives, and the list is checked as the page.
+// sidebar, and a menu of the bar a directory fills, is a file each page
+// fetches, which a page opened from a file cannot), and a page with one has
+// it opened, fetched late on purpose with the focus on its link: the focus
+// must move to the page's own entry (else the first) when the list
+// arrives, a menu must close on Escape with the focus back on its label,
+// and the page is checked with both open. Then the sidebar, opened on one
+// page, must be open on the next as it is parsed, and closed on the next
+// once closed (sessionStorage).
 // Run by scripts/a11y/run, in Playwright's container.
 "use strict";
 const fs = require("fs");
@@ -65,25 +69,74 @@ function serve() {
   return new Promise((ok) => server.listen(0, "127.0.0.1", () => ok(server)));
 }
 
-// a page's sidebar opened, its file held back a moment while the focus
-// is on its link: what is wrong, if anything
-async function sidebar(page, release) {
-  if (!(await page.$("details.side[data-src]"))) return null;
-  await page.click("details.side > summary");
-  await page.focus("details.side nav a");
+// a page's fetched fold (`sel`: the sidebar, a menu) opened, its file
+// held back a moment while the focus is on its link: what is wrong, if
+// anything (`name`-not-fetched, `name`-focus-lost)
+async function fold(page, sel, release, name) {
+  if (!(await page.$(sel))) return release(), null;
+  await page.click(`${sel} > summary`);
+  await page.focus(`${sel} > :last-child a`);
   release();
   try {
-    await page.waitForSelector("details.side nav ul", { timeout: 5000 });
+    // its link to the file gone, a list in its place
+    await page.waitForFunction((sel) => {
+      const fold = document.querySelector(sel);
+      const src = new URL(fold.dataset.src, location.href).href;
+      return ![...fold.querySelectorAll("a")].some((a) => a.href === src) && fold.querySelector("li a");
+    }, sel, { timeout: 5000 });
   } catch (e) {
-    return "sidebar-not-fetched";
+    return `${name}-not-fetched`;
   }
   // on the page's entry, else the first
-  const kept = await page.evaluate(() => {
-    const nav = document.querySelector("details.side nav");
-    const to = nav.querySelector("[aria-current]") || nav.querySelector("a");
+  const kept = await page.evaluate((sel) => {
+    const list = document.querySelector(sel).lastElementChild;
+    const to = list.querySelector("[aria-current]") || list.querySelector("a");
     return document.activeElement === to;
+  }, sel);
+  return kept ? null : `${name}-focus-lost`;
+}
+
+// a menu closes on Escape, the focus back on its label; opened again
+async function escape(page, sel) {
+  await page.keyboard.press("Escape");
+  const ok = await page.evaluate((sel) => {
+    const d = document.querySelector(sel);
+    return !d.open && document.activeElement === d.querySelector("summary");
+  }, sel);
+  await page.click(`${sel} > summary`);
+  return ok ? null : "menu-escape";
+}
+
+// the sidebar opened on `a` is open on `b`, never drawn closed (checked
+// before each frame until the page has loaded), and closed there, closed
+// on `a`
+async function remembered(browser, origin, a, b) {
+  const page = await browser.newPage();
+  await page.addInitScript(() => {
+    const frame = () => {
+      const d = document.querySelector("details.side");
+      if (d && !d.open) window.drawnClosed = true;
+      if (document.readyState !== "complete") requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
   });
-  return kept ? null : "sidebar-focus-lost";
+  await page.goto(origin + a, { waitUntil: "load" });
+  const before = await page.evaluate(() => document.querySelector("details.side").open);
+  // (the state is stored on the fold's toggle event, which comes a moment
+  // after the click)
+  const stored = (v) => page.waitForFunction((v) => sessionStorage.getItem("para-side") === v, v);
+  await page.click("details.side > summary");
+  await stored("open");
+  await page.goto(origin + b, { waitUntil: "load" });
+  // its link hidden until its list is in place, then shown
+  const listed = await page.waitForFunction(() => !document.documentElement.dataset.side && document.querySelector("details.side nav ul"), null, { timeout: 5000 }).then(() => true, () => false);
+  const kept = listed && (await page.evaluate(() => !window.drawnClosed && document.querySelector("details.side").open));
+  await page.click("details.side > summary");
+  await stored("closed");
+  await page.goto(origin + a, { waitUntil: "load" });
+  const closed = await page.evaluate(() => !document.querySelector("details.side").open);
+  await page.close();
+  return !before && kept && closed;
 }
 (async () => {
   const server = await serve();
@@ -94,11 +147,12 @@ async function sidebar(page, release) {
     const file = arg;
     for (const colorScheme of ["light", "dark"]) {
       const page = await browser.newPage({ colorScheme, viewport: { width: 1280, height: 900 } });
-      let release;
-      const held = new Promise((ok) => { release = ok; });
-      await page.route(/\/assets\/sidebar(-\d+)?\.html$/, async (route) => {
+      // each kind of file held back until its fold is opened
+      const release = {}, held = {};
+      for (const kind of ["sidebar", "menu"]) held[kind] = new Promise((ok) => { release[kind] = ok; });
+      await page.route(/\/assets\/(sidebar|menu)(-[^/]*)?\.html$/, async (route) => {
         if (route.request().resourceType() !== "fetch") return route.continue();
-        await held;
+        await held[route.request().url().match(/\/assets\/(sidebar|menu)/)[1]];
         return route.continue();
       });
       await page.route("https://font.kolen.dev/assets/*", (route) => {
@@ -109,7 +163,10 @@ async function sidebar(page, release) {
         return route.fulfill({ path, contentType: type, headers: { "access-control-allow-origin": "*" } });
       });
       await page.goto(origin + file, { waitUntil: "load" });
-      const side = await sidebar(page, release);
+      const MENU = ".bar details[data-src]";
+      const side = [await fold(page, "details.side[data-src]", release.sidebar, "sidebar")];
+      side.push(await fold(page, MENU, release.menu, "menu"));
+      if (!side[1] && (await page.$(MENU))) side.push(await escape(page, MENU));
       const [linked, fonts] = await page.evaluate(async () => {
         await document.fonts.ready;
         const loaded = [...document.fonts].filter((f) => f.status === "loaded");
@@ -137,8 +194,9 @@ async function sidebar(page, release) {
       const note = review ? ` (contrast to review by eye: ${review.nodes.length})` : "";
       const unloaded = linked && !fonts.includes(BODY) ? 1 : 0;
       if (unloaded) lines.push(`  font-not-loaded 1: ${BODY}`);
-      if (side) lines.push(`  ${side} 1: details.side`);
-      const count = result.violations.reduce((n, v) => n + v.nodes.length, 0) + unseen.length + unloaded + (side ? 1 : 0);
+      const folds = side.filter((f) => f);
+      folds.forEach((f) => lines.push(`  ${f} 1`));
+      const count = result.violations.reduce((n, v) => n + v.nodes.length, 0) + unseen.length + unloaded + folds.length;
       console.log(`${file} ${colorScheme}: ${count} violations${note}; fonts: ${fonts || "none loaded"}`);
       if (review && process.env.A11Y_ALL) {
         lines.push(`  to review: ${review.nodes.map((n) => n.target.join(" ")).join("; ")}`);
@@ -147,6 +205,13 @@ async function sidebar(page, release) {
       if (count) failed = 1;
       await page.close();
     }
+  }
+  // the sidebar's state, remembered for the visit, on the fixture's pages
+  const [a, b] = ["/t/a11y/para/home/index.html", "/t/a11y/para/more/other/index.html"];
+  if (process.argv.includes(a)) {
+    const ok = await remembered(browser, origin, a, b);
+    console.log(`sidebar remembered for the visit: ${ok ? "yes" : "no: sidebar-not-remembered"}`);
+    if (!ok) failed = 1;
   }
   await browser.close();
   server.close();

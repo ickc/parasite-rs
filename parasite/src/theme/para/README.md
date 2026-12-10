@@ -6,7 +6,9 @@ navigation, not Quarto's look. No framework. Embedded in the binary.
 
 - `page.html`: the one pandoc template, for pages and listings (a plain
   list), from pandoc's `default.html5` (BSD-3-Clause): the bar (the site's
-  name, `[[nav]]` with menus, search, the mode's toggle), the sidebar's
+  name, `[[nav]]` with menus, a menu holding an `auto` entry a closed
+  fold holding its text linking to its file, `$it.src$`, also its
+  `data-src`; search, the mode's toggle), the sidebar's
   fold (`sidebar`, or of `[[sidebars]]` the one naming the page): closed,
   holding a link to the sidebar's file (`$sidebar$`, also its
   `data-src`), the table of contents (pandoc's `--toc`, on unless a page
@@ -16,10 +18,12 @@ navigation, not Quarto's look. No framework. Embedded in the binary.
   (`[site] page-navigation`), the footer; a page's `body-classes`
   (Quarto's) are its `<body>`'s classes, for a site's style.
 - `sidebar.html`: a sidebar's own file, `assets/sidebar.html` (and
-  `assets/sidebar-N.html` for `[[sidebars]]`), written once, not into
-  every page: a small page (the site's name, linking home; "Pages"; the
-  list, by `item.html`; `noindex`) that a reader without script is sent
-  to, and whose `main nav` `para.js` fetches into each page.
+  `assets/sidebar-N.html` for `[[sidebars]]`), and a fetched menu's of
+  the bar, `assets/menu-N.html`, written once, not into every page: a
+  small page (the site's name, linking home; its title, `$pagetitle$`,
+  "Pages" or the menu's text; the list, by `item.html`; `noindex`) that
+  a reader without script is sent to, and whose `main nav` (the
+  sidebar) or its list (a menu) `para.js` fetches into each page.
   A page's listings (`listing` in its front matter) are not the
   template's: they are blocks in its body, a `div.listing` holding a
   list (titles, `.date`, subtitles, descriptions) or a table, styled
@@ -36,7 +40,8 @@ navigation, not Quarto's look. No framework. Embedded in the binary.
   `simple`, and Quarto's `.smaller`. Quarto's `slide-number: true` is
   reveal.js's `c/t`; its `min-scale` and `max-scale` are reveal.js's
   `minScale` and `maxScale`.
-- `item.html`: the partial for an entry of the bar or the sidebar's file: a link,
+- `item.html`: the partial for an entry of the bar or the sidebar's file: a
+  fetched menu (`src`, the bar's only), a link,
   a header, a separator (`---`), a section (a link, or a fold,
   `<details>`, if it has none) with its entries, calling `item2.html` for
   them; `item2.html` is the same with `items` for `menu`, calling
@@ -54,13 +59,18 @@ navigation, not Quarto's look. No framework. Embedded in the binary.
   or the toggle's, remembered in `localStorage`), a copy button on each
   code block, a block scrolling sideways focusable, tabsets (a
   `.panel-tabset`'s headings as tabs; without script, its panels one
-  after another), the contents folded on a narrow screen, a menu closed
-  on a click elsewhere or Escape, and the sidebar: its file fetched once
-  the page is loaded, its links made absolute from the file's URL, the
-  page's entry marked `aria-current="page"`, and put in place of the
-  link (the focus, if it was on the link, moved to that entry), its
-  maths typeset by the page's MathJax if it has one; if the
-  fetch fails (a page opened from a file), the link stays.
+  after another), the contents folded on a narrow screen, a menu (and a
+  section in it) closed on a click elsewhere or Escape, the sidebar's
+  state remembered for the visit (`sessionStorage`: opened, it is open
+  on the next page, opened as the parser makes it, its link hidden by
+  `para.css` until its list is in place), and every fold with a
+  `data-src` (the sidebar, a fetched menu): its file fetched once the
+  page is loaded, the file's first element of the kind of the fold's
+  last (`nav`, or the menu's `ul`) with its links made absolute from
+  the file's URL, the page's entry marked `aria-current="page"`, put in
+  place of the fold's link (the focus, if it was on the link, moved to
+  that entry), its maths typeset by the page's MathJax if it has one;
+  if the fetch fails (a page opened from a file), the link stays.
 
 Callouts get their title from a transform built in (`src/callout.rs`),
 run after a page's filters (none for `appearance="minimal"` without one). A notebook's coloured output is `pre.ansi`
