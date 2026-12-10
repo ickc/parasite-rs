@@ -1434,6 +1434,8 @@ impl Site {
         version: Option<&str>,
     ) -> Result<Vec<u8>> {
         profile::for_profile(&mut doc, name);
+        // where its links are made from: itself, or the site's root
+        let from = self.links_from(&record.url);
         let lang = self.lang_of(record, version);
         let convert = version.and_then(|l| self.converters.get(l));
         if let Some(c) = convert {
@@ -1470,7 +1472,7 @@ impl Site {
         // its preview at the top of its content, where it is in the output
         if self.profiles[name].show_image {
             let image = match record.files.get(&record.image) {
-                Some((out, _)) => relative(&record.url, out),
+                Some((out, _)) => relative(&from, out),
                 None if record.image.contains("://") => record.image.clone(),
                 None => String::new(),
             };
@@ -1507,7 +1509,7 @@ impl Site {
                 doc.meta.insert("og-image-alt".into(), meta(&alt));
             }
         }
-        struct Links<'a>(&'a Site, &'a str, &'a Record);
+        struct Links<'a>(&'a Site, &'a str, &'a Record, &'a str);
         impl panir::VisitMut for Links<'_> {
             fn visit_inline(&mut self, x: &mut Inline) {
                 let url = match x {
@@ -1515,7 +1517,7 @@ impl Site {
                     Inline::Image(i) => &mut i.target.url,
                     _ => return panir::walk_inline(self, x),
                 };
-                let here = &self.2.url;
+                let here = self.3;
                 if let Some((target, fragment)) = local_page(self.1, url)
                     && let Some(t) = self.0.index.sources.get(&target)
                 {
@@ -1530,12 +1532,12 @@ impl Site {
                 panir::walk_inline(self, x);
             }
         }
-        panir::VisitMut::visit_pandoc(&mut Links(self, path, record), &mut doc);
+        panir::VisitMut::visit_pandoc(&mut Links(self, path, record, &from), &mut doc);
         // its listings, in their divs or after its content (its `listing`
         // is not the template's, which says a derived page is a listing)
         doc.meta.remove("listing");
         for (l, items) in record.listings.iter().zip(self.listed(path, record)) {
-            let block = l.block(&record.url, &items, self.config.site.date_format.as_deref());
+            let block = l.block(&from, &items, self.config.site.date_format.as_deref());
             listing::place(&mut doc.blocks, &l.id, block);
         }
         // a post's tags, linking to their pages
@@ -1543,7 +1545,7 @@ impl Site {
             let tag = |t: &String| {
                 let m = [
                     ("name", t.clone()),
-                    ("href", relative(&record.url, &format!("tags/{t}/"))),
+                    ("href", relative(&from, &format!("tags/{t}/"))),
                 ];
                 MetaValue::MetaMap(m.into_iter().map(|(k, v)| (k.into(), meta(&v))).collect())
             };
@@ -1613,7 +1615,23 @@ impl Site {
             .insert("para-input-file".into(), meta(&source.to_string_lossy()));
         let dir = source.parent().map(Path::to_path_buf);
         let page = Page { toc, filters, dir };
-        self.render(doc, &record.url, path, &years, profile, Some(page), lang, convert)
+        self.render(doc, &from, path, &years, profile, Some(page), lang, convert)
+    }
+
+    /// Where the page at `url` makes its links from: itself, but
+    /// `404.html`, which a server shows for a missing URL at any depth,
+    /// from the site's path (its `url`'s, else `/`), as the Python build
+    /// wrote it.
+    fn links_from(&self, url: &str) -> String {
+        if url != "404.html" {
+            return url.into();
+        }
+        let site = self.config.site.url.split_once("://").map_or("", |u| u.1);
+        let path = site.split_once('/').map_or("", |p| p.1).trim_matches('/');
+        match path {
+            "" => "/404.html".into(),
+            p => format!("/{p}/404.html"),
+        }
     }
 
     /// The pages each of a page's listings shows, in its order: those its

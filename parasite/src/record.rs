@@ -310,8 +310,15 @@ pub(crate) fn local_page(from: &str, url: &str) -> Option<(String, String)> {
 }
 
 /// The link from the page at URL `from` to the one at `to` (both from the
-/// root): relative, so a site works wherever it is served.
+/// root): relative, so a site works wherever it is served; from a path
+/// (`/a/404.html`, a page shown at any depth), that path's directory and
+/// `to`.
 pub(crate) fn relative(from: &str, to: &str) -> String {
+    if from.starts_with('/')
+        && let Some((dir, _)) = from.rsplit_once('/')
+    {
+        return format!("{dir}/{to}");
+    }
     let up = "../".repeat(from.matches('/').count());
     match format!("{up}{to}") {
         s if s.is_empty() => "./".into(),
@@ -340,6 +347,8 @@ mod tests {
         assert_eq!(relative("", ""), "./");
         assert_eq!(relative("a/", ""), "../");
         assert_eq!(relative("404.html", ""), "./");
+        assert_eq!(relative("/a/404.html", "c/"), "/a/c/");
+        assert_eq!(relative("/404.html", ""), "/");
     }
 
     #[test]

@@ -528,6 +528,12 @@ fn a_blog() {
         warned(&site),
         ["1 posts have no date (YYYY-MM-DD…): in no listing"]
     );
+    // `404.html` links from the site's path, its `url`'s
+    let missing = f.out("404.html");
+    assert!(
+        missing.contains(r#"href="/blog/assets/css/all-nocdn.css""#),
+        "{missing}"
+    );
     // again: nothing, the search step included
     assert_eq!(
         f.open(Trust::Untrusted).unwrap().build().unwrap(),
@@ -943,6 +949,7 @@ fn both_themes_build_the_a11y_fixture() {
         let config = fs::read_to_string(f.site().join("parasite.toml")).unwrap();
         let config = config.replace("theme = \"para\"", &format!("theme = \"{theme}\""));
         fs::write(f.site().join("parasite.toml"), config).unwrap();
+        fs::write(f.site().join("404.md"), "# Not here\n\nTry [home](home.md).\n").unwrap();
         let mut site = f.open(Trust::Untrusted).unwrap();
         site.build().unwrap();
         assert_eq!(site.check().unwrap(), vec![]);
@@ -951,6 +958,18 @@ fn both_themes_build_the_a11y_fixture() {
         // the front page's two posts, as cards in bootblog4, the preview
         // copied by reference
         assert_eq!(f.out("img/card.svg").len(), 184);
+        // `404.html`, shown for a missing URL at any depth, links from the
+        // site's root (no `url`: `/`)
+        let missing = f.out("404.html");
+        let css = if theme == "para" {
+            "assets/para.css"
+        } else {
+            "assets/css/all-nocdn.css"
+        };
+        for href in [css, "home/"] {
+            assert!(missing.contains(&format!(r#"href="/{href}""#)), "{missing}");
+        }
+        assert!(!missing.contains(r#"href="home/""#), "{missing}");
         if theme == "para" {
             assert!(
                 home.contains(r#"<details class="callout callout-caution"><summary"#),
