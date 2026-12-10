@@ -287,10 +287,6 @@ pub(crate) fn typeset(source: &[u8], engine: PdfEngine, dir: &Path) -> Result<Ve
         PdfEngine::Pdflatex => ("pdflatex", "doc.tex"),
         PdfEngine::Typst => ("typst", "doc.typ"),
     };
-    let source = match engine {
-        PdfEngine::Typst => source.to_vec(),
-        _ => without_selnolig(source),
-    };
     std::fs::write(dir.join(input), source).map_err(io(dir))?;
     for _ in 0..3 {
         let mut c = Command::new(name);
@@ -315,24 +311,6 @@ pub(crate) fn typeset(source: &[u8], engine: PdfEngine, dir: &Path) -> Result<Ve
     let pdf = std::fs::read(dir.join("doc.pdf")).map_err(io(dir));
     let _ = std::fs::remove_dir_all(dir);
     pdf
-}
-
-/// pandoc's LaTeX without the line of its template that loads `selnolig`
-/// under LuaTeX when a language is set: not every TeX has the package, and
-/// the Python generator's template dropped it too (DESIGN, "Decided"). A
-/// few ligatures across word parts ("shelfful") differ. The template's
-/// line only, as pandoc 3.13 writes it: a page's own `header-includes`
-/// may still ask for the package.
-#[cfg(feature = "subprocess")]
-fn without_selnolig(latex: &[u8]) -> Vec<u8> {
-    const LINE: &[u8] = br"\usepackage{selnolig} % disable illegal ligatures";
-    let mut out = Vec::with_capacity(latex.len());
-    for line in latex.split_inclusive(|b| *b == b'\n') {
-        if line.trim_ascii() != LINE {
-            out.extend_from_slice(line);
-        }
-    }
-    out
 }
 
 #[cfg(not(feature = "subprocess"))]

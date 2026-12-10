@@ -1435,7 +1435,7 @@ fn folder_metadata_and_page_filters() {
     let site = f.site();
     fs::write(
         site.join("parasite.toml"),
-        "[[collections]]\ndir = \"\"\nexclude = [\"f\"]\n\n[filters]\n\"up.lua\" = { lua = \"f/up.lua\" }\n\n[profiles.html]\nfile = \"{stem}.html\"\n\n[profiles.pdf]\nwriter = \"pdf\"\nengine = \"lualatex\"\nfile = \"{stem}.pdf\"\n",
+        "[[collections]]\ndir = \"\"\nexclude = [\"f\"]\n\n[filters]\n\"up.lua\" = { lua = \"f/up.lua\" }\n\n[profiles.html]\nfile = \"{stem}.html\"\n\n[profiles.pdf]\nwriter = \"pdf\"\nengine = \"pdflatex\"\nfile = \"{stem}.pdf\"\n",
     )
     .unwrap();
     fs::create_dir(site.join("f")).unwrap();
@@ -1481,7 +1481,7 @@ fn folder_metadata_and_page_filters() {
     assert_eq!(build(Trust::Trusted), stats(sub, sub, sub));
     assert!(f.out("sub/quiet.html").contains("From the root"));
     // untrusted: the filter is not run, and said so
-    folder("filters: [up.lua, nothing.lua]\nlang: en-GB\nformat:\n  html: default\n  pdf: default\n");
+    folder("filters: [up.lua, nothing.lua]\nformat:\n  html: default\n  pdf: default\n");
     let mut untrusted = f.open(Trust::Untrusted).unwrap();
     untrusted.build().unwrap();
     let mut warnings = warned(&untrusted);
@@ -1501,9 +1501,9 @@ fn folder_metadata_and_page_filters() {
     );
     assert!(f.out("sub/quiet.html").contains("quiet words"));
     // trusted, with LaTeX: each of the folder's pages a PDF too, one more
-    // render and write each (LuaLaTeX, in a language: pandoc's template
-    // would load selnolig, which not every TeX has, this one's neither)
-    let latex = std::process::Command::new("lualatex")
+    // render and write each (pdflatex: pandoc's template under LuaTeX wants
+    // selnolig, which not every TeX has)
+    let latex = std::process::Command::new("pdflatex")
         .arg("--version")
         .output()
         .is_ok();
@@ -1512,9 +1512,7 @@ fn folder_metadata_and_page_filters() {
         site.build().unwrap();
         assert!(f.site().join("output/sub/quiet.pdf").is_file());
         assert!(f.out("sub/quiet.html").contains(r#"href="quiet.pdf""#));
-        folder(
-            "filters: [up.lua]\nlang: en-GB\nformat:\n  html: default\n  pdf: default\nnumber-sections: true\n",
-        );
+        folder("filters: [up.lua]\nformat:\n  html: default\n  pdf: default\nnumber-sections: true\n");
         assert_eq!(build(Trust::Trusted), stats(sub, 2 * sub, 2 * sub));
     }
 }
