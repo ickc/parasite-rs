@@ -1525,14 +1525,14 @@ impl Site {
             reader.format = from;
             doc = self.engine.read(&text, &reader, self.trust)?;
         }
-        let mut includes: Vec<_> = match (&reader.include, &self.includes) {
+        let included: Vec<PathBuf> = match (&reader.include, &self.includes) {
             (Some((_, dir)), Some(roots)) => (quarto::included(&mut doc, dir, &roots[0]).iter())
                 .filter_map(|p| fs::canonicalize(p).ok())
                 .filter(|p| roots.iter().any(|r| p.starts_with(r)))
-                .map(|p| stat(&p.to_string_lossy()))
                 .collect(),
             _ => vec![],
         };
+        let mut includes: Vec<_> = included.iter().map(|p| stat(&p.to_string_lossy())).collect();
         // its folders' metadata, there or not (one made later is a change)
         let folders = self.folders(path);
         includes.extend(folders.iter().map(|f| stat(&f.to_string_lossy())));
@@ -1606,17 +1606,34 @@ impl Site {
                     .read(text.as_bytes(), &Reader::plain(from), self.trust)
             };
             notebook::pannb(&mut doc, &self.config.read.ipynb, read)?;
+        }
+        // the images of its notebook's outputs, and of the notebooks it
+        // includes, beside its page, under the names pandoc's reader gave
+        let mut notebooks = Vec::new();
+        for p in included
+            .iter()
+            .filter(|p| p.extension().is_some_and(|e| e == "ipynb"))
+        {
+            notebooks.push(fs::read(p).map_err(io(p))?);
+        }
+        if ipynb || !notebooks.is_empty() {
             let shown: BTreeSet<String> = media::named(&doc).into_iter().map(|n| n.0).collect();
             let mut names = BTreeMap::new();
-            for (name, bytes) in notebook::images(&bytes) {
-                if shown.contains(&name)
-                    && let Some((_, ext)) = name.rsplit_once('.')
-                {
-                    let ext = ext.to_string();
-                    names.insert(name, keep(bytes, &ext)?);
+            let own = ipynb.then_some(bytes.as_slice());
+            for source in own.into_iter().chain(notebooks.iter().map(Vec::as_slice)) {
+                for (name, bytes) in notebook::images(source) {
+                    if shown.contains(&name)
+                        && !names.contains_key(&name)
+                        && let Some((_, ext)) = name.rsplit_once('.')
+                    {
+                        let ext = ext.to_string();
+                        names.insert(name, keep(bytes, &ext)?);
+                    }
                 }
             }
             media::rename(&mut doc, &names);
+        }
+        if ipynb {
             notebook::ansi(&mut doc);
         }
         // under its own metadata, its folders' (the deepest first), read

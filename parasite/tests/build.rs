@@ -2288,6 +2288,58 @@ fn a_file_included_raw_is_a_dependency() {
     }
 }
 
+/// The include step's image form, a figure from a notebook
+/// (`![caption](#label){include="nb.ipynb"}`): its path from the page's
+/// directory, as a div's; the notebook a dependency of the page; its
+/// outputs' images beside the including page, as beside a notebook's own.
+#[test]
+fn a_figure_from_an_included_notebook() {
+    let f = Fixture::blog(0);
+    let config = fs::read_to_string(f.site().join("parasite.toml")).unwrap();
+    fs::write(
+        f.site().join("parasite.toml"),
+        format!("{config}\n[read]\ninclude-roots = []\n"),
+    )
+    .unwrap();
+    let png =
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+    let nb = |text: &str| {
+        serde_json::json!({
+            "nbformat": 4, "nbformat_minor": 5, "metadata": {},
+            "cells": [
+                {"cell_type": "markdown", "metadata": {}, "source": text},
+                {"cell_type": "code", "execution_count": 1, "metadata": {}, "source": "plot()", "outputs": [
+                    {"output_type": "display_data", "metadata": {}, "data": {"image/png": png, "text/plain": "<Figure>"}}
+                ]}
+            ]
+        })
+        .to_string()
+    };
+    fs::create_dir_all(f.site().join("pages/data")).unwrap();
+    fs::write(f.site().join("pages/data/nb.ipynb"), nb("One.")).unwrap();
+    let page = "---\ntitle: Fig\n---\n\n![The plot](#fig-x){include=\"data/nb.ipynb\"}\n";
+    fs::write(f.site().join("pages/fig.md"), page).unwrap();
+    let mut site = f.open(Trust::Untrusted).unwrap();
+    site.build().unwrap();
+    assert_eq!(site.check().unwrap().faults, vec![]);
+    let html = f.out("fig/index.html");
+    assert!(html.contains("One.") && !html.contains("include"), "{html}");
+    let name = format!("{}.png", sha1(&base64_png(png)));
+    assert!(html.contains(&format!(r#"src="{name}""#)), "{html}");
+    assert!(f.site().join("output/fig").join(&name).is_file(), "{name}");
+    // the notebook a dependency of the page: it, and its picture copied
+    // from the new read
+    fs::write(f.site().join("pages/data/nb.ipynb"), nb("Two.")).unwrap();
+    let s = f.open(Trust::Untrusted).unwrap().build().unwrap();
+    assert_eq!((s.read, s.render, s.write), (1, 1, 2));
+    assert!(f.out("fig/index.html").contains("Two."));
+}
+
+fn base64_png(text: &str) -> Vec<u8> {
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD.decode(text).unwrap()
+}
+
 /// `include-in-header`, `include-before-body` and `include-after-body`
 /// alike: each a file or a text (`text:`, alone or in a list), the page's
 /// or a profile's (`format: {NAME: {...}}`), in the head, before and after

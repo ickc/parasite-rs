@@ -275,9 +275,16 @@ pub(crate) fn includes(doc: &mut Document, dir: &Path, root: &Path) {
             {
                 *x = raw_include(file, &r.format);
             }
+            // and the step's image form: an image alone in its paragraph
+            let image =
+                matches!(x, Block::Para(p) | Block::Plain(p) if matches!(p.as_slice(), [Inline::Image(_)]));
             let attr = match x {
                 Block::Div(d) => &mut d.attr,
                 Block::CodeBlock(c) => &mut c.attr,
+                Block::Para(p) | Block::Plain(p) if image => match p.first_mut() {
+                    Some(Inline::Image(i)) => &mut i.attr,
+                    _ => return,
+                },
                 _ => return panir::walk_block(self, x),
             };
             if let Some(file) = attr.get("include").map(String::from) {
@@ -459,6 +466,9 @@ pub(crate) fn included(doc: &mut Document, dir: &Path, root: &Path) -> Vec<Strin
     struct I<'a>(&'a Path, &'a Path);
     impl VisitMut for I<'_> {
         fn visit_inline(&mut self, x: &mut Inline) {
+            if let Inline::Image(i) = x {
+                mark_off(&mut i.attr);
+            }
             let target = match x {
                 Inline::Image(i) => &mut i.target,
                 Inline::Link(l) => &mut l.target,
@@ -478,14 +488,18 @@ pub(crate) fn included(doc: &mut Document, dir: &Path, root: &Path) -> Vec<Strin
                 Block::CodeBlock(c) => &mut c.attr,
                 _ => return panir::walk_block(self, x),
             };
-            if let Some(file) = attr.get(INCLUDED).map(String::from) {
-                attr.attributes.retain(|a| a.0 != INCLUDED);
-                attr.classes.retain(|c| &**c != SHORTCODE);
-                for a in attr.attributes.iter_mut().filter(|a| a.0 == "include") {
-                    a.1 = file.as_str().into();
-                }
-            }
+            mark_off(attr);
             panir::walk_block(self, x);
+        }
+    }
+    /// The mark taken off, and an `include` that failed as written again.
+    fn mark_off(attr: &mut Attr) {
+        if let Some(file) = attr.get(INCLUDED).map(String::from) {
+            attr.attributes.retain(|a| a.0 != INCLUDED);
+            attr.classes.retain(|c| &**c != SHORTCODE);
+            for a in attr.attributes.iter_mut().filter(|a| a.0 == "include") {
+                a.1 = file.as_str().into();
+            }
         }
     }
     let mut files: Vec<String> = match doc.meta.remove(INCLUDED) {

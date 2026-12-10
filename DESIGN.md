@@ -669,10 +669,17 @@ entry, so a change to it reads that page again and nothing else
 too (a code block with `raw`, an include inside a raw block, a page's
 `include-after-body` and the like): the step leaves a raw include a raw block with no
 attribute, so the paths are recorded in the document's metadata before
-the step runs (`a_file_included_raw_is_a_dependency`). A file included by an included file
-is not tracked, nor the image form. Every path the step made absolute is
-made relative to the page again, so no path of the builder's disk is
-written.
+the step runs (`a_file_included_raw_is_a_dependency`). The step's image
+form, an image alone in its paragraph carrying `include` (a figure from a
+notebook, `![caption](#label){include="nb.ipynb"}`), is read as a div's;
+the images of an included notebook's outputs (pandoc's media, which a
+read to JSON does not keep) are put beside the including page as beside
+a notebook's own (`a_figure_from_an_included_notebook`). Choosing the
+cell and the output the label names is a filter's, after the step
+(pannb's `pannb-figure.lua`, a Lua filter: a trusted site's); without
+one the whole notebook follows the image. A file included by an included
+file is not tracked. Every path the step made absolute is made relative
+to the page again, so no path of the builder's disk is written.
 
 ## Collections, media, notebooks
 
@@ -1023,7 +1030,7 @@ What is not built yet, one line each, with why it waits.
 - Category pages for parent categories, a tag cloud's sizes: no decision yet.
 - Folder metadata merges top-level keys only (a page's `format` replaces the folder's whole).
 - ANSI background colours, 256 and RGB colours, italics and underline: left out until an output uses them.
-- An include inside an included file, and the include step's image form: not dependencies of the page.
+- An include inside an included file: not a dependency of the page.
 - `content-visible`/`content-hidden` spans, and matching writer names: divs and profile names suffice so far.
 - The cache's index written whole each build: split it if profiling says.
 - Directories emptied when their pages go stay in the output; so do search's and the graph's files when they are turned off.
