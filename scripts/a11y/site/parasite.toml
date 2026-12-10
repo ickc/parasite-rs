@@ -4,7 +4,8 @@
 # block, a tabset, a notebook's coloured output, a page's listings: a
 # table, a list and one by a template; a page's own bibliography, an
 # equation's reference), and the front page's
-# listing (bootblog4's cards, and a post's preview on its page); a sidebar
+# listing (bootblog4's cards, and a post's preview on its page), the
+# tags' overview (each tag's posts under it); a sidebar
 # with a section in a section and a section that is a page (its own file,
 # assets/sidebar.html, which the run opens), previous and next; a menu of
 # the bar a directory fills (its own file too, which the run opens).

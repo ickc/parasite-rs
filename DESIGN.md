@@ -160,7 +160,12 @@ Nodes, each a pure function with a key (a hash of its inputs) and a value:
   that shows the newest K. The buckets are **years**: a post's year, which
   no other post moves, so a backdated post changes its year's bucket alone.
   The archive is `archive/` and `archive/YYYY/`; a category's and a tag's
-  page shows its newest K and links to its years (`tags/x/YYYY/`). Feeds
+  page shows its newest K and links to its years (`tags/x/YYYY/`). The
+  overview of the categories and of the tags (`categories/`, `tags/`) lists
+  each term, linked to its page, and under it all its posts, newest first
+  (date and title, as a year's page), so a reader reaches every post from
+  one page: a post added to a term, or retitled, renders it again, one
+  render whatever the site's size (its bytes are an exception below). Feeds
   carry the newest K. The sitemap's pieces are years too
   (`sitemap-YYYY.xml`, `sitemap-undated.xml`) behind `sitemap.xml`, which
   `robots.txt` names (`Sitemap:`) unless the site has its own among its
@@ -216,12 +221,16 @@ Nodes, each a pure function with a key (a hash of its inputs) and a value:
 In a blog of 10 and of 1,000 pages (one tag, one category, a feed, a
 sitemap, the newest 5 shown, the post graph and search):
 
-- one more post: 1 read, 10 renders, 10 writes (the post, the front page,
+- one more post: 1 read, 12 renders, 12 writes (the post, the front page,
   the archive's year, the tag's page and year, the category's page and
-  year, the feed, the sitemap's piece, `graph.json`), and the search
-  step's few files (`one_more_post_costs_the_same`); naming a new image,
-  one write more (`one_more_post_naming_an_image_costs_the_same`); in two
-  profiles, one render and write more;
+  year, the overviews of the tags and of the categories, the feed, the
+  sitemap's piece, `graph.json`), and the search step's few files
+  (`one_more_post_costs_the_same`); naming a new image, one write more
+  (`one_more_post_naming_an_image_costs_the_same`); in two profiles, one
+  render and write more;
+- an older post retitled (not among the newest K): 1 read, 7 renders, 7
+  writes (the post, the three year pages listing it, the two overviews,
+  `graph.json`);
 - a post in a new year: `3y + 16` renders in a blog of `y` years
   (`the_site_years_are_one_value`);
 - an included file changed: its page alone, 1, 1, 1
@@ -259,6 +268,12 @@ post graph (`a_blog`).
 - `graph.json` is one whole-site file, as the feed is one: one more post
   rewrites it (O(N) bytes, from the records in memory). Its viewer reads it
   whole, so it is not split.
+- The overview of the tags and of the categories lists every post under
+  each of its terms, so its bytes grow with the site (O(N) per post's
+  terms): one render still, a page of 100 KB for the tags of the blog of
+  1,000 posts, whose retitled post builds in 0.13 s, search included. A
+  reader who wants every post on one page is what it is for; split by
+  year if a site grows past what a page should hold.
 - The cache's index is written whole each build (O(N) bytes, small at
   1,000 pages).
 
@@ -299,7 +314,12 @@ for the trait; nothing is built for them yet.
   rule. `[profiles.NAME]` has `writer` (pandoc's; default `html5`),
   `template` (a file of the theme; `page.html`), `file` (its name in the
   page's directory; `index.html`), `label` (what links to it say), `css`
-  (URLs, after the theme's), `filters`, `include-after` (raw HTML at the end
+  (style sheets after the theme's, as URLs from the output's root, not
+  the site's: each is made relative to the page, and one with a scheme or
+  starting with `/` is kept as written; `css` neither reads nor copies
+  the file, which reaches the output by `[files]`, so a site's own sheet
+  is named where `[files]` puts it: `static/x.css` under `static = ""` is
+  `x.css`), `filters`, `include-after` (raw HTML at the end
   of the body), `email-obfuscation` (pandoc's), `show-image`,
   `metadata-file` (pandoc's `--metadata-file` for that profile's outputs
   alone, under each page's own; a site input: `a_profile_metadata_file`),
@@ -522,7 +542,7 @@ Every built-in theme is tested for accessibility, and a theme with a
 failure does not ship. `scripts/a11y/run` builds the fixture
 (`scripts/a11y/site`: the combinations that go wrong in practice, code
 inside a heading, a link, a callout or a table, links inside each, each
-syntax-highlighting token on its background, a listing's cards, a post's
+syntax-highlighting token on its background, a listing's cards, the tags' overview, a post's
 tags, a wide code block, listings as a list, a table and by a template, an
 announcement, an abstract, a bibliography, a notebook's coloured output)
 with each built-in theme, and runs axe-core (WCAG 2 A and AA) in
@@ -912,6 +932,7 @@ What is not built yet, one line each, with why it waits.
 - A conda package of `para` on pandoc-forge (its libpandoc and the programs as dependencies): from a tagged release, by the channel's owner.
 - `libpandoc.wasm` found relative to the executable by libpandoc-rs itself, which would retire the launcher.
 - Hooks (a program a site runs before or after a build) are not run: see "Decisions".
+- A gallery from a folder of pictures, planned: a div naming a folder (`::: {.gallery dir="pics"}`) becomes its pictures, each a thumbnail linking to its full size, opened in a lightbox (PhotoSwipe, MIT, a pinned copy as reveal.js is) and plain links without script. Waits for a site to need it; the folder's listing would be one of the page's inputs.
 
 ## Decisions
 
