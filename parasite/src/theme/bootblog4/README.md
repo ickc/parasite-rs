@@ -11,7 +11,9 @@ it. Embedded in the binary.
   `search` set (the search page's URL) the header has the Python theme's
   search form; with `graph`, the page loads paragraphic's local graph;
   with `show-image` (a profile's `show-image`), a post's preview at the
-  top of its content, as the Python theme's `show-image-in-post`.
+  top of its content, as the Python theme's `show-image-in-post`. A
+  few lines of script make a block that scrolls sideways (code, a
+  table) focusable, to be scrolled by keys, as the `para` theme does.
 - `slidy.html`: slides, pandoc's `default.slidy` (BSD-3-Clause) as the
   Python theme has it, with a bar linking home and to the page's other
   outputs.

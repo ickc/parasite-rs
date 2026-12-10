@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use panir::MetaValue;
 
-use crate::config::NavItem;
+use crate::config::{NavItem, Sidebar};
 use crate::record::relative;
 
 /// The pages: each source's URL and title (`""`: none), by its path.
@@ -22,33 +22,57 @@ struct Item {
     menu: Vec<Item>,
 }
 
-/// The bar and the sidebar, resolved, and their key (a site input: every
+/// The bar and the sidebars, resolved, and their key (a site input: every
 /// page shows them).
 #[derive(Debug, Default)]
 pub(crate) struct Nav {
     bar: Vec<Item>,
     side: Vec<Item>,
+    /// Those shown on the pages they name, each with its pages' URLs.
+    sides: Vec<(Vec<Item>, Vec<String>)>,
     pub key: String,
 }
 
 impl Nav {
-    pub fn new(bar: &[NavItem], side: &[NavItem], pages: &Pages) -> Nav {
+    pub fn new(bar: &[NavItem], side: &[NavItem], sides: &[Sidebar], pages: &Pages) -> Nav {
         let (bar, side) = (items(bar, pages), items(side, pages));
-        let key = crate::key(&[format!("{bar:?}{side:?}")]);
-        Nav { bar, side, key }
+        let sides: Vec<_> = (sides.iter())
+            .map(|s| {
+                let items = items(&s.contents, pages);
+                let mut order = Vec::new();
+                self::pages(&items, &mut order);
+                let urls = order.into_iter().map(|o| o.0.to_string()).collect();
+                (items, urls)
+            })
+            .collect();
+        let key = crate::key(&[format!("{bar:?}{side:?}{sides:?}")]);
+        Nav {
+            bar,
+            side,
+            sides,
+            key,
+        }
+    }
+
+    /// The sidebar of the page at `url`: the first of those shown on the
+    /// pages they name that names it, else the one on every page.
+    fn side(&self, url: &str) -> &[Item] {
+        let named = self.sides.iter().find(|s| s.1.iter().any(|u| u == url));
+        named.map_or(&self.side, |s| &s.0)
     }
 
     /// What the template is given on the page at `url`: `nav`, `sidebar`,
-    /// `prev` and `next`.
+    /// `prev` and `next` (from its sidebar's order).
     pub fn meta(&self, url: &str) -> BTreeMap<String, MetaValue> {
         let mut m = BTreeMap::new();
-        for (name, items, open) in [("nav", &self.bar, false), ("sidebar", &self.side, true)] {
+        let side = self.side(url);
+        for (name, items, open) in [("nav", &self.bar[..], false), ("sidebar", side, true)] {
             if !items.is_empty() {
                 m.insert(name.into(), list(items, url, open, "menu"));
             }
         }
         let mut order = Vec::new();
-        pages(&self.side, &mut order);
+        pages(side, &mut order);
         if let Some(i) = order.iter().position(|o| o.0 == url) {
             let near = [("prev", i.checked_sub(1)), ("next", Some(i + 1))];
             for (name, (href, text)) in near.into_iter().filter_map(|(n, j)| Some((n, order.get(j?)?))) {
@@ -61,11 +85,13 @@ impl Nav {
         m
     }
 
-    /// The sidebar's first page, from the root.
+    /// The first page of the sidebar on every page, else of the first
+    /// sidebar, from the root.
     pub fn first(&self) -> Option<&str> {
         let mut order = Vec::new();
         pages(&self.side, &mut order);
-        order.first().map(|o| o.0)
+        let first = order.first().map(|o| o.0);
+        first.or_else(|| self.sides.first()?.1.first().map(String::as_str))
     }
 }
 
@@ -251,7 +277,7 @@ mod tests {
             .try_into()
             .unwrap();
         let pages = Pages::from([("a.md", ("a.html", "A")), ("b/c.md", ("b/c.html", "C!"))]);
-        let nav = Nav::new(&[], &side, &pages);
+        let nav = Nav::new(&[], &side, &[], &pages);
         let m = nav.meta("b/c.html");
         let text = |k: &str| m.get(k).map(panir::stringify);
         assert_eq!(text("prev").as_deref(), Some("../a.htmlA"));
@@ -279,7 +305,7 @@ mod tests {
             ("q/index.md", ("q/index.html", "Q")),
         ]);
         let side: Vec<NavItem> = vec![toml::from_str("auto = \"\"").unwrap()];
-        let nav = Nav::new(&[], &side, &pages);
+        let nav = Nav::new(&[], &side, &[], &pages);
         let text = |items: &[Item]| items.iter().map(|i| i.text.clone()).collect::<Vec<_>>();
         assert_eq!(text(&nav.side), ["B of the C", "CONTEXT", "Q", "P", "Notes"]);
         assert_eq!(nav.side[3].href, Some(("p/index.html".into(), true)));
@@ -287,6 +313,6 @@ mod tests {
         assert_eq!(text(&nav.side[4].menu), ["X", "1 Intro Call"]);
         assert_eq!(nav.first(), Some("b-of-the-c.html"));
         let side: Vec<NavItem> = vec![toml::from_str("auto = \"p\"").unwrap()];
-        assert_eq!(text(&Nav::new(&[], &side, &pages).side), ["Z"]);
+        assert_eq!(text(&Nav::new(&[], &side, &[], &pages).side), ["Z"]);
     }
 }

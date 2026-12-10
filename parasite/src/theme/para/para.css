@@ -160,9 +160,10 @@ main { max-width: var(--measure); margin: 0 auto; min-width: 0; }
 .meta > span { font-weight: bold; margin-right: 0.3rem; }
 .categories, .tags { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 0.4rem; font-size: 0.85rem; }
 .categories li, .tags li { border: 1px solid var(--line); border-radius: 1rem; padding: 0 0.6rem; }
-.listing { padding-left: 1.2rem; }
+/* a listing: the derived pages' (ul.listing) and a page's own (div.listing) */
+ul.listing, div.listing > ul { padding-left: 1.2rem; }
 .listing li { margin: 0.5rem 0; }
-.listing time { color: var(--muted); }
+.listing time, .listing .date { color: var(--muted); }
 
 /* previous and next; the footer */
 .pager { display: flex; justify-content: space-between; gap: 1rem; margin: 2.5rem 0 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }

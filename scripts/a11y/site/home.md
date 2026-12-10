@@ -5,6 +5,12 @@ author: [A. Author, B. Author]
 date: 2026-12-09
 description: A description with `code` and [a link](more/other.md).
 categories: [one, two]
+listing:
+  - id: a-table
+    contents: "posts/*.md"
+    type: table
+    fields: [date, title, description]
+  - contents: "posts/*.md"
 ---
 
 A paragraph with `inline code`, [a link](more/other.md), [a link with
@@ -88,6 +94,13 @@ print("a tab's code")
 ```
 :::
 
+## Listings
+
+The posts as a table here, and as a list after the content:
+
+::: {#a-table}
+:::
+
 ## Included
 
 ::: {include="parts/included.md"}
@@ -110,6 +123,12 @@ import os
 def f(x: int = 0x1F, y="text\n") -> bool:
     """A docstring."""
     return x > 1.5 and os.path.exists(y)  # TODO: an alert
+```
+
+A block too wide for the page, which scrolls sideways (and so can be focused):
+
+```
+some-command --with-a-long-option=value --and-another-one=value --and-a-third-option=value --and-yet-another-option=value --until-the-line-is-far-too-wide-for-any-page
 ```
 
 ```{=html}

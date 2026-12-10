@@ -113,7 +113,10 @@ pub struct Writer {
     pub template: Option<PathBuf>,
     /// The template's variables.
     pub variables: BTreeMap<String, String>,
-    /// Run on the document before it is written, in order.
+    /// The filters the page names (Quarto's), run first, in `dir`.
+    pub page_filters: Vec<Filter>,
+    /// Then the profile's, in the site's directory (the Python
+    /// generator's).
     pub filters: Vec<Filter>,
     /// A table of contents, this deep (pandoc's `--toc-depth`).
     pub toc: Option<u8>,
@@ -124,7 +127,8 @@ pub struct Writer {
     /// pandoc's `--number-sections` and `--top-level-division`.
     pub number_sections: bool,
     pub top_level_division: Option<String>,
-    /// Where its external filters run: its source's directory (Quarto's).
+    /// Where the page's own external filters run: its source's directory
+    /// (Quarto's).
     pub dir: Option<PathBuf>,
     /// A transform after the filters, before citeproc: the theme's own,
     /// as Quarto's processing follows the user's filters.
@@ -167,27 +171,25 @@ impl Libpandoc {
 
     /// Every pandoc call passes here, so the trust mode holds by
     /// construction. `filters` have passed [`may_run`].
-    /// External filters run in `dir` (default: the site); `post` after
-    /// the filters.
-    #[allow(clippy::too_many_arguments)]
+    /// Each external filter runs in the directory given with it; `post`
+    /// after the filters.
     fn pandoc<'a>(
         &self,
         mut options: Value,
         input: &[u8],
         mut run: Vec<libpandoc::Filter<'a>>,
-        filters: &[Filter],
-        dir: Option<&Path>,
+        filters: impl Iterator<Item = (&'a Filter, &'a Path)>,
         post: Option<fn(&mut Document)>,
         trust: Trust,
     ) -> Result<Vec<u8>> {
         if trust == Trust::Untrusted {
             options["sandbox"] = json!({ "read": self.dirs });
         }
-        for f in filters {
+        for (f, dir) in filters {
             run.push(match f {
                 Filter::Wasm(p) => libpandoc::Filter::Wasm(self.wasm[p].clone()),
                 Filter::Lua(p) => libpandoc::Filter::lua(&p.to_string_lossy()),
-                Filter::External(p) => external(p, dir.unwrap_or(&self.dirs[0]))?,
+                Filter::External(p) => external(p, dir)?,
             });
         }
         if let Some(f) = post {
@@ -358,7 +360,9 @@ impl Engine for Libpandoc {
             let roots = roots.iter().map(|r| r.to_string_lossy().into_owned());
             first.push(libpandoc::Filter::panclude_roots(roots));
         }
-        let json = self.pandoc(options, source, first, &from.filters, None, None, trust)?;
+        let site = self.dirs[0].as_path();
+        let filters = from.filters.iter().map(|f| (f, site));
+        let json = self.pandoc(options, source, first, filters, None, trust)?;
         panir::from_slice(&json).map_err(|e| Error(e.to_string()))
     }
 
@@ -395,16 +399,10 @@ impl Engine for Libpandoc {
             options["toc-depth"] = json!(depth);
         }
         let input = panir::to_string(doc);
-        let dir = to.dir.as_deref();
-        self.pandoc(
-            options,
-            input.as_bytes(),
-            vec![],
-            &to.filters,
-            dir,
-            to.post,
-            trust,
-        )
+        let site = self.dirs[0].as_path();
+        let dir = to.dir.as_deref().unwrap_or(site);
+        let filters = (to.page_filters.iter().map(|f| (f, dir))).chain(to.filters.iter().map(|f| (f, site)));
+        self.pandoc(options, input.as_bytes(), vec![], filters, to.post, trust)
     }
 
     fn version(&self) -> String {

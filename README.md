@@ -2,6 +2,8 @@
 
 para.site in Rust: a static site generator on libpandoc. See `DESIGN.md`.
 
+M3f (site-10 and site-12 on `para`: listings in a page, as a
+list or a table; several sidebars, each on the pages it names) adds to
 M3e (four more sites on `para`: folder metadata, filters a page names,
 PDF profiles typeset by LaTeX or Typst, repository links, tabsets,
 notebooks' ANSI colours, `sitemap.xml` and `robots.txt`) adds to M3d

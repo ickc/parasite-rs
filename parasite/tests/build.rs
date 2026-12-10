@@ -692,10 +692,14 @@ fn profiles_and_filters() {
 filters = [{{ wasm = "f/q.wasm" }}, {{ lua = "f/l.lua" }}, {{ external = "f/ext.sh" }}]
 bibliography = "refs.yaml"
 
+[filters]
+"here.sh" = {{ external = "f/ext.sh" }}
+
 [profiles.html]
 label = "Report"
 css = ["https://example.org/x.css"]
 email-obfuscation = "javascript"
+filters = [{{ external = "f/ext.sh" }}]
 
 [profiles.slides.filters]
 
@@ -715,7 +719,12 @@ tex.packages = ["physics"]
         "function Str(s) if s.text == 'lua' then return pandoc.Str('LUA') end end\n",
     )
     .unwrap();
-    fs::write(site.join("f/ext.sh"), "#!/bin/sh\nexec sed s/extmark/EXTMARK/g\n").unwrap();
+    // (each run marks the first mark left with the directory it runs in)
+    fs::write(
+        site.join("f/ext.sh"),
+        "#!/bin/sh\nexec sed \"s/extmark/EXT-$(basename \"$PWD\")/\"\n",
+    )
+    .unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -728,7 +737,7 @@ tex.packages = ["physics"]
     .unwrap();
     fs::write(
         site.join("posts/c/two.md"),
-        "---\ntitle: Two\ndate: 2001-01-01\nformat:\n  html: default\n  slides:\n    metadata:\n      author: Slide Author\nnocite: |\n  @*\n---\n\n# One\n\nquiet lua extmark $x^2$ <me@example.org>\n\n::: {.content-visible when-format=\"html\"}\nonly-html\n:::\n\n::: {.content-hidden when-format=\"html\"}\nonly-slides\n:::\n",
+        "---\ntitle: Two\ndate: 2001-01-01\nformat:\n  html: default\n  slides:\n    metadata:\n      author: Slide Author\nnocite: |\n  @*\nfilters: [here.sh]\n---\n\n# One\n\nquiet lua extmark extmark extmark $x^2$ <me@example.org>\n\n::: {.content-visible when-format=\"html\"}\nonly-html\n:::\n\n::: {.content-hidden when-format=\"html\"}\nonly-slides\n:::\n",
     )
     .unwrap();
 
@@ -744,6 +753,8 @@ tex.packages = ["physics"]
     assert_eq!(
         warnings,
         [
+            format!("filters.\"here.sh\": filter `f/ext.sh`: {programs}: skipped"),
+            format!("profile `html`: filter `f/ext.sh`: {programs}: skipped"),
             format!("profile `pdf`: PDF: {programs}: skipped"),
             format!("read: filter `f/ext.sh`: {programs}: skipped"),
             "read: filter `f/l.lua`: an untrusted site's Lua filters are not run: skipped".into(),
@@ -756,7 +767,7 @@ tex.packages = ["physics"]
         (&slides, "only-slides", "only-html"),
     ] {
         assert!(out.contains(mine) && !out.contains(other), "{out}");
-        assert!(out.contains("Quiet lua extmark"), "{out}");
+        assert!(out.contains("Quiet lua extmark extmark extmark"), "{out}");
         assert!(out.contains(r#"\(x^2\)"#), "{out}");
         assert!(
             out.contains(r#"<script src="../../assets/js/mathjax-config.js"></script>"#),
@@ -795,7 +806,17 @@ tex.packages = ["physics"]
     let page = f.out("c/two/index.html");
     assert!(page.contains("Quiet LUA"), "{page}");
     if cfg!(all(unix, feature = "subprocess")) {
-        assert!(page.contains("EXTMARK"), "{page}");
+        // the read's and the profile's in the site's directory (the
+        // Python generator's), the page's own in its (Quarto's)
+        let here = site
+            .output()
+            .parent()
+            .unwrap()
+            .file_name()
+            .unwrap()
+            .to_string_lossy();
+        let marks = format!("EXT-{here} EXT-c EXT-{here}");
+        assert!(page.contains(&marks), "{page}");
         // (the PDF profile is made: no page asks for it)
         assert!(warned(&site).is_empty(), "{:?}", warned(&site));
     }
@@ -950,6 +971,112 @@ fn a_sidebar_is_a_site_input() {
         // a page added to it: every page, nothing read
         fs::write(f.site().join("parasite.toml"), config(", { href = \"p2.md\" }")).unwrap();
         assert_eq!(build(), stats(0, n + 1, n + 1));
+    }
+}
+
+/// A page's listings (Quarto's `listing`): the pages its `contents` name,
+/// as a table or a list, in its div or after its content. A listing page
+/// depends on the fields it shows of each page it lists: one more page it
+/// lists costs one render and write more (1 read, 2 renders, 2 writes) in a
+/// site of 10 and of 1,000 pages, and so does a new title of one; a change
+/// to a listed page's text past what the listing shows, 1, 1, 1. Several
+/// sidebars: a page shows the one naming it, none if none does.
+#[test]
+fn listings_and_sidebars() {
+    const CONFIG: &str = r#"[site]
+theme = "para"
+
+[[sidebars]]
+contents = [{ href = "rooms/index.md", menu = [{ href = "rooms/chat-1.md" }] }]
+[[sidebars]]
+contents = [{ href = "other/p0.md" }, { href = "other/p1.md" }]
+"#;
+    for n in [10, 1000] {
+        let tmp = tempfile::tempdir().unwrap();
+        let f = Fixture { tmp };
+        let site = f.site();
+        fs::create_dir_all(site.join("notes/deep")).unwrap();
+        fs::create_dir_all(site.join("rooms")).unwrap();
+        fs::create_dir_all(site.join("other")).unwrap();
+        fs::write(site.join("parasite.toml"), CONFIG).unwrap();
+        // (`*.md`, which pandoc reads as emphasis: the glob is as written)
+        fs::write(
+            site.join("notes/index.md"),
+            "---\ntitle: Notes\nlisting:\n  contents: \"*.md\"\n  type: table\n  sort: title\n  fields: [title, subtitle]\n---\n\nAll notes.\n",
+        )
+        .unwrap();
+        let note = |name: &str, title: &str, text: &str| {
+            let front = format!("---\ntitle: {title}\nsubtitle: Sub {title}\n---\n\n{text}\n");
+            fs::write(site.join(format!("notes/{name}.md")), front).unwrap();
+        };
+        note("b", "Beta", "First words of beta.");
+        note("a", "alpha", "First words of alpha.");
+        note("deep/d", "Deep", "Not listed: below.");
+        fs::write(
+            site.join("rooms/index.md"),
+            "---\ntitle: Rooms\nlisting:\n  - id: chats\n    contents: \"chat-*.md\"\n    sort: \"date desc\"\n---\n\n## The chats\n\n::: {#chats}\n:::\n\n## After\n",
+        )
+        .unwrap();
+        for (m, d) in [(1, "2026-01-05"), (2, "2026-02-05")] {
+            let text = format!("---\ntitle: Chat {m}\ndate: {d}\n---\n\n{m} messages.\n");
+            fs::write(site.join(format!("rooms/chat-{m}.md")), text).unwrap();
+        }
+        for i in 0..n {
+            fs::write(site.join(format!("other/p{i}.md")), format!("# P{i}\n")).unwrap();
+        }
+        let build = || f.open(Trust::Untrusted).unwrap().build().unwrap();
+        build();
+        let notes = f.out("notes/index.html");
+        // the page's own title block, then a table in the titles' order
+        assert!(notes.contains(r#"<header class="title-block">"#), "{notes}");
+        let (a, b) = (notes.find(">alpha</a>"), notes.find(">Beta</a>"));
+        assert!(a.is_some() && a < b && !notes.contains(">Deep</a>"), "{notes}");
+        assert!(
+            notes.contains(r#"<td><a href="../notes/a/">alpha</a></td>"#),
+            "{notes}"
+        );
+        assert!(notes.contains("<td>Sub alpha</td>"), "{notes}");
+        // a list in its div, newest first, with the first words
+        let rooms = f.out("rooms/index.html");
+        let main = &rooms[rooms.find("<main").unwrap()..];
+        let (chats, after) = (
+            main.find(r#"<div id="chats" class="listing">"#),
+            main.find(r#"<h2 id="after">"#),
+        );
+        let (two, one) = (main.find(">Chat 2</a>"), main.find(">Chat 1</a>"));
+        assert!(
+            chats.is_some() && chats < two && two < one && one < after,
+            "{rooms}"
+        );
+        assert!(rooms.contains("2 messages.</li>"), "{rooms}");
+        // the sidebars: each on the pages it names, with their previous
+        // and next; none elsewhere
+        let chat = f.out("rooms/chat-1/index.html");
+        assert!(chat.contains(r#"aria-current="page">Chat 1</a>"#), "{chat}");
+        assert!(
+            chat.contains(r#"<link rel="prev" href="../../rooms/" />"#),
+            "{chat}"
+        );
+        let p1 = f.out("other/p1/index.html");
+        assert!(
+            p1.contains(r#"<link rel="prev" href="../../other/p0/" />"#),
+            "{p1}"
+        );
+        assert!(!p1.contains("Chat 1"), "{p1}");
+        assert!(!f.out("notes/a/index.html").contains(r#"class="side""#));
+        // one more page listed: itself and the listing's page
+        note("c", "Gamma", "First words of gamma.");
+        assert_eq!(build(), stats(1, 2, 2));
+        assert!(f.out("notes/index.html").contains(">Gamma</a>"));
+        // a listed page's text past what the listing shows: itself; its
+        // title: itself and the listing's page
+        note("b", "Beta", "First words of beta.\n\nMore.");
+        assert_eq!(build(), stats(1, 1, 1));
+        note("b", "Beta again", "First words of beta.\n\nMore.");
+        assert_eq!(build(), stats(1, 2, 2));
+        // a page no listing and no sidebar names: itself
+        fs::write(site.join("other/new.md"), "# New\n").unwrap();
+        assert_eq!(build(), stats(1, 1, 1));
     }
 }
 

@@ -7,9 +7,13 @@ navigation, not Quarto's look. No framework. Embedded in the binary.
 - `page.html`: the one pandoc template, for pages and listings (a plain
   list), from pandoc's `default.html5` (BSD-3-Clause): the bar (the site's
   name, `[[nav]]` with menus, search, the mode's toggle), the sidebar
-  (`sidebar`), the table of contents (pandoc's `--toc`, on unless a page
+  (`sidebar`, or of `[[sidebars]]` the one naming the page), the table of contents (pandoc's `--toc`, on unless a page
   or `[site] toc` says false), the repository's links (`[site.repo]`),
-  the title block, previous and next, the footer.
+  the title block (with `date-modified`), previous and next, the footer.
+  A page's listings (`listing` in its front matter) are not the
+  template's: they are blocks in its body, a `div.listing` holding a
+  list (titles, `.date`, subtitles, descriptions) or a table, styled
+  here (`src/listing.rs`).
 - `item.html`: the partial for an entry of the bar or the sidebar: a link,
   a header, a separator (`---`), a section (a link, or a fold,
   `<details>`, if it has none) with its entries, calling `item2.html` for
@@ -32,7 +36,7 @@ navigation, not Quarto's look. No framework. Embedded in the binary.
   menu closed on a click elsewhere or Escape.
 
 Callouts get their title from a transform built in (`src/callout.rs`),
-run after a page's filters. A notebook's coloured output is `pre.ansi`
+run after a page's filters (none for `appearance="minimal"` without one). A notebook's coloured output is `pre.ansi`
 with spans `ansi-red`… (`src/notebook.rs`), coloured here.
 Every colour pair is tested by `scripts/a11y/run` (WCAG 2 AA, light and
 dark), in the real fonts (served to the test's browser from a copy).

@@ -1,7 +1,8 @@
 # The accessibility test's fixture (scripts/a11y/run): every place a colour
 # can go wrong, in the bar, the sidebar, the contents, the repository's
 # links, the footer and the page (a mermaid block's container, an included
-# block, a tabset, a notebook's coloured output), and the front page's
+# block, a tabset, a notebook's coloured output, a page's listings: a
+# table and a list), and the front page's
 # listing (bootblog4's cards, and a post's preview on its page); a sidebar
 # with a section in a section and a section that is a page.
 # scripts/a11y/run builds it once with each built-in theme.
