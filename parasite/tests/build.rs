@@ -432,6 +432,74 @@ fn notebooks_media_and_drafts() {
     );
 }
 
+/// The feed at the file its readers subscribe to, linked from every page.
+#[test]
+fn feed_file() {
+    let f = Fixture::blog(2);
+    let config = fs::read_to_string(f.site().join("parasite.toml")).unwrap();
+    let config = config.replace("feed = true", "feed = true\nfeed-file = \"index.xml\"");
+    fs::write(f.site().join("parasite.toml"), config).unwrap();
+    f.open(Trust::Untrusted).unwrap().build().unwrap();
+    assert!(f.out("index.xml").contains("<item>"));
+    assert!(!f.site().join("output/rss.xml").exists());
+    let post = f.out("c/p1/index.html");
+    assert!(post.contains(r#"href="../../index.xml""#), "{post}");
+}
+
+/// A profile's metadata file: its keys under a page's own, in that
+/// profile's outputs; a change to it renders its pages again.
+#[test]
+fn a_profile_metadata_file() {
+    let f = Fixture::blog(2);
+    let config = fs::read_to_string(f.site().join("parasite.toml")).unwrap();
+    let config = format!("{config}\n[profiles.html]\nmetadata-file = \"m.yml\"\n");
+    fs::write(f.site().join("parasite.toml"), config).unwrap();
+    fs::write(f.site().join("m.yml"), "subtitle: From the file\n").unwrap();
+    f.open(Trust::Untrusted).unwrap().build().unwrap();
+    let post = f.out("c/p1/index.html");
+    assert!(post.contains("From the file"), "{post}");
+    fs::write(f.site().join("m.yml"), "subtitle: Changed\n").unwrap();
+    f.open(Trust::Untrusted).unwrap().build().unwrap();
+    assert!(f.out("c/p1/index.html").contains("Changed"));
+}
+
+/// Open Graph's image: the page's `image`, or else its first, with its alt text.
+#[test]
+fn open_graph_image() {
+    let f = Fixture::blog(0);
+    let config = fs::read_to_string(f.site().join("parasite.toml")).unwrap();
+    let config = config.replace("feed = true", "feed = true\nopen-graph = true\ntheme = \"para\"");
+    fs::write(f.site().join("parasite.toml"), config).unwrap();
+    fs::create_dir_all(f.site().join("static/img")).unwrap();
+    for i in ["a", "b"] {
+        fs::write(f.site().join(format!("static/img/{i}.png")), "PNG").unwrap();
+    }
+    let post = |name: &str, image: &str| {
+        let text = format!(
+            "---\ntitle: {name}\ndate: 2000-01-01\n{image}---\n\n![A](../../static/img/a.png){{fig-alt='A \"q\"'}}\n"
+        );
+        fs::write(f.site().join(format!("posts/c/{name}.md")), text).unwrap();
+    };
+    post("first", "");
+    post("chosen", "image: ../../static/img/b.png\n");
+    f.open(Trust::Untrusted).unwrap().build().unwrap();
+    let og = |name: &str| {
+        let page = f.out(&format!("c/{name}/index.html"));
+        let at = page
+            .find(r#"<meta property="og:image" content=""#)
+            .unwrap_or_else(|| panic!("{page}"));
+        page[at..].split('"').nth(3).unwrap().to_string()
+    };
+    assert_eq!(og("first"), "https://example.org/blog/img/a.png");
+    assert_eq!(og("chosen"), "https://example.org/blog/img/b.png");
+    // its alt text in the attribute's quotes
+    let first = f.out("c/first/index.html");
+    assert!(
+        first.contains(r#"<meta property="og:image:alt" content="A &quot;q&quot;" />"#),
+        "{first}"
+    );
+}
+
 /// A profile whose pages are files, `{stem}.html` (a site of talks, each a file).
 #[test]
 fn pages_at_stem_html() {
@@ -536,6 +604,12 @@ fn a_blog() {
         "---\ntitle: When\ntags: [u]\nformat: [html, slides]\n---\n",
     )
     .unwrap();
+    // unlisted: built at its URL, shown nowhere else
+    fs::write(
+        f.site().join("posts/c/hidden.md"),
+        "---\ntitle: Hidden\ndate: 2000-01-09\ntags: [t]\nunlisted: true\n---\n\nHush.\n",
+    )
+    .unwrap();
     let mut site = f.open(Trust::Untrusted).unwrap();
     site.build().unwrap();
     assert_eq!(site.check().unwrap(), vec![]);
@@ -603,6 +677,7 @@ fn a_blog() {
         "categories/c/2000/index.html",
         "categories/c/index.html",
         "categories/index.html",
+        "c/hidden/index.html",
         "graph.json",
         "graph/index.html",
         "img/x.png",
@@ -629,6 +704,16 @@ fn a_blog() {
     want.sort();
     assert_eq!(outputs, want);
 
+    for o in [
+        "index.html",
+        "rss.xml",
+        "sitemap-2000.xml",
+        "tags/t/index.html",
+        "archive/2000/index.html",
+        "graph.json",
+    ] {
+        assert!(!f.out(o).contains("hidden"), "{o}: {}", f.out(o));
+    }
     let front = f.out("index.html");
     assert!(
         front.contains(r#"<a href="c/p11/" class="u-url">Post 11</a>"#),
@@ -1371,10 +1456,11 @@ contents = [{ href = "other/p0.md" }, { href = "other/p1.md" }]
 /// A listing shown by the site's pandoc template (`[listing-templates]`,
 /// read in the sandbox when untrusted), given its pages' front matter and
 /// its YAML file's items, in Quarto's order (case and all); and a page's
-/// own bibliography. A listed page's new front matter text, or one more
+/// own bibliography and style (`csl`). A listed page's new front matter text, or one more
 /// listed page: 1 read, 2 renders, 2 writes (1 write when the page itself
 /// does not show it); a change to the YAML file or
-/// to the bibliography reads the page naming it again: 1, 1, 1; in a site
+/// to the bibliography or the style reads the pages naming it again (1, 1, 1
+/// a page); in a site
 /// of 10 and of 1,000.
 #[test]
 fn a_template_listing_and_a_page_bibliography() {
@@ -1413,6 +1499,18 @@ fn a_template_listing_and_a_page_bibliography() {
             "---\ntitle: A book\nbibliography: ../refs.yaml\nnocite: \"@k\"\n---\n\nText.\n",
         )
         .unwrap();
+        // its own citation style, from its directory
+        fs::write(
+            site.join("other/styled.md"),
+            "---\ntitle: Styled\nbibliography: ../refs.yaml\ncsl: ../s.csl\nnocite: \"@k\"\n---\n\nText.\n",
+        )
+        .unwrap();
+        let style = |mark: &str| {
+            format!(
+                r#"<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0"><info><title>S</title><id>s</id><updated>2000-01-01T00:00:00+00:00</updated></info><citation><layout><text variable="title"/></layout></citation><bibliography><layout><text value="{mark} "/><text variable="title"/></layout></bibliography></style>"#
+            )
+        };
+        fs::write(site.join("s.csl"), style("Styled")).unwrap();
         let refs = |title: &str| {
             format!(
                 "- id: k\n  type: book\n  title: {title}\n  author: [{{family: Knuth, given: Donald}}]\n  issued: {{date-parts: [[1968]]}}\n"
@@ -1438,6 +1536,8 @@ fn a_template_listing_and_a_page_bibliography() {
         assert!(!map.contains("Skipped"), "{map}");
         let book = f.out("other/book/index.html");
         assert!(book.contains("Knuth, Donald. 1968. <em>The Art</em>"), "{book}");
+        let styled = f.out("other/styled/index.html");
+        assert!(styled.contains("Styled The art"), "{styled}");
         // a listed page's front matter the template shows (not its own
         // page: its bytes are the same), one more listed page
         note("a", "Alpha", "Note");
@@ -1453,8 +1553,15 @@ fn a_template_listing_and_a_page_bibliography() {
         assert_eq!(build(), stats(1, 1, 1));
         assert!(f.out("list/index.html").contains(">Web 2</a>"));
         fs::write(site.join("refs.yaml"), refs("The art, again")).unwrap();
-        assert_eq!(build(), stats(1, 1, 1));
+        assert_eq!(build(), stats(2, 2, 2));
         assert!(f.out("other/book/index.html").contains("<em>The Art, Again</em>"));
+        // the style: the page naming it
+        fs::write(site.join("s.csl"), style("Restyled")).unwrap();
+        assert_eq!(build(), stats(1, 1, 1));
+        assert!(
+            f.out("other/styled/index.html")
+                .contains("Restyled The art, again")
+        );
     }
 }
 

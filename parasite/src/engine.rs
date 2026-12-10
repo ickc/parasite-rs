@@ -339,7 +339,13 @@ pub(crate) fn pdf2svg(_: &Path, _: &Path, _: &Path) -> Result<()> {
 /// `\write18`; Typst's reads). LaTeX runs again while its log asks
 /// (cross-references, contents), three times at most, as pandoc does.
 #[cfg(feature = "subprocess")]
-pub(crate) fn typeset(source: &[u8], engine: PdfEngine, dir: &Path) -> Result<Vec<u8>> {
+pub(crate) fn typeset(
+    source: &[u8],
+    engine: PdfEngine,
+    opts: &[String],
+    pictures: &[(PathBuf, String)],
+    dir: &Path,
+) -> Result<Vec<u8>> {
     use std::process::Command;
     let io = crate::files::io;
     let _ = std::fs::remove_dir_all(dir);
@@ -351,11 +357,22 @@ pub(crate) fn typeset(source: &[u8], engine: PdfEngine, dir: &Path) -> Result<Ve
         PdfEngine::Typst => ("typst", "doc.typ"),
     };
     std::fs::write(dir.join(input), source).map_err(io(dir))?;
+    // the pictures it names, at their places in the output
+    for (from, to) in pictures {
+        let to = dir.join(to);
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent).map_err(io(parent))?;
+        }
+        std::fs::copy(from, &to).map_err(io(from))?;
+    }
     for _ in 0..3 {
         let mut c = Command::new(name);
         match engine {
-            PdfEngine::Typst => c.args(["compile", input, "doc.pdf"]),
-            _ => c.args(["-interaction=nonstopmode", "-halt-on-error", input]),
+            PdfEngine::Typst => c.args(["compile"]).args(opts).args([input, "doc.pdf"]),
+            _ => c
+                .args(["-interaction=nonstopmode", "-halt-on-error"])
+                .args(opts)
+                .arg(input),
         };
         let out = c
             .current_dir(dir)
@@ -377,7 +394,13 @@ pub(crate) fn typeset(source: &[u8], engine: PdfEngine, dir: &Path) -> Result<Ve
 }
 
 #[cfg(not(feature = "subprocess"))]
-pub(crate) fn typeset(_: &[u8], _: PdfEngine, _: &Path) -> Result<Vec<u8>> {
+pub(crate) fn typeset(
+    _: &[u8],
+    _: PdfEngine,
+    _: &[String],
+    _: &[(PathBuf, String)],
+    _: &Path,
+) -> Result<Vec<u8>> {
     Err(Error(
         programs(Program::Steered, Trust::Trusted).unwrap_err().into(),
     ))

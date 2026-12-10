@@ -11,7 +11,9 @@ use crate::Document;
 /// profile or its `unless-format` does not, `content-hidden` the other way
 /// round; and `format: {NAME: {metadata: {...}}}` in the front matter
 /// sets those fields, as do the other keys of `format: {NAME: {...}}`
-/// (Quarto's: `pdf-engine`, `documentclass`, `toc`).
+/// (Quarto's: `pdf-engine`, `documentclass`, `toc`). `format` itself is
+/// then gone: the other profiles' metadata is not this output's (a PDF's
+/// raw header, read as Markdown, would be a citation to citeproc here).
 pub(crate) fn for_profile(doc: &mut Document, name: &str) {
     struct Keep<'a>(&'a str);
     impl VisitMut for Keep<'_> {
@@ -34,10 +36,10 @@ pub(crate) fn for_profile(doc: &mut Document, name: &str) {
         }
     }
     Keep(name).visit_pandoc(doc);
-    if let Some(MetaValue::MetaMap(m)) = doc.meta.get("format")
-        && let Some(MetaValue::MetaMap(p)) = m.get(name)
+    if let Some(MetaValue::MetaMap(mut m)) = doc.meta.remove("format")
+        && let Some(MetaValue::MetaMap(p)) = m.remove(name)
     {
-        let mut fields = p.clone();
+        let mut fields = p;
         if let Some(MetaValue::MetaMap(f)) = fields.remove("metadata") {
             fields.extend(f);
         }
@@ -168,6 +170,9 @@ mod tests {
         };
         assert_eq!(text("html"), ("hh2o".into(), None));
         assert_eq!(text("slides"), ("so".into(), Some("A".into())));
+        let mut d = doc.clone();
+        for_profile(&mut d, "html");
+        assert!(!d.meta.contains_key("format"));
         // Quarto's `include-in-header` texts, after `header-includes`
         let mut doc: Document = panir::from_str(
             r#"{"pandoc-api-version":[1,23,1],"meta":{"header-includes":{"t":"MetaInlines","c":[{"t":"Str","c":"h"}]},"format":{"t":"MetaMap","c":{"html":{"t":"MetaMap","c":{"include-in-header":{"t":"MetaList","c":[{"t":"MetaMap","c":{"text":{"t":"MetaBlocks","c":[{"t":"Para","c":[{"t":"RawInline","c":["html","<x/>"]}]}]}}}]}}}}}},"blocks":[]}"#,

@@ -48,7 +48,7 @@ pub(crate) fn images(source: &[u8]) -> BTreeMap<String, Vec<u8>> {
 
 /// pannb's `main`, or `keep_inputs` when `keep_inputs`, on the cells (the
 /// top-level divs pandoc's reader makes): jupytext's front matter (a
-/// first raw cell) becomes the document's metadata; a code cell's result
+/// first raw cell) is the document's metadata, over the reader's; a code cell's result
 /// without an image that has a Markdown, HTML or LaTeX form is read from
 /// that form, by `read(text, reader)`; the cells' Python code is dropped
 /// unless `keep_inputs`; code cells lose their classes `cell` and `code`.
@@ -64,7 +64,9 @@ pub(crate) fn pannb(
     {
         let front = read(&r.text, "markdown")?;
         if !front.meta.is_empty() {
-            doc.meta = front.meta;
+            // over the reader's (the notebook's own, and the site's
+            // metadata file's)
+            doc.meta.extend(front.meta);
             doc.blocks.remove(0);
         }
     }

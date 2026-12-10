@@ -35,6 +35,9 @@ $endfor$
 $if(math)$
   $math$
 $endif$
+$if(mathjax-config)$
+  <script src="${root}$mathjax-config$"></script>
+$endif$
 $for(header-includes)$
   $header-includes$
 $endfor$
@@ -319,28 +322,19 @@ $elseif(maxScale)$
 $endif$
 $if(mathjax)$
 
-        math: {
+        // MathJax 4 (reveal.js's plugin for it), with the site's settings
+        // and pandoc's delimiters only (a `$$` in the text stays a dollar)
+        mathjax4: {
+          ...window.MathJax,
           mathjax: '$mathjaxurl$',
-          config: 'TeX-AMS_HTML-full',
-          tex2jax: {
-            inlineMath: [['\\(','\\)']],
-            displayMath: [['\\[','\\]']],
-            balanceBraces: true,
-            processEscapes: false,
-            processRefs: true,
-            processEnvironments: true,
-            preview: 'TeX',
-            skipTags: ['script','noscript','style','textarea','pre','code'],
-            ignoreClass: 'tex2jax_ignore',
-            processClass: 'tex2jax_process'
-          },
+          tex: { ...(window.MathJax || {}).tex, inlineMath: [['\\(', '\\)']], displayMath: [['\\[', '\\]']] },
         },
 $endif$
 
         // reveal.js plugins
         plugins: [
 $if(mathjax)$
-          RevealMath,
+          RevealMath.MathJax4,
 $endif$
 $if(highlight-js)$
           RevealHighlight,

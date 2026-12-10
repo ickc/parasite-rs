@@ -240,6 +240,14 @@ pub struct Profile {
     /// `pdf-engine` may choose another).
     #[serde(default)]
     pub engine: PdfEngine,
+    /// pandoc's `--pdf-engine-opt`: arguments given to the engine
+    /// (`--pdf-standard=a-2b` for Typst), after its own.
+    #[serde(default)]
+    pub pdf_engine_opts: Vec<String>,
+    /// pandoc's `--metadata-file` for this profile's outputs alone, from
+    /// the site's root: its keys under each page's own (a PDF's paper and
+    /// fonts, which the site's pages do not want).
+    pub metadata_file: Option<PathBuf>,
 }
 
 /// What makes a PDF: a TeX engine (from pandoc's LaTeX) or Typst (from
@@ -318,6 +326,10 @@ pub struct SiteConfig {
     /// An RSS feed (`rss.xml`) of the newest posts; needs `url`.
     #[serde(default)]
     pub feed: bool,
+    /// The feed's file, `rss.xml` unless named (where its readers already
+    /// subscribe: a feed reader follows no page's redirect).
+    #[serde(default = "rss")]
+    pub feed_file: String,
     /// A sitemap (`sitemap.xml`, the index of a piece a year) and a
     /// `robots.txt` naming it; needs `url`.
     #[serde(default)]
@@ -462,4 +474,8 @@ fn search_page() -> String {
 
 fn newest() -> usize {
     10
+}
+
+fn rss() -> String {
+    "rss.xml".into()
 }
