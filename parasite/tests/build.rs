@@ -1196,3 +1196,88 @@ mod links {
         }
     }
 }
+
+/// Folder metadata (Quarto's `_metadata.yml`): its folder's pages take its
+/// keys, those of a deeper one first, their own before either; it is an
+/// input of those pages alone, so a change to it, a new one or one removed
+/// reads, renders and writes its pages and nothing else. A filter a page
+/// names (`filters:`, here from its folder) runs if `[filters]` has it,
+/// for a trusted site only. A PDF profile (`format: pdf`) costs one more
+/// render and write per page that asks for it, typeset by a steered
+/// program (its engine typed): trusted only, if this build runs programs
+/// and LaTeX is here.
+#[test]
+fn folder_metadata_and_page_filters() {
+    let f = Fixture::new();
+    let site = f.site();
+    fs::write(
+        site.join("parasite.toml"),
+        "[[collections]]\ndir = \"\"\nexclude = [\"f\"]\n\n[filters]\n\"up.lua\" = { lua = \"f/up.lua\" }\n\n[profiles.html]\nfile = \"{stem}.html\"\n\n[profiles.pdf]\nwriter = \"pdf\"\nengine = \"pdflatex\"\nfile = \"{stem}.pdf\"\n",
+    )
+    .unwrap();
+    fs::create_dir(site.join("f")).unwrap();
+    fs::write(
+        site.join("f/up.lua"),
+        "function Str(s) if s.text == 'quiet' then return pandoc.Str('LOUD') end end\n",
+    )
+    .unwrap();
+    let pages = fs::read_dir(site.join("sub")).unwrap().count();
+    let all = |site: &Path| {
+        let n = |d: &Path| fs::read_dir(d).unwrap().filter(|e| e.as_ref().unwrap().path().extension().is_some_and(|x| x == "md")).count();
+        n(site) + n(&site.join("sub"))
+    };
+    let all = all(&site);
+    fs::write(site.join("sub/quiet.md"), "# Quiet\n\nquiet words\n").unwrap();
+    let folder = |text: &str| fs::write(site.join("sub/_metadata.yml"), text).unwrap();
+    folder("subtitle: From the folder\nfilters: [up.lua]\n");
+    let build = |trust| f.open(trust).unwrap().build().unwrap();
+    build(Trust::Trusted);
+    let quiet = f.out("sub/quiet.html");
+    assert!(quiet.contains("From the folder") && quiet.contains("LOUD words"), "{quiet}");
+    assert!(!f.out("a.html").contains("From the folder"));
+    // its pages alone (those of its folder)
+    folder("subtitle: Again\nfilters: [up.lua]\n");
+    let sub = pages + 1;
+    assert_eq!(build(Trust::Trusted), stats(sub, sub, sub));
+    // a new one, at the root: every page read and rendered; the folder's
+    // own subtitle wins in it, so its pages' bytes are the same, not written
+    fs::write(site.join("_metadata.yml"), "subtitle: From the root\n").unwrap();
+    assert_eq!(build(Trust::Trusted), stats(all + 1, all + 1, all + 1 - sub));
+    assert!(f.out("a.html").contains("From the root"));
+    assert!(f.out("sub/quiet.html").contains("Again"));
+    // one removed: its pages
+    fs::remove_file(site.join("sub/_metadata.yml")).unwrap();
+    assert_eq!(build(Trust::Trusted), stats(sub, sub, sub));
+    assert!(f.out("sub/quiet.html").contains("From the root"));
+    // untrusted: the filter is not run, and said so
+    folder("filters: [up.lua, nothing.lua]\nformat:\n  html: default\n  pdf: default\n");
+    let mut untrusted = f.open(Trust::Untrusted).unwrap();
+    untrusted.build().unwrap();
+    let mut warnings = warned(&untrusted);
+    warnings.sort();
+    let programs = match cfg!(feature = "subprocess") {
+        true => "an untrusted site cannot run programs",
+        false => "this build cannot run programs",
+    };
+    assert_eq!(
+        warnings,
+        [
+            format!("{sub} pages name the filter `nothing.lua`: not in [filters]: not run"),
+            "filters.\"up.lua\": filter `f/up.lua`: an untrusted site's Lua filters are not run: skipped".into(),
+            format!("profile `pdf`: PDF: {programs}: skipped"),
+        ]
+    );
+    assert!(f.out("sub/quiet.html").contains("quiet words"));
+    // trusted, with LaTeX: each of the folder's pages a PDF too, one more
+    // render and write each (pdflatex: pandoc's template under LuaTeX wants
+    // selnolig, which not every TeX has)
+    let latex = std::process::Command::new("pdflatex").arg("--version").output().is_ok();
+    if cfg!(all(unix, feature = "subprocess")) && latex {
+        let mut site = f.open(Trust::Trusted).unwrap();
+        site.build().unwrap();
+        assert!(f.site().join("output/sub/quiet.pdf").is_file());
+        assert!(f.out("sub/quiet.html").contains(r#"href="quiet.pdf""#));
+        folder("filters: [up.lua]\nformat:\n  html: default\n  pdf: default\nnumber-sections: true\n");
+        assert_eq!(build(Trust::Trusted), stats(sub, 2 * sub, 2 * sub));
+    }
+}

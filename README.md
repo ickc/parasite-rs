@@ -2,8 +2,11 @@
 
 para.site in Rust: a static site generator on libpandoc. See `DESIGN.md`.
 
-M3d (five more sites on `para`: `auto` sidebars, sections in sections,
-mermaid, Open Graph, includes by panclude) adds to M3c (the site's years as one value, programs in two classes, email
+M3e (four more sites on `para`: folder metadata, filters a page names,
+PDF profiles typeset by LaTeX or Typst, repository links, tabsets,
+notebooks' ANSI colours, `sitemap.xml` and `robots.txt`) adds to M3d
+(five more sites on `para`: `auto` sidebars, sections in sections,
+mermaid, Open Graph, includes by panclude), which adds to M3c (the site's years as one value, programs in two classes, email
 obfuscation, bootblog4's card grid, translations and OpenCC) adds to
 M3b (the small built-in theme `para`, with a sidebar and callouts, and
 the accessibility test of the built-in themes) and M4a (search, by
@@ -43,8 +46,9 @@ without `opencc`, OpenCC (pages converted into another script).
 The programs para.site may start (pdf2svg; pandoc-crossref, an external
 filter of trusted sites, built for libpandoc's pandoc) are declared in
 `pixi.toml`, with their hashes in `pixi.lock`: `pixi install`, then put
-`.pixi/envs/default/bin` on `PATH` to build sites. Building and testing
-para.site needs none of them.
+`.pixi/envs/default/bin` on `PATH` to build sites. A PDF profile's
+engine (LaTeX, Typst) is taken from `PATH`, the system's: TeX is too big
+for `pixi.toml`. Building and testing para.site needs none of them.
 
 ## License
 
