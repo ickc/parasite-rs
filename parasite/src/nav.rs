@@ -278,7 +278,7 @@ fn auto(dir: &str, pages: &Pages) -> Vec<Item> {
         }) else {
             continue;
         };
-        let (dirs, file) = rel.rsplit_once('/').map_or(("", rel), |s| s);
+        let (dirs, file) = rel.rsplit_once('/').unwrap_or(("", rel));
         let mut node = &mut tree;
         for d in dirs.split('/').filter(|d| !d.is_empty()) {
             node = node.dirs.entry(d).or_default();
