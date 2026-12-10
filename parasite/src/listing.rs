@@ -434,6 +434,60 @@ pub(crate) fn excerpt(blocks: &[Block], max: usize) -> String {
     out
 }
 
+/// A link preview's description cut from a longer text (an abstract):
+/// whole sentences from the start while they stay within `max` characters,
+/// at least the first; a first sentence over `max` cut at a space with "…".
+/// A sentence ends at `.`, `?` or `!` (and any closing quotes or brackets)
+/// before a space or the end, or at `。`, `？` or `！`; not at a single
+/// capital's dot ("J. Smith"). `text`'s spaces are single.
+pub(crate) fn opening(text: &str, max: usize) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= max {
+        return text.to_string();
+    }
+    let closing = |c: char| "\"')]»”’」』）".contains(c);
+    let mut end = 0;
+    for (i, &c) in chars.iter().enumerate().take(max) {
+        let cjk = "。？！".contains(c);
+        if !cjk && !".?!".contains(c) {
+            continue;
+        }
+        let mut j = i + 1;
+        while j < chars.len() && closing(chars[j]) {
+            j += 1;
+        }
+        let initial = c == '.'
+            && i > 0
+            && chars[i - 1].is_uppercase()
+            && (i == 1 || chars[i - 2] == ' ' || chars[i - 2] == '.');
+        if j <= max && (cjk || chars.get(j).is_none_or(|c| *c == ' ')) && !initial {
+            end = j;
+        }
+    }
+    if end > 0 {
+        return chars[..end].iter().collect();
+    }
+    // the first sentence is too long: its words within `max` with "…"
+    let mut out = String::new();
+    let mut n = 0;
+    for w in text.split(' ') {
+        let len = w.chars().count() + usize::from(n > 0);
+        if n + len > max - 1 {
+            break;
+        }
+        if n > 0 {
+            out.push(' ');
+        }
+        out.push_str(w);
+        n += len;
+    }
+    if out.is_empty() {
+        // a first word over `max` (a sentence of CJK without spaces)
+        out = chars[..max - 1].iter().collect();
+    }
+    out.trim_end_matches([',', ';', ':', '，', '、']).to_string() + "…"
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -499,5 +553,26 @@ mod tests {
         .unwrap();
         assert_eq!(excerpt(&doc.blocks, 175), "one two three");
         assert_eq!(excerpt(&doc.blocks, 8), "one two…");
+    }
+
+    #[test]
+    fn openings() {
+        // within the bound: whole
+        assert_eq!(opening("One. Two.", 200), "One. Two.");
+        // whole sentences within it, at least the first
+        assert_eq!(opening("One. Two? Three!", 10), "One. Two?");
+        assert_eq!(opening("One. Two three four.", 10), "One.");
+        // a quote closing the sentence is kept; no end inside "3.5" or "J."
+        assert_eq!(opening("He said “No.” Then.", 15), "He said “No.”");
+        assert_eq!(
+            opening("Version 3.5 by J. Smith. More text.", 30),
+            "Version 3.5 by J. Smith."
+        );
+        // a first sentence over the bound: cut at a space, with "…"
+        assert_eq!(opening("One two, three four five.", 12), "One two…");
+        assert_eq!(opening("Onetwothreefour five.", 8), "Onetwot…");
+        // CJK: its marks end a sentence without a space
+        assert_eq!(opening("第一句。第二句！第三句很长很长。", 9), "第一句。第二句！");
+        assert_eq!(opening("一二三四五六七八九十。", 5), "一二三四…");
     }
 }

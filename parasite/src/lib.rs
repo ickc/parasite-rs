@@ -2281,14 +2281,20 @@ impl Site {
         }
         let title = doc.meta.get("title").map(panir::stringify);
         // its description: its `description` (pandoc's `description-meta`),
-        // else its abstract's text, else on the front page the site's;
-        // else none (the site's line does not describe another page)
+        // else its abstract's opening sentences (`listing::opening`: its
+        // first paragraph, cut within 200 characters), else on the front
+        // page the site's; else none (the site's line does not describe
+        // another page)
         if !doc.meta.contains_key("description") {
+            let opening = |text: String| {
+                let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                listing::opening(&text, 200)
+            };
             let text = match doc.meta.get("abstract") {
                 Some(MetaValue::MetaBlocks(b)) => {
-                    b.iter().map(panir::stringify).collect::<Vec<_>>().join(" ")
+                    opening(b.first().map(panir::stringify).unwrap_or_default())
                 }
-                Some(a) => panir::stringify(a),
+                Some(a) => opening(panir::stringify(a)),
                 None if url.is_empty() || url == "index.html" => {
                     let mut d = meta(&site.description);
                     if let Some(c) = convert {
