@@ -876,6 +876,25 @@ tex.packages = ["physics"]
         assert!(page.contains(&marks), "{page}");
         // (the PDF profile is made: no page asks for it)
         assert!(warned(&site).is_empty(), "{:?}", warned(&site));
+        // each where its `cwd` says: the read's in the page's directory,
+        // the page's own in the site's
+        let config = fs::read_to_string(f.site().join("parasite.toml")).unwrap();
+        let config = config
+            .replace(
+                r#"{ external = "f/ext.sh" }]
+bibliography"#,
+                r#"{ external = "f/ext.sh", cwd = "page" }]
+bibliography"#,
+            )
+            .replace(
+                r#""here.sh" = { external = "f/ext.sh" }"#,
+                r#""here.sh" = { external = "f/ext.sh", cwd = "site" }"#,
+            );
+        fs::write(f.site().join("parasite.toml"), config).unwrap();
+        f.open(Trust::Trusted).unwrap().build().unwrap();
+        let page = f.out("c/two/index.html");
+        let marks = format!("EXT-c EXT-{here} EXT-{here}");
+        assert!(page.contains(&marks), "{page}");
     }
 }
 

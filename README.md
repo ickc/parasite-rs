@@ -55,6 +55,9 @@ filter of trusted sites, built for libpandoc's pandoc) are declared in
 `.pixi/envs/default/bin` on `PATH` to build sites. A PDF profile's
 engine (LaTeX, Typst) is taken from `PATH`, the system's: TeX is too big
 for `pixi.toml`. Building and testing para.site needs none of them.
+An external filter runs in the site's directory, or, when a page names
+it (`[filters]`), in the page's; `cwd = "site"` or `cwd = "page"` beside
+`external` chooses (`{ external = "pantable", cwd = "page" }`).
 
 ## License
 

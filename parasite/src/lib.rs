@@ -46,7 +46,9 @@ use serde::{Deserialize, Serialize};
 
 use config::{Collection, Config};
 use derive::{Derived, derive, segment, year, years};
-pub use engine::{Document, Engine, Filter, Libpandoc, Program, Reader, Trust, Writer, may_run, programs};
+pub use engine::{
+    Cwd, Document, Engine, Filter, Libpandoc, Program, Reader, Trust, Writer, may_run, programs,
+};
 use files::{confined, copy_file, io, output_dir, walk, write_file};
 pub use listing::Listing;
 pub use record::Record;
@@ -379,6 +381,7 @@ impl Site {
             default_image_extension: read.default_image_extension.clone(),
             ipynb_output: read.ipynb.output.clone(),
             include: None,
+            dir: None,
         };
         let (mut profiles, mut skipped) = (BTreeMap::new(), vec![]);
         for (name, p) in &config.profiles {
@@ -691,10 +694,11 @@ impl Site {
         if path.ends_with(".ipynb") {
             reader.format = self.config.read.ipynb.from.clone().unwrap_or("ipynb".into());
         }
+        let dir = self.root.join(path).parent().map(Path::to_path_buf);
         if let Some(roots) = &self.includes {
-            let dir = self.root.join(path).parent().map(Path::to_path_buf);
-            reader.include = Some((roots.clone(), dir.unwrap_or(self.root.clone())));
+            reader.include = Some((roots.clone(), dir.clone().unwrap_or(self.root.clone())));
         }
+        reader.dir = dir;
         reader
     }
 
@@ -1860,7 +1864,7 @@ fn runnable(
 ) -> Result<Vec<Filter>> {
     let mut run = Vec::new();
     for f in fs {
-        let (Filter::Wasm(p) | Filter::Lua(p) | Filter::External(p)) = f;
+        let (Filter::Wasm(p) | Filter::Lua(p) | Filter::External(p, _)) = f;
         if let Err(why) = may_run(f, trust) {
             left_out.push(format!("{whose}: filter `{}`: {why}: skipped", p.display()));
             continue;
@@ -1875,8 +1879,8 @@ fn runnable(
                 }
             }
             // a program by its name, on `PATH`, or by its path in the site
-            Filter::External(_) if p.components().count() == 1 => f.clone(),
-            Filter::External(_) => Filter::External(root.join(p)),
+            Filter::External(_, _) if p.components().count() == 1 => f.clone(),
+            Filter::External(_, cwd) => Filter::External(root.join(p), *cwd),
         };
         code.push(format!("{f:?}").into_bytes());
         run.push(f);
