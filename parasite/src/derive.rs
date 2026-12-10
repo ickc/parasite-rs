@@ -3,13 +3,13 @@
 //! buckets by year; so are a category's and a tag's. The feed carries the
 //! newest posts; the sitemap is a piece a year behind an index.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use panir::{Attr, Block, Header, Inline, Link, MetaValue, Target};
 use quick_xml::escape::escape;
 
 use crate::config::SiteConfig;
-use crate::record::relative;
+use crate::record::{out_file, page_dir, relative};
 use crate::{Document, Record};
 
 /// A derived output: a page rendered with the site's template, or bytes.
@@ -92,7 +92,52 @@ pub(crate) fn derive<'a>(
     if site.sitemap {
         out.extend(sitemap(&records, &base));
     }
+    out.extend(aliases(&records, &site.lang));
     out
+}
+
+/// Quarto's `aliases`: a page at each, where no page is, sending the
+/// reader to the page that names it. An alias is from the page's
+/// directory, or from the root with `/`; a directory's (`a/`, `a`) is
+/// its `index.html`; a fragment is dropped (the reader's own is kept).
+fn aliases(records: &[&Record], lang: &str) -> Vec<(String, Derived)> {
+    let taken: BTreeSet<String> = records.iter().map(|r| out_file(&r.url, "index.html")).collect();
+    let mut out = BTreeMap::new();
+    for r in records {
+        for alias in &r.aliases {
+            let path = alias.split('#').next().unwrap_or_default();
+            let path = match path.rsplit('/').next().is_some_and(|n| n.contains('.')) {
+                true => path.to_string(),
+                false => format!("{}/index.html", path.trim_end_matches('/')),
+            };
+            let Some(at) = (match path.strip_prefix('/') {
+                Some(p) => normal(p),
+                None => normal(&format!("{}{path}", page_dir(&r.url))),
+            }) else {
+                continue;
+            };
+            if !taken.contains(&at) {
+                let html = redirect(&relative(&at, &r.url), lang);
+                out.entry(at).or_insert(Derived::Bytes(html));
+            }
+        }
+    }
+    out.into_iter().collect()
+}
+
+/// `a/./b/../c` → `a/c`; `None` above the root.
+fn normal(path: &str) -> Option<String> {
+    let mut parts = Vec::new();
+    for c in path.split('/') {
+        match c {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            c => parts.push(c),
+        }
+    }
+    Some(parts.join("/"))
 }
 
 /// The year of a date `YYYY-MM-DD…` (or `YYYY`).
@@ -321,12 +366,15 @@ fn rfc822(date: &str) -> Option<String> {
     Some(format!("{d} {month} {y} 00:00:00 +0000"))
 }
 
-/// A page sending the reader to `url`, from the root, at once.
+/// A page sending the reader to `url` (relative to it) at once, with the
+/// query and fragment the reader came with (by script; without, a
+/// refresh, without them).
 pub(crate) fn redirect(url: &str, lang: &str) -> Vec<u8> {
     let (u, l) = (escape(url), escape(lang));
     let head = format!("<title>{u}</title>\n<meta http-equiv=\"refresh\" content=\"0;URL='{u}'\" />");
+    let script = "<script>location.replace(document.links[0].getAttribute('href') + location.search + location.hash)</script>";
     format!(
-        "<!DOCTYPE html>\n<html xmlns=\"http://www.w3.org/1999/xhtml\" lang=\"{l}\" xml:lang=\"{l}\">\n<head>\n<meta charset=\"utf-8\" />\n{head}\n</head>\n<body>\n<p><a href=\"{u}\">{u}</a></p>\n</body>\n</html>\n"
+        "<!DOCTYPE html>\n<html xmlns=\"http://www.w3.org/1999/xhtml\" lang=\"{l}\" xml:lang=\"{l}\">\n<head>\n<meta charset=\"utf-8\" />\n{head}\n</head>\n<body>\n<p><a href=\"{u}\">{u}</a></p>\n{script}\n</body>\n</html>\n"
     )
     .into_bytes()
 }
@@ -388,5 +436,26 @@ mod tests {
             Some("28 Jul 2021 00:00:00 +0000")
         );
         assert!(!segment("../x") && !segment("") && segment("site-07"));
+    }
+
+    #[test]
+    fn redirects() {
+        let page = |url: &str, aliases: &[&str]| Record {
+            url: url.into(),
+            aliases: aliases.iter().map(|a| a.to_string()).collect(),
+            ..Record::default()
+        };
+        let a = page(
+            "a/b/c.html",
+            &["../c.html", "../../x/", "/y", "../b/d.html#s", "../../../z.html"],
+        );
+        let b = page("a/c.html", &["../q.html"]);
+        let out = aliases(&[&a, &b], "en");
+        let names: Vec<&str> = out.iter().map(|o| o.0.as_str()).collect();
+        // a/c.html is a page: no alias there
+        assert_eq!(names, ["a/b/d.html", "q.html", "x/index.html", "y/index.html"]);
+        let Derived::Bytes(html) = &out[0].1 else { panic!() };
+        let html = String::from_utf8_lossy(html);
+        assert!(html.contains("href=\"../../a/b/c.html\""), "{html}");
     }
 }

@@ -1571,13 +1571,13 @@ impl Site {
     fn listed(&self, path: &str, record: &Record) -> Vec<Vec<&Record>> {
         let dir = path.rsplit_once('/').map_or("", |d| d.0);
         let each = |l: &Listing| {
-            let mut items: Vec<&Record> = (self.index.sources.iter())
+            let mut items: Vec<(&str, &Record)> = (self.index.sources.iter())
                 .filter(|(p, s)| *p != path && !s.record.draft && s.record.translation.is_empty())
                 .filter(|(p, _)| l.names(dir, p))
-                .map(|(_, s)| &s.record)
+                .map(|(p, s)| (p.as_str(), &s.record))
                 .collect();
-            l.sort(&mut items);
-            items
+            l.sort(dir, &mut items);
+            items.into_iter().map(|i| i.1).collect()
         };
         record.listings.iter().map(each).collect()
     }
@@ -1660,6 +1660,7 @@ impl Site {
         let mut variables = BTreeMap::from([
             ("root".to_string(), root),
             ("footer".to_string(), site.footer.replace("{years}", years)),
+            ("announcement".to_string(), site.announcement.clone()),
             ("header-includes".to_string(), site.header_includes.clone()),
             ("include-after".to_string(), profile.include_after.clone()),
             ("logo".to_string(), site.logo.clone()),

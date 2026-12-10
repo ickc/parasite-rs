@@ -281,6 +281,10 @@ pub struct SiteConfig {
     /// dates).
     #[serde(default)]
     pub footer: String,
+    /// Raw HTML above the bar on every page, set apart as a warning
+    /// (Quarto's announcement; the `para` theme).
+    #[serde(default)]
+    pub announcement: String,
     /// How many posts the front page, a tag's and a category's page, and
     /// the feed show: the newest.
     #[serde(default = "newest")]

@@ -38,6 +38,14 @@ pub struct Record {
     /// The listings it shows (its `listing`, Quarto's).
     #[serde(default)]
     pub listings: Vec<crate::listing::Listing>,
+    /// Its `output-file` (Quarto's): its file's name in its directory,
+    /// instead of its source's (an extension is dropped: the profile's).
+    #[serde(default)]
+    pub output_file: String,
+    /// Its `aliases` (Quarto's): where it was, as written, from its
+    /// directory or from the root (`/a.html`); a page there redirects to it.
+    #[serde(default)]
+    pub aliases: Vec<String>,
     /// Its preview (`image`), as written: a file it names (`files`).
     pub image: String,
     pub tags: Vec<String>,
@@ -138,6 +146,8 @@ pub(crate) fn record(path: &str, doc: &Document) -> Record {
         subtitle: field("subtitle"),
         excerpt: crate::listing::excerpt(&doc.blocks, 175),
         listings: crate::listing::listings(doc.meta.get("listing")),
+        output_file: field("output-file"),
+        aliases: list("aliases"),
         image: field("image"),
         tags: list("tags"),
         categories: list("categories"),
@@ -175,10 +185,18 @@ pub(crate) fn place(
         "" => path,
         dir => &path[dir.len() + 1..],
     };
-    let stem = match rel.rsplit_once('.') {
+    let mut stem = match rel.rsplit_once('.') {
         Some((s, _)) if !s.ends_with('/') && !s.is_empty() => s,
         _ => rel,
-    };
+    }
+    .to_string();
+    // its `output-file`, a name in its directory
+    let named = &record.output_file;
+    if !named.is_empty() && !named.contains('/') && !named.starts_with('.') {
+        let name = named.rsplit_once('.').map_or(named.as_str(), |s| s.0);
+        stem = format!("{}{name}", page_dir(&stem));
+    }
+    let stem = stem.as_str();
     let out = match collection.out.as_str() {
         "" => String::new(),
         o => format!("{}/", o.trim_end_matches('/')),
@@ -354,6 +372,15 @@ mod tests {
         assert_eq!(at("posts/a/n.ipynb"), ("a/n/".into(), true, "a".into()));
         assert_eq!(at("posts/a/s.markdown"), ("slides/a/s/".into(), false, "".into()));
         assert_eq!(at("src/a/b.c.md"), ("s/a/b.c.html".into(), true, "a".into()));
+        let mut r = Record {
+            output_file: "intro".into(),
+            ..Record::default()
+        };
+        place(&mut r, "src/a/10-intro.md", &cs[3], |p| p == "s");
+        assert_eq!(r.url, "s/a/intro.html");
+        r.output_file = "b.html".into();
+        place(&mut r, "x/a.md", &cs[0], |_| false);
+        assert_eq!(r.url, "x/b/");
         assert!(collection(&cs[1..], "posts/x.txt").is_none());
         assert!(collection(&cs[1..], "posts/x.md").is_none());
         assert!(collection(&cs[1..], "posts/y/a.md").is_none());

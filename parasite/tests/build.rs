@@ -1011,7 +1011,9 @@ contents = [{ href = "other/p0.md" }, { href = "other/p1.md" }]
         };
         note("b", "Beta", "First words of beta.");
         note("a", "alpha", "First words of alpha.");
-        note("deep/d", "Deep", "Not listed: below.");
+        // (a name alone is at any depth below the page: the Python build's
+        // rule, a .gitignore's)
+        note("deep/d", "Deep", "Listed too.");
         fs::write(
             site.join("rooms/index.md"),
             "---\ntitle: Rooms\nlisting:\n  - id: chats\n    contents: \"chat-*.md\"\n    sort: \"date desc\"\n---\n\n## The chats\n\n::: {#chats}\n:::\n\n## After\n",
@@ -1030,7 +1032,8 @@ contents = [{ href = "other/p0.md" }, { href = "other/p1.md" }]
         // the page's own title block, then a table in the titles' order
         assert!(notes.contains(r#"<header class="title-block">"#), "{notes}");
         let (a, b) = (notes.find(">alpha</a>"), notes.find(">Beta</a>"));
-        assert!(a.is_some() && a < b && !notes.contains(">Deep</a>"), "{notes}");
+        let d = notes.find(">Deep</a>");
+        assert!(a.is_some() && a < b && b < d, "{notes}");
         assert!(
             notes.contains(r#"<td><a href="../notes/a/">alpha</a></td>"#),
             "{notes}"
@@ -1077,6 +1080,18 @@ contents = [{ href = "other/p0.md" }, { href = "other/p1.md" }]
         // a page no listing and no sidebar names: itself
         fs::write(site.join("other/new.md"), "# New\n").unwrap();
         assert_eq!(build(), stats(1, 1, 1));
+        // named by its `output-file`, with an alias: itself and the page
+        // sending the reader there
+        let moved =
+            "---\ntitle: Moved\noutput-file: here.html\naliases: [../old.html, /notes/a/index.html]\n---\n";
+        fs::write(site.join("other/moved.md"), moved).unwrap();
+        assert_eq!(build(), stats(1, 2, 2));
+        assert!(f.out("other/here/index.html").contains(">Moved</h1>"));
+        // (from its directory, `other/here/`)
+        let old = f.out("other/old.html");
+        assert!(old.contains(r#"<a href="../other/here/">"#), "{old}");
+        // (not where a page is)
+        assert!(!f.out("notes/a/index.html").contains("location.replace"));
     }
 }
 
