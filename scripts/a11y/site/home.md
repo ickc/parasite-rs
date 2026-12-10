@@ -112,6 +112,12 @@ def f(x: int = 0x1F, y="text\n") -> bool:
     return x > 1.5 and os.path.exists(y)  # TODO: an alert
 ```
 
+A block too wide for the page, which scrolls sideways (and so can be focused):
+
+```
+some-command --with-a-long-option=value --and-another-one=value --and-a-third-option=value --and-yet-another-option=value --until-the-line-is-far-too-wide-for-any-page
+```
+
 ```{=html}
 <p>Every token class pandoc's highlighter writes, each on the block's background:</p>
 <div class="sourceCode"><pre class="sourceCode"><code class="sourceCode"><span class="al">al</span> <span class="an">an</span> <span class="at">at</span> <span class="bn">bn</span> <span class="bu">bu</span> <span class="cf">cf</span> <span class="ch">ch</span> <span class="cn">cn</span> <span class="co">co</span> <span class="site-02">site-02</span>

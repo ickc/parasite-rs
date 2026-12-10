@@ -205,6 +205,12 @@ $endif$
     $endif$
   </div>
 </div>
+<script>
+  // a block that scrolls sideways can be focused, to scroll it by keys
+  document.querySelectorAll('pre, table').forEach(function (e) {
+    if (e.scrollWidth > e.clientWidth) e.tabIndex = 0;
+  });
+</script>
 <script src="https://cdn.jsdelivr.net/npm/jquery@3/dist/jquery.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@4/dist/js/bootstrap.bundle.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/tocbot@4/dist/tocbot.min.js"></script>
