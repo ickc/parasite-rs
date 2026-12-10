@@ -848,11 +848,20 @@ impl Site {
         (!hidden && !skipped && ours).then_some(rel)
     }
 
+    /// Whether notebooks are read with pandoc's `best` (the default).
+    fn ipynb_best(&self) -> bool {
+        matches!(self.config.read.ipynb.output.as_deref(), None | Some("best"))
+    }
+
     /// The reader of the source `path`: a notebook's, or Markdown.
     fn reader_of(&self, path: &str) -> Reader {
         let mut reader = self.reader.clone();
         if path.ends_with(".ipynb") {
             reader.format = self.config.read.ipynb.from.clone().unwrap_or(IPYNB.into());
+            // `best` chosen for HTML after the read ([`notebook::best`])
+            if self.ipynb_best() {
+                reader.ipynb_output = Some("all".into());
+            }
         }
         let dir = self.root.join(path).parent().map(Path::to_path_buf);
         if let Some(roots) = &self.includes {
@@ -1582,6 +1591,9 @@ impl Site {
             Ok(svg)
         };
         if path.ends_with(".ipynb") {
+            if self.ipynb_best() {
+                notebook::best(&mut doc);
+            }
             let read = |text: &str, from: &str| {
                 self.engine
                     .read(text.as_bytes(), &Reader::plain(from), self.trust)

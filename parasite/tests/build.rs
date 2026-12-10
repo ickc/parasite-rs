@@ -717,6 +717,45 @@ fn notebooks_media_and_drafts() {
     );
 }
 
+/// A notebook's output in several forms, read with the default `best`:
+/// the form pandoc chooses for HTML (the HTML of a displayed table, not
+/// its plain text), though the read is one for every profile.
+#[test]
+fn a_notebook_output_by_its_best_form() {
+    let f = Fixture::blog(0);
+    let config = fs::read_to_string(f.site().join("parasite.toml")).unwrap();
+    let config = config.replace("dir = \"pages\"", "dir = \"pages\"\next = [\".md\", \".ipynb\"]");
+    fs::write(f.site().join("parasite.toml"), config).unwrap();
+    let png =
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+    let nb = serde_json::json!({
+        "nbformat": 4, "nbformat_minor": 5, "metadata": {},
+        "cells": [
+            {"cell_type": "code", "execution_count": 1, "metadata": {}, "source": "display(t)", "outputs": [
+                {"output_type": "display_data", "metadata": {},
+                 "data": {"text/html": "<table><tr><td>shown</td></tr></table>", "text/plain": "<IPython.core.display.HTML object>"}},
+                {"output_type": "execute_result", "execution_count": 1, "metadata": {},
+                 "data": {"text/html": "<table><tr><td>result</td></tr></table>", "text/plain": "plain result"}},
+                {"output_type": "display_data", "metadata": {}, "data": {"image/png": png, "text/plain": "<Figure>"}},
+                {"output_type": "stream", "name": "stdout", "text": "\u{1b}[31mred\u{1b}[0m words"}
+            ]}
+        ]
+    });
+    fs::write(f.site().join("pages/nb.ipynb"), nb.to_string()).unwrap();
+    let mut site = f.open(Trust::Untrusted).unwrap();
+    site.build().unwrap();
+    assert_eq!(site.check().unwrap().faults, vec![]);
+    let nb = f.out("nb/index.html");
+    assert!(nb.contains("<td>shown</td>") && !nb.contains("IPython"), "{nb}");
+    assert!(
+        nb.contains("<td>result</td>") && !nb.contains("plain result"),
+        "{nb}"
+    );
+    assert!(nb.contains(".png\"") && !nb.contains("Figure"), "{nb}");
+    // escapes left out, as pandoc's `best` does
+    assert!(nb.contains("red words") && !nb.contains("ansi-red"), "{nb}");
+}
+
 /// A PNG's signature and header, `w` by `h`: what a gallery reads of it.
 fn png(w: u32, h: u32) -> Vec<u8> {
     let mut b = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();

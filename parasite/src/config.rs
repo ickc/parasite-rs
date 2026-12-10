@@ -190,7 +190,8 @@ pub struct Ipynb {
     /// pandoc's reader, with extensions (default `ipynb+smart+footnotes`:
     /// the Markdown cells read with the two pandoc's Markdown has on).
     pub from: Option<String>,
-    /// pandoc's `--ipynb-output` (`all`, `none`; default `best`).
+    /// pandoc's `--ipynb-output` (`all`, `none`; default `best`, chosen
+    /// as pandoc chooses for HTML).
     pub output: Option<String>,
     /// Keep the cells' Python code (pannb's `keep_inputs`; default: dropped,
     /// pannb's `main`).
