@@ -444,7 +444,14 @@ built-in themes turn pandoc's own document style off (`document-css`).
   recurse forever). Entries are resolved once a build from the records.
 - `[[sidebars]]`, each with its `contents`, is shown on the pages it names,
   a page showing the first naming it; `sidebar`, if set, on the others; a
-  page neither names has none.
+  page neither names has none. A sidebar's `file` (from the site's root,
+  inside it when untrusted) is a TOML file holding its `contents` instead,
+  for a book's contents a script of the site writes; read when the site is
+  opened, as the config is (an editor opens the site again). It is not a
+  site input: what it holds reaches a page as every sidebar's entries do,
+  through the sidebar's file and which sidebar the page shows, so a page
+  added to it costs that file and that page (`a_sidebar_from_a_file`). It
+  holds entries only: no general include of another config.
 - **The bar** is on every page, its page's entry marked current, and is a
   site input by its key.
 - **A sidebar is a file of its own**: `assets/sidebar.html` (`sidebar`),
@@ -544,8 +551,8 @@ failure does not ship. `scripts/a11y/run` builds the fixture
 inside a heading, a link, a callout or a table, links inside each, each
 syntax-highlighting token on its background, a listing's cards, the tags' overview, a post's
 tags, a wide code block, listings as a list, a table and by a template, an
-announcement, an abstract, a bibliography, a notebook's coloured output)
-with each built-in theme, and runs axe-core (WCAG 2 A and AA) in
+announcement, an abstract, a bibliography, a notebook's coloured output,
+a gallery) with each built-in theme, and runs axe-core (WCAG 2 A and AA) in
 Playwright's Chromium, in its container with no network, in light and in
 dark, and Tabs through every focus stop checking for an outline or a
 shadow; more built pages may be given as arguments.
@@ -565,6 +572,10 @@ shadow; more built pages may be given as arguments.
   and never drawn closed there (checked before each frame), and closed
   there, closed on the first. The sidebar's and the menu's own files are
   checked as pages.
+- A page with a gallery: every picture's link is reached by Tab; the
+  lightbox opens on Enter, goes to the next picture by the arrow key,
+  passes axe while open, and closes on Escape with the focus back in the
+  gallery.
 - bootblog4 has no dark mode, so its dark run is its light one. A deck is
   not in the fixture; it is checked as a built page given to the run.
 - Not in `scripts/ci-local` nor in CI: it needs podman, Playwright's image
@@ -574,7 +585,12 @@ shadow; more built pages may be given as arguments.
 
 Every HTML output is parsed as XML (`quick-xml`) in the tests and by `para
 check`; a page that fails names its first error
-(`the_fixture_builds_valid_xhtml`).
+(`the_fixture_builds_valid_xhtml`). `para check` reads the HTML files the
+last build wrote, as the cache's index records them, so a file another
+step put in the output (another tool's API docs) is not checked; with no
+build recorded (a new or deleted cache) it says so and checks nothing.
+`--all` reads every HTML file in the output but the site's static files
+(`check_reads_what_the_build_wrote`).
 
 ## Filters
 
@@ -670,7 +686,10 @@ shows the PDF, one warning counting the pages. A link to a source
 ### Notebooks
 
 Read by pandoc's ipynb reader as stored: nothing in them runs.
-`[read.ipynb]` has `from` (the reader with extensions), `output`
+`[read.ipynb]` has `from` (the reader with extensions; default
+`ipynb+smart+footnotes`, as pandoc's `ipynb` reader has off the two
+extensions its Markdown has on: curly quotes, and footnotes, defined in
+the cell that cites them, as the reader reads each cell alone), `output`
 (`--ipynb-output`), `keep-inputs` and `display`. Built in, after the read's
 filters: jupytext's front matter (a first raw cell) is the metadata, over
 the reader's (`metadata-file`'s keys reach a notebook); a
@@ -682,6 +701,57 @@ pandoc's reader gives them. With `output = "all"`, an output's ANSI SGR
 colours (the eight and their bright forms) and bold become spans (`<pre
 class="ansi">`, classes `ansi-red`…, tested for contrast in both modes);
 every other escape is left out.
+
+### Galleries
+
+A div naming a folder, `::: {gallery=FOLDER}`, is a gallery: a transform
+built in, at the read (`src/gallery.rs`), gives it the class `gallery`,
+drops the attribute and puts after what it holds (a caption, say) a list
+of the folder's pictures (`.avif`, `.gif`, `.jpeg`, `.jpg`, `.png`,
+`.svg`, `.webp`; not a hidden file), in name order (byte order: number
+names with leading zeros). The folder is found as a file a page names is
+(from the source's directory, then the site's root; `/x` from the root
+only; untrusted, inside the site); not there, it is the page's error.
+
+- **Each picture** is a link to it holding it: `alt` its file's name made
+  readable (no extension, `-` and `_` as spaces: `2024-05_beach.jpg` is
+  "2024 05 beach"), `loading="lazy"`, and on the link its size
+  (`data-pswp-width`, `-height`, read from its header by the `imagesize`
+  crate, no decoding) for the lightbox. No caption file is read: no site
+  has needed one ("Later").
+- **The pictures are copied as media are** ("Media"): in a `[media]`
+  directory at their place, once however many pages show them; in a
+  `[files]` one, copied whole; elsewhere, beside the page by their hash,
+  the link too.
+- **Without script** it is a grid of pictures, each a link to its file:
+  complete. Each theme's style sheet makes the grid (squares about 9rem
+  wide, the picture cut to fit by `object-fit: cover`).
+- **With script**, a lightbox: PhotoSwipe 5.4.4 (MIT), a pinned copy as
+  reveal.js is (`theme/photoswipe/README.md`: version, source and
+  checksum), with para.site's few lines starting it (`gallery.js`), written
+  to `assets/photoswipe/` in a site with a gallery and a built-in theme,
+  and loaded (its style sheet and a module) only by the pages showing one.
+  A picture opens over the page; arrows go through the gallery, Escape
+  closes it, the focus back on its link. 14 KB of script and 7 KB of style
+  on such a page, and 53 KB more when a picture is first opened.
+- **Thumbnails** are the pictures themselves, sized by the style sheet:
+  para.site has no image step (no library resizes a picture), so none is
+  made. A page of 100 pictures is about 20 KB of HTML (some 200 bytes a
+picture with a camera's file names), and the pictures
+  the reader scrolls to, lazily, at full size: 100 phone photographs of
+  3 MB are 300 MB scrolled to the end. Thumbnails made at the build wait
+  in "Later".
+- **The graph.** The folder is one of the page's inputs, as an included
+  file is: its stat is checked with them each build, and its listing
+  (its entries' names) is in the page's read key. So a picture added or
+  removed reads, renders and writes that page and copies the picture, 1,
+  1, 2 (removed, 1, 1, 1), in a blog of 10 and of 1,000 posts
+  (`a_gallery_from_a_folder`); an editor's `update` given a picture finds
+  the pages showing its folder.
+- **Another generator's attribute** (`::: {OLD=FOLDER}`) is not read: the
+  site's sources are edited (one substitution), or a trusted site keeps
+  them with a one-line Lua filter of its own in `[read] filters`:
+  `function Div(d) if d.attributes.OLD then d.attributes.gallery, d.attributes.OLD = d.attributes.OLD, nil; return d end end`.
 
 ### Folder metadata
 
@@ -773,7 +843,10 @@ matter is in the listing page's render key
   bibliography of the site's, the works its pages' bibliographies list
   (citeproc's `ref-KEY` entries, kept in the record) are what is cited.
   `directories = n` makes every page a node, coloured by its directory `n`
-  deep; `categories` every page a node coloured by the front matter's list
+  deep (the folder its source is in, as the output places it: `a/b.md`
+  at `a/b/` is in `a`), a group named by the title of that directory's
+  index page (`a/index.html`) when it has one, else by its path;
+  `categories` every page a node coloured by the front matter's list
   of that name; `title` names the field a node is called by; `exclude`
   names pages never nodes.
 - **Its page.** paragraphic's viewer (`paragraphic.js`,
@@ -932,7 +1005,9 @@ What is not built yet, one line each, with why it waits.
 - A conda package of `para` on pandoc-forge (its libpandoc and the programs as dependencies): from a tagged release, by the channel's owner.
 - `libpandoc.wasm` found relative to the executable by libpandoc-rs itself, which would retire the launcher.
 - Hooks (a program a site runs before or after a build) are not run: see "Decisions".
-- A gallery from a folder of pictures, planned: a div naming a folder (`::: {.gallery dir="pics"}`) becomes its pictures, each a thumbnail linking to its full size, opened in a lightbox (PhotoSwipe, MIT, a pinned copy as reveal.js is) and plain links without script. Waits for a site to need it; the folder's listing would be one of the page's inputs.
+- A gallery's thumbnails made at the build (smaller files, a `srcset`): wants an image library; the pictures sized by the style sheet serve so far.
+- A gallery's captions from a file in its folder: no site has one; the file's name is the `alt`.
+- A gallery's picture replaced under the same name keeps the size the page read until the page is read again (the folder's listing did not change); a JPEG's EXIF orientation is not read, so a rotated photograph opens in the lightbox at the wrong shape.
 
 ## Decisions
 

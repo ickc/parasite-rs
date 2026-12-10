@@ -35,6 +35,10 @@ $endif$
 $if(graph)$
 <link rel="stylesheet" href="${root}paragraphic.css" />
 $endif$
+$if(gallery)$
+<link rel="stylesheet" href="${root}assets/photoswipe/photoswipe.css" />
+<script type="module" src="${root}assets/photoswipe/gallery.js"></script>
+$endif$
 $for(css)$
 <link rel="stylesheet" href="$css$" />
 $endfor$

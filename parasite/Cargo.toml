@@ -35,6 +35,8 @@ dirs = "6"
 # notebooks' images: decoded, and named as pandoc's reader names them
 base64 = "0.22"
 sha1_smol = "1"
+# a gallery's pictures: their sizes from their headers, for the lightbox
+imagesize = "0.15"
 # search: Pagefind's indexer, linked in (DESIGN, "Search"); its API is async
 pagefind = { version = "1.6", default-features = false, optional = true }
 tokio = { version = "1", features = ["rt"], optional = true }

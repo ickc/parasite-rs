@@ -168,6 +168,36 @@ fn the_fixture_builds_valid_xhtml() {
     }
 }
 
+/// `para check` reads what the last build wrote, as its record says: an
+/// HTML file another step put in the output (another tool's API docs) is
+/// not para.site's, and is read only when every file is asked for; with no
+/// build recorded, it says so.
+#[test]
+fn check_reads_what_the_build_wrote() {
+    let f = Fixture::new();
+    let mut site = f.open(Trust::Untrusted).unwrap();
+    site.build().unwrap();
+    let other = f.site().join("output/api/x.html");
+    fs::create_dir_all(other.parent().unwrap()).unwrap();
+    fs::write(&other, "<p>another tool's<br></p>").unwrap();
+    assert_eq!(site.check().unwrap(), vec![]);
+    assert_eq!(f.open(Trust::Untrusted).unwrap().check().unwrap(), vec![]);
+    let all = site.check_all().unwrap();
+    assert_eq!(all.len(), 1, "{all:?}");
+    assert_eq!(all[0].0, "api/x.html");
+    let options = Options {
+        cache: Some(f.tmp.path().join("new-cache")),
+        ..Options::default()
+    };
+    let fresh = Site::open(f.site(), Trust::Untrusted, options).unwrap();
+    let e = fresh.check().unwrap_err().to_string();
+    assert!(
+        e.ends_with("no build recorded in the cache: build first, or check every file"),
+        "{e}"
+    );
+    assert_eq!(fresh.check_all().unwrap().len(), 1);
+}
+
 #[test]
 fn nothing_changed_runs_nothing() {
     let f = Fixture::new();
@@ -504,6 +534,7 @@ fn notebooks_media_and_drafts() {
         "nbformat": 4, "nbformat_minor": 5, "metadata": {},
         "cells": [
             {"cell_type": "raw", "metadata": {}, "source": "---\ntitle: Notebook\ndate: 2000-04-01\n---"},
+            {"cell_type": "markdown", "metadata": {}, "source": "A \"quoted\" word.[^n]\n\n[^n]: The cell's note."},
             {"cell_type": "code", "execution_count": 1, "metadata": {}, "source": "print(1)", "outputs": [
                 {"output_type": "execute_result", "execution_count": 1, "metadata": {},
                  "data": {"text/html": "<table><tr><td>cellvalue</td></tr></table>", "text/plain": "x"}},
@@ -553,6 +584,12 @@ fn notebooks_media_and_drafts() {
         nb.contains("<td>cellvalue</td>") && !nb.contains("print(1)"),
         "{nb}"
     );
+    // its Markdown cells read with `smart` and `footnotes` by default
+    assert!(nb.contains("A “quoted” word."), "{nb}");
+    assert!(
+        nb.contains(r##"href="#fn1""##) && nb.contains("The cell’s note."),
+        "{nb}"
+    );
     let img = fs::read_dir(out.join("c/nb")).unwrap().filter_map(|e| {
         let n = e.unwrap().file_name().into_string().unwrap();
         n.ends_with(".png").then_some(n)
@@ -571,6 +608,123 @@ fn notebooks_media_and_drafts() {
         f.open(Trust::Untrusted).unwrap().build().unwrap(),
         Stats::default()
     );
+}
+
+/// A PNG's signature and header, `w` by `h`: what a gallery reads of it.
+fn png(w: u32, h: u32) -> Vec<u8> {
+    let mut b = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+    b.extend(w.to_be_bytes());
+    b.extend(h.to_be_bytes());
+    b.extend([8, 2, 0, 0, 0]);
+    b
+}
+
+/// A gallery (`::: {gallery=FOLDER}`): its folder's pictures in name order,
+/// each linking to itself with its size, its `alt` its name made readable,
+/// copied as media are; the lightbox written into the site and loaded by
+/// that page alone. The folder's listing is the page's input: a picture
+/// added costs that page's read, render and write and the picture's copy
+/// (1, 1, 2) in a blog of 10 and of 1,000 posts; one removed, 1, 1, 1. A
+/// folder outside the media directories: its pictures beside the page, by
+/// their hash, the links too. A folder that is not there: the page's error.
+#[test]
+fn a_gallery_from_a_folder() {
+    let mut added = Vec::new();
+    let mut removed = Vec::new();
+    for n in [10, 1000] {
+        let f = Fixture::blog(n);
+        let site = f.site();
+        let config = fs::read_to_string(site.join("parasite.toml")).unwrap();
+        fs::write(
+            site.join("parasite.toml"),
+            format!("{config}\n[media]\nmedia = \"media\"\n"),
+        )
+        .unwrap();
+        fs::create_dir_all(site.join("media/photos")).unwrap();
+        fs::create_dir_all(site.join("pages/trip")).unwrap();
+        fs::write(site.join("media/photos/b_2.png"), png(40, 30)).unwrap();
+        fs::write(site.join("media/photos/a-1.JPG.png"), png(30, 40)).unwrap();
+        fs::write(site.join("media/photos/notes.txt"), "not a picture").unwrap();
+        fs::write(site.join("media/photos/.hidden.png"), png(1, 1)).unwrap();
+        fs::write(site.join("pages/trip/sea.png"), png(2, 1)).unwrap();
+        fs::write(
+            site.join("pages/photos.md"),
+            "---\ntitle: Photos\n---\n\n::: {#pics gallery=/media/photos}\nThe summer's.\n:::\n",
+        )
+        .unwrap();
+        fs::write(site.join("pages/trip.md"), "::: {gallery=trip}\n:::\n").unwrap();
+        let build = || f.open(Trust::Untrusted).unwrap().build();
+        build().unwrap();
+        let mut opened = f.open(Trust::Untrusted).unwrap();
+        assert_eq!(opened.build().unwrap(), Stats::default());
+        assert_eq!(opened.check().unwrap(), vec![]);
+        let page = f.out("photos/index.html");
+        assert!(page.contains(r#"<div id="pics" class="gallery">"#), "{page}");
+        let (said, a, b) = (
+            page.find("The summer’s.").unwrap(),
+            page.find(r#"<a href="../media/photos/a-1.JPG.png" data-pswp-width="30" data-pswp-height="40"><img src="../media/photos/a-1.JPG.png" loading="lazy" alt="a 1.JPG" /></a>"#),
+            page.find(r#"alt="b 2""#),
+        );
+        assert!(a.is_some_and(|a| said < a) && a < b, "{page}");
+        assert!(!page.contains("notes.txt") && !page.contains("hidden"), "{page}");
+        assert_eq!(
+            fs::read(site.join("output/media/photos/b_2.png")).unwrap(),
+            png(40, 30)
+        );
+        // beside the page by its hash, the link and the picture alike
+        let sea = format!("{}.png", sha1(&png(2, 1)));
+        let trip = f.out("trip/index.html");
+        assert!(
+            trip.contains(&format!(
+                r#"<a href="{sea}" data-pswp-width="2" data-pswp-height="1"><img src="{sea}""#
+            )),
+            "{trip}"
+        );
+        assert!(site.join("output/trip").join(&sea).is_file());
+        // the lightbox: written once, loaded where a gallery is
+        assert!(
+            page.contains(r#"<script type="module" src="../assets/photoswipe/gallery.js"></script>"#),
+            "{page}"
+        );
+        assert!(!f.out("c/p1/index.html").contains("photoswipe"));
+        for a in [
+            "gallery.js",
+            "photoswipe.css",
+            "photoswipe.esm.min.js",
+            "photoswipe-lightbox.esm.min.js",
+        ] {
+            assert!(site.join("output/assets/photoswipe").join(a).is_file(), "{a}");
+        }
+        // a picture added; one removed
+        fs::write(site.join("media/photos/c.png"), png(5, 5)).unwrap();
+        added.push(build().unwrap());
+        assert!(f.out("photos/index.html").contains(r#"alt="c""#));
+        assert!(site.join("output/media/photos/c.png").is_file());
+        fs::remove_file(site.join("media/photos/b_2.png")).unwrap();
+        removed.push(build().unwrap());
+        assert!(!f.out("photos/index.html").contains(r#"alt="b 2""#));
+        // through the editor's door: the picture names its folder's page
+        let mut opened = f.open(Trust::Untrusted).unwrap();
+        fs::write(site.join("media/photos/e.png"), png(5, 5)).unwrap();
+        let s = opened.update(&[site.join("media/photos/e.png")]).unwrap();
+        assert_eq!(Stats { search: 0, ..s }, stats(1, 1, 2));
+        // a folder that is not there
+        fs::write(site.join("pages/gone.md"), "::: {gallery=nowhere}\n:::\n").unwrap();
+        let e = build().err().unwrap().to_string();
+        assert!(
+            e.contains("pages/gone.md: gallery `nowhere`: no such folder in the site"),
+            "{e}"
+        );
+    }
+    eprintln!("a picture added: {added:?}; removed: {removed:?}");
+    let nodes = |s: &Stats| Stats { search: 0, ..*s };
+    assert!(added.iter().all(|c| nodes(c) == stats(1, 1, 2)), "{added:?}");
+    assert!(removed.iter().all(|c| nodes(c) == stats(1, 1, 1)), "{removed:?}");
+}
+
+/// The SHA-1 of `bytes`, in hex.
+fn sha1(bytes: &[u8]) -> String {
+    sha1_smol::Sha1::from(bytes).digest().to_string()
 }
 
 /// The feed at the file its readers subscribe to, linked from every page.
@@ -1216,6 +1370,13 @@ fn both_themes_build_the_a11y_fixture() {
         // the front page's two posts, as cards in bootblog4, the preview
         // copied by reference
         assert_eq!(f.out("img/card.svg").len(), 184);
+        // a gallery, its pictures copied by reference, its lightbox loaded
+        assert!(
+            home.contains(r#"<a href="../img/gallery/2-fields.png" data-pswp-width="64" data-pswp-height="96"><img src="../img/gallery/2-fields.png" loading="lazy" alt="2 fields" /></a>"#),
+            "{home}"
+        );
+        assert!(f.site().join("output/img/gallery/3-sunset.png").is_file());
+        assert!(home.contains("assets/photoswipe/gallery.js"), "{home}");
         // `404.html`, shown for a missing URL at any depth, links from the
         // site's root (no `url`: `/`)
         let missing = f.out("404.html");
@@ -1599,6 +1760,51 @@ contents = [{ href = "other/p0.md" }, { href = "other/p1.md" }]
         // (not where a page is)
         assert!(!f.out("notes/a/index.html").contains("location.replace"));
     }
+}
+
+/// A sidebar's entries from a file of the site's (`[[sidebars]] file`, a
+/// book's contents a script writes): shown as `contents` would be. The
+/// file is not a site input: a page added to it costs the sidebar's file
+/// and that page (0 reads, 2 renders, 2 writes), as a page added to an
+/// `auto` sidebar does. `contents` and `file` together are an error.
+#[test]
+fn a_sidebar_from_a_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let f = Fixture { tmp };
+    let site = f.site();
+    fs::create_dir_all(site.join("_book")).unwrap();
+    let config = "[site]\ntheme = \"para\"\n\n[[sidebars]]\nfile = \"_book/contents.toml\"\n";
+    fs::write(site.join("parasite.toml"), config).unwrap();
+    for p in ["a", "b", "c"] {
+        fs::write(site.join(format!("{p}.md")), format!("# {p}\n")).unwrap();
+    }
+    let contents = |pages: &[&str]| {
+        let entries: Vec<String> = pages
+            .iter()
+            .map(|p| format!("[[contents]]\nhref = \"{p}.md\"\n"))
+            .collect();
+        fs::write(site.join("_book/contents.toml"), entries.join("\n")).unwrap();
+    };
+    contents(&["a", "b"]);
+    let build = || f.open(Trust::Untrusted).unwrap().build().unwrap();
+    build();
+    let side = f.out("assets/sidebar-1.html");
+    assert!(side.contains(r#"<a href="../b/">b</a>"#), "{side}");
+    assert!(
+        f.out("a/index.html")
+            .contains(r#"data-src="../assets/sidebar-1.html""#)
+    );
+    assert!(!f.out("c/index.html").contains("data-src="));
+    contents(&["a", "b", "c"]);
+    assert_eq!(build(), stats(0, 2, 2));
+    assert!(
+        f.out("c/index.html")
+            .contains(r#"data-src="../assets/sidebar-1.html""#)
+    );
+    let both = format!("{config}contents = [{{ href = \"a.md\" }}]\n");
+    fs::write(site.join("parasite.toml"), both).unwrap();
+    let e = f.open(Trust::Untrusted).err().unwrap().to_string();
+    assert!(e.contains("not both"), "{e}");
 }
 
 /// A listing shown by the site's pandoc template (`[listing-templates]`,

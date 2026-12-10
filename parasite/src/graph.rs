@@ -84,6 +84,8 @@ pub(crate) fn graph(pages: &[Page], config: &Graph, site: &str) -> Vec<u8> {
             work.entry(u).or_insert(k);
         }
     }
+    // every page by its file, for a directory's index page
+    let by_file: BTreeMap<&str, &Page> = pages.iter().map(|p| (p.outs[0].as_str(), p)).collect();
     let mut counts: BTreeMap<(&str, &str), usize> = BTreeMap::new();
     let mut groups: BTreeMap<String, usize> = BTreeMap::new();
     let mut json = Json {
@@ -121,9 +123,24 @@ pub(crate) fn graph(pages: &[Page], config: &Graph, site: &str) -> Vec<u8> {
                 None => vec![],
             },
             (true, None) => {
-                let dirs: Vec<&str> = page_dir(id).split('/').filter(|d| !d.is_empty()).collect();
+                // the folder its source is in, as the output has it (a
+                // page `a/b.md` at `a/b/` is in `a`; `a/index.md` too)
+                let mut dirs: Vec<&str> = page_dir(id).split('/').filter(|d| !d.is_empty()).collect();
+                let stem = n.path.rsplit('/').next().unwrap_or_default();
+                let index = stem.split('.').next() == Some("index");
+                if !index && id.ends_with("/index.html") {
+                    dirs.pop();
+                }
                 let dir = dirs[..dirs.len().min(config.directories)].join("/");
-                if dir.is_empty() { vec![] } else { vec![dir] }
+                // named by its index page's title, else by itself
+                let index = format!("{dir}/index.html");
+                let named = by_file.get(index.as_str());
+                let named = named.map(|p| title(p.record, "", config.title.as_deref()));
+                match named.filter(|t| !t.is_empty()) {
+                    _ if dir.is_empty() => vec![],
+                    Some(t) => vec![t],
+                    None => vec![dir],
+                }
             }
         };
         for t in categories.iter().filter(|t| !config.uncoloured.contains(t)) {
@@ -277,6 +294,39 @@ mod tests {
         );
         assert_eq!(json["nodes"][1]["citations"], serde_json::json!(["k"]));
         assert_eq!(json["nodes"][0]["citations"], serde_json::json!([]));
+    }
+
+    /// With `directories`, a page's group is its directory, named by the
+    /// title of the directory's index page if it has one, else by itself.
+    #[test]
+    fn a_directory_is_named_by_its_index() {
+        let config: Graph = toml::from_str("directories = 2").unwrap();
+        let titled = |t: &str| Record {
+            title: t.into(),
+            ..Record::default()
+        };
+        let (guide, a, x, top) = (titled("The guide"), titled("A"), titled("X"), titled(""));
+        let none = BTreeMap::new();
+        let page = |path, record, out: &str| Page {
+            path,
+            record,
+            outs: vec![out.into()],
+            references: &none,
+            listed: vec![],
+        };
+        let pages = [
+            page("guide/index.md", &guide, "guide/index.html"),
+            page("guide/a.md", &a, "guide/a/index.html"),
+            page("docs/reading/x.md", &x, "docs/reading/x/index.html"),
+            page("top.md", &top, "top.html"),
+        ];
+        let json: serde_json::Value = serde_json::from_slice(&graph(&pages, &config, "")).unwrap();
+        let groups = |i: usize| json["nodes"][i]["categories"].clone();
+        assert_eq!(json["groups"], serde_json::json!(["The guide", "docs/reading"]));
+        assert_eq!(groups(0), serde_json::json!(["docs/reading"]));
+        assert_eq!(groups(1), serde_json::json!(["The guide"]));
+        assert_eq!(groups(2), serde_json::json!(["The guide"]));
+        assert_eq!(groups(3), serde_json::json!([]));
     }
 
     #[test]

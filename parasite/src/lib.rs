@@ -22,6 +22,7 @@ pub mod config;
 mod derive;
 pub mod engine;
 mod files;
+mod gallery;
 mod graph;
 mod lang;
 mod listing;
@@ -152,6 +153,26 @@ const REVEALJS: [(&str, &str); 8] = [
         include_str!("theme/revealjs/dist/plugin/math.js"),
     ),
 ];
+/// A gallery's lightbox, written into a site with a gallery: PhotoSwipe, a
+/// copy pinned (`theme/photoswipe/README.md`), and the script starting it.
+const PHOTOSWIPE: [(&str, &str); 4] = [
+    (
+        "assets/photoswipe/photoswipe-lightbox.esm.min.js",
+        include_str!("theme/photoswipe/dist/photoswipe-lightbox.esm.min.js"),
+    ),
+    (
+        "assets/photoswipe/photoswipe.esm.min.js",
+        include_str!("theme/photoswipe/dist/photoswipe.esm.min.js"),
+    ),
+    (
+        "assets/photoswipe/photoswipe.css",
+        include_str!("theme/photoswipe/dist/photoswipe.css"),
+    ),
+    (
+        "assets/photoswipe/gallery.js",
+        include_str!("theme/photoswipe/gallery.js"),
+    ),
+];
 /// paragraphic's viewer, the post graph's (`theme/paragraphic/README.md`).
 const VIEWER: [(&str, &str); 3] = [
     ("paragraphic.js", include_str!("theme/paragraphic/paragraphic.js")),
@@ -170,11 +191,15 @@ const MATHJAX: &str = "assets/js/mathjax-config.js";
 const ROBOTS: &str = "robots.txt";
 /// The cache's layout and what a read keeps: a new one reads everything
 /// again.
-const CACHE: &str = "m3i";
+const CACHE: &str = "m3j";
 /// A folder's metadata, under each of its pages' (Quarto's).
 const FOLDER: &str = "_metadata.yml";
 /// The reader of every source but notebooks.
 const FROM: &str = "markdown";
+/// The reader of notebooks: pandoc's, its Markdown cells with the two
+/// extensions pandoc's Markdown has on and its `ipynb` reader off (curly
+/// quotes, footnotes within a cell).
+const IPYNB: &str = "ipynb+smart+footnotes";
 /// A profile's file that is the page itself (`a/b.md` at `a/b.html`).
 const STEM_HTML: &str = "{stem}.html";
 /// A profile's file beside it, named after it (`{stem}.pdf`: `a/b.pdf`;
@@ -352,6 +377,23 @@ impl Site {
         }
         for c in &mut config.collections {
             c.dir = c.dir.trim_matches('/').into();
+        }
+        // a sidebar's entries from a file of the site's: not a site input
+        // (as the config is), since a sidebar is a file of its own, keyed
+        // by its entries, and a page by which sidebar it shows
+        for (i, s) in config.sidebars.iter_mut().enumerate() {
+            let Some(file) = s.file.take() else { continue };
+            let whose = format!("sidebars[{i}].file: {}", file.display());
+            if !s.contents.is_empty() {
+                return Err(Error(format!(
+                    "{whose}: a sidebar has `contents` or `file`, not both"
+                )));
+            }
+            let real = confined(&root, &root.join(&file), trust)?;
+            let text = fs::read_to_string(&real).map_err(io(&real))?;
+            let entries: config::SidebarFile =
+                toml::from_str(&text).map_err(|e| Error(format!("{whose}: {e}")))?;
+            s.contents = entries.contents;
         }
 
         let cache = match options.cache {
@@ -692,7 +734,9 @@ impl Site {
         for c in changed {
             // a file a page includes (or a folder's metadata): that page
             let file = fs::canonicalize(self.root.join(c)).unwrap_or(self.root.join(c));
-            let includes = |s: &&Source| s.includes.iter().any(|i| Path::new(&i.0) == file);
+            // (a folder a page shows, a gallery's: a file in it)
+            let into = |i: &str| Path::new(i) == file || file.parent() == Some(Path::new(i));
+            let includes = |s: &&Source| s.includes.iter().any(|i| into(&i.0));
             let by = self.index.sources.iter().filter(|s| includes(&s.1));
             stat.extend(by.map(|s| s.0.clone()));
             let Some(rel) = self.source_of(c) else {
@@ -713,17 +757,35 @@ impl Site {
         let rel = self
             .source_of(path)
             .ok_or_else(|| Error(format!("{}: not a source of the site", path.display())))?;
-        let doc = self
+        let mut doc = self
             .engine
             .read(text.as_bytes(), &self.reader_of(&rel), self.trust)?;
+        gallery::galleries(&mut doc, &rel, &self.root, self.trust)?;
         let mut record = record(&rel, &doc);
         place(&mut record, &rel, self.collection(&rel), |p| self.stem_html(p));
         self.page(&rel, &record, doc, HTML, None)
     }
 
-    /// Every HTML file in the output that does not parse as XML, with its
-    /// first fault; not the static files, which are the site's as they are.
+    /// Every HTML file the last build wrote (its record in the cache) that
+    /// does not parse as XML, with its first fault; not the static files,
+    /// which are the site's as they are, nor a file another step put in
+    /// the output. With no build recorded (a new cache), an error: build
+    /// first, or check every file ([`Site::check_all`]).
     pub fn check(&self) -> Result<Vec<(String, String)>> {
+        if self.index.outputs.is_empty() {
+            let why = "no build recorded in the cache: build first, or check every file";
+            return Err(Error(format!("{}: {why}", self.output.display())));
+        }
+        self.check_files(false)
+    }
+
+    /// Every HTML file in the output that does not parse as XML, with its
+    /// first fault, whoever wrote it, but the site's static files.
+    pub fn check_all(&self) -> Result<Vec<(String, String)>> {
+        self.check_files(true)
+    }
+
+    fn check_files(&self, all: bool) -> Result<Vec<(String, String)>> {
         let mut copied = BTreeSet::new();
         for (dir, to) in &self.config.files {
             copied.extend(self.static_files(dir, to)?.into_iter().map(|j| j.0));
@@ -731,8 +793,15 @@ impl Site {
         for s in self.index.sources.values() {
             copied.extend(s.record.files.values().map(|f| f.0.clone()));
         }
+        let files = match all {
+            true => walk(&self.output, &self.output, &[], self.trust)?,
+            false => (self.index.outputs.keys())
+                .filter(|f| self.below_output(f).is_ok() && self.output.join(f).is_file())
+                .cloned()
+                .collect(),
+        };
         let mut faults = Vec::new();
-        for f in walk(&self.output, &self.output, &[], self.trust)? {
+        for f in files {
             if f.ends_with(".html") && !copied.contains(&f) {
                 let path = self.output.join(&f);
                 let text = fs::read_to_string(&path).map_err(io(&path))?;
@@ -764,7 +833,7 @@ impl Site {
     fn reader_of(&self, path: &str) -> Reader {
         let mut reader = self.reader.clone();
         if path.ends_with(".ipynb") {
-            reader.format = self.config.read.ipynb.from.clone().unwrap_or("ipynb".into());
+            reader.format = self.config.read.ipynb.from.clone().unwrap_or(IPYNB.into());
         }
         let dir = self.root.join(path).parent().map(Path::to_path_buf);
         if let Some(roots) = &self.includes {
@@ -1238,11 +1307,16 @@ impl Site {
         }
         let decks = self.profiles.values().any(|p| p.writer == "revealjs");
         let reveal = (decks && self.builtin.is_some_and(|t| t.name == PARA.name)).then_some(&REVEALJS[..]);
+        // the lightbox, in a site with a gallery and a built-in theme
+        let galleries =
+            self.builtin.is_some() && sources.values().any(|s| s.record.gallery && !s.record.draft);
+        let lightbox = galleries.then_some(&PHOTOSWIPE[..]);
         let assets = self
             .builtin
             .map_or(&[][..], |t| t.assets)
             .iter()
-            .chain(reveal.into_iter().flatten());
+            .chain(reveal.into_iter().flatten())
+            .chain(lightbox.into_iter().flatten());
         for (out, text) in assets {
             let k = key(&[out, text]);
             let job = Job::Derived(out.to_string(), Derived::Bytes(text.as_bytes().into()));
@@ -1365,10 +1439,14 @@ impl Site {
             let mut k = vec![self.settings.as_bytes(), format.as_bytes(), path.as_bytes()];
             let hash = blake3::hash(&bytes);
             k.push(hash.as_bytes());
+            // (a folder, a gallery's: its listing)
             let files = includes.iter().map(|i| {
                 let real = confined(&self.root, Path::new(&i.0), self.trust);
-                real.and_then(|r| fs::read(&r).map_err(io(&r)))
-                    .unwrap_or_default()
+                let bytes = |r: PathBuf| match r.is_dir() {
+                    true => gallery::listing(&r).map_err(io(&r)),
+                    false => fs::read(&r).map_err(io(&r)),
+                };
+                real.and_then(bytes).unwrap_or_default()
             });
             let files: Vec<Vec<u8>> = files.collect();
             k.extend(files.iter().map(|f| &f[..]));
@@ -1455,6 +1533,9 @@ impl Site {
                 l.items.extend(self.yaml_items(&text)?);
             }
         }
+        // its galleries, filled from their folders, the folders its inputs
+        let galleries = gallery::galleries(&mut doc, path, &self.root, self.trust)?;
+        includes.extend(galleries.iter().map(|f| stat(&f.to_string_lossy())));
         let read = read_key(&format, &includes);
         // the files it puts beside its page: kept with its document
         let dir = self.own_dir(&read);
@@ -1537,6 +1618,7 @@ impl Site {
         write_file(&self.doc_path(&read), panir::to_string(&doc).as_bytes())?;
         record.files = files;
         record.own = own.into_iter().collect();
+        record.gallery = !galleries.is_empty();
         Ok((
             Source {
                 size,
@@ -2028,6 +2110,7 @@ impl Site {
             bibliography,
             csl,
             pictures,
+            gallery: record.gallery,
         };
         self.render(doc, &from, path, &years, profile, Some(page), lang, convert)
     }
@@ -2203,9 +2286,22 @@ impl Site {
         if pdf.is_some() {
             variables.clear();
         }
-        let (toc, page_filters, dir, own, own_csl, pictures) = page.map_or_else(Default::default, |p| {
-            (p.toc, p.filters, p.dir, p.bibliography, p.csl, p.pictures)
-        });
+        let (toc, page_filters, dir, own, own_csl, pictures, gallery) =
+            page.map_or_else(Default::default, |p| {
+                (
+                    p.toc,
+                    p.filters,
+                    p.dir,
+                    p.bibliography,
+                    p.csl,
+                    p.pictures,
+                    p.gallery,
+                )
+            });
+        // a gallery's lightbox (not in a PDF, whose variables are gone)
+        if gallery && pdf.is_none() {
+            variables.insert("gallery".into(), "true".into());
+        }
         // a source's page: citeproc, with its own bibliography or the
         // site's (a derived page cites nothing)
         let bibliography = match own.is_empty() {
@@ -2383,6 +2479,8 @@ struct Page {
     /// A PDF's pictures: the site's file, and where the document names it
     /// (its place in the output), in the engine's scratch directory.
     pictures: Vec<(PathBuf, String)>,
+    /// It shows a gallery: the template loads the lightbox.
+    gallery: bool,
 }
 
 /// The `para` theme's transforms of a page, after its filters (as

@@ -16,7 +16,10 @@
 // arrives, a menu must close on Escape with the focus back on its label,
 // and the page is checked with both open. Then the sidebar, opened on one
 // page, must be open on the next as it is parsed, and closed on the next
-// once closed (sessionStorage).
+// once closed (sessionStorage). A page with a gallery: every picture is a
+// Tab stop, and its lightbox opens on Enter, goes to the next picture by
+// the arrow key, passes axe while open, and closes on Escape with the focus
+// back on the picture's link.
 // Run by scripts/a11y/run, in Playwright's container.
 "use strict";
 const fs = require("fs");
@@ -107,6 +110,47 @@ async function escape(page, sel) {
   return ok ? null : "menu-escape";
 }
 
+// a gallery's pictures each a Tab stop; its lightbox (PhotoSwipe) opened
+// by Enter on the first, the next by the arrow key, checked by axe, closed
+// by Escape, the focus back: what is wrong (`gallery-…`), and axe's
+// violations in it
+async function gallery(page) {
+  const links = await page.$$eval("div.gallery a", (as) => as.map((a) => a.href));
+  if (!links.length) return [[], []];
+  const wrong = [];
+  await page.evaluate(() => document.activeElement && document.activeElement.blur());
+  const reached = new Set();
+  for (let i = 0; i < 300; i++) {
+    await page.keyboard.press("Tab");
+    const at = await page.evaluate(() => {
+      const e = document.activeElement;
+      return e && e.closest && e.closest("div.gallery") ? e.href : null;
+    });
+    if (links.includes(at)) reached.add(at);
+    if (reached.size === links.length) break;
+  }
+  if (reached.size !== links.length) wrong.push("gallery-not-reached");
+  const first = "div.gallery a[data-pswp-width]";
+  await page.focus(first);
+  await page.keyboard.press("Enter");
+  const open = await page.waitForSelector(".pswp--open .pswp__img", { timeout: 5000 }).then(() => true, () => false);
+  if (!open) return [["gallery-not-opened"], []];
+  const index = () => page.evaluate(() => document.querySelector(".pswp__counter")?.textContent.trim());
+  // (once its opening has run: PhotoSwipe takes no key before)
+  await page.waitForFunction(() => document.activeElement === document.querySelector(".pswp"), null, { timeout: 5000 }).catch(() => {});
+  const at = await index();
+  await page.keyboard.press("ArrowRight");
+  await page.waitForTimeout(500);
+  if ((await index()) === at) wrong.push("gallery-arrow");
+  await page.addScriptTag({ content: AXE });
+  const result = await page.evaluate((values) => axe.run(document.querySelector(".pswp"), { runOnly: { type: "tag", values } }), TAGS);
+  await page.keyboard.press("Escape");
+  const closed = await page.waitForFunction(() => !document.querySelector(".pswp"), null, { timeout: 5000 }).then(() => true, () => false);
+  if (!closed) wrong.push("gallery-not-closed");
+  else if (!(await page.evaluate(() => !!document.activeElement.closest("div.gallery")))) wrong.push("gallery-focus-lost");
+  return [wrong, result.violations];
+}
+
 // the sidebar opened on `a` is open on `b`, never drawn closed (checked
 // before each frame until the page has loaded), and closed there, closed
 // on `a`
@@ -190,13 +234,17 @@ async function remembered(browser, origin, a, b) {
       if (unseen.length) {
         lines.push(`  focus-not-visible ${unseen.length}: ${[...new Set(unseen)].slice(0, 3).join("; ")}`);
       }
+      const [pictures, lightbox] = await gallery(page);
+      pictures.forEach((f) => lines.push(`  ${f} 1`));
+      lightbox.forEach((v) => lines.push(`  lightbox ${v.id} ${v.nodes.length}: ${v.nodes.slice(0, SHOWN).map((n) => n.target.join(" ")).join("; ")}`));
+      const inLightbox = lightbox.reduce((n, v) => n + v.nodes.length, 0) + pictures.length;
       const review = result.incomplete.find((v) => v.id === "color-contrast");
       const note = review ? ` (contrast to review by eye: ${review.nodes.length})` : "";
       const unloaded = linked && !fonts.includes(BODY) ? 1 : 0;
       if (unloaded) lines.push(`  font-not-loaded 1: ${BODY}`);
       const folds = side.filter((f) => f);
       folds.forEach((f) => lines.push(`  ${f} 1`));
-      const count = result.violations.reduce((n, v) => n + v.nodes.length, 0) + unseen.length + unloaded + folds.length;
+      const count = result.violations.reduce((n, v) => n + v.nodes.length, 0) + unseen.length + unloaded + folds.length + inLightbox;
       console.log(`${file} ${colorScheme}: ${count} violations${note}; fonts: ${fonts || "none loaded"}`);
       if (review && process.env.A11Y_ALL) {
         lines.push(`  to review: ${review.nodes.map((n) => n.target.join(" ")).join("; ")}`);

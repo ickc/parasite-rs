@@ -75,7 +75,10 @@ decks, in light and dark. No framework. Embedded in the binary.
   if the fetch fails (a page opened from a file), the link stays.
 
 Callouts get their title from a transform built in (`src/callout.rs`),
-run after a page's filters (none for `appearance="minimal"` without one). A notebook's coloured output is `pre.ansi`
+run after a page's filters (none for `appearance="minimal"` without one). A gallery (`div.gallery`,
+`src/gallery.rs`) is a grid of squares, each picture cut to fit
+(`object-fit: cover`) and linking to itself; a page with one loads
+PhotoSwipe's lightbox (`../photoswipe/`). A notebook's coloured output is `pre.ansi`
 with spans `ansi-red`… (`src/notebook.rs`), coloured here.
 Every colour pair is tested by `scripts/a11y/run` (WCAG 2 AA, light and
 dark), in the real fonts (served to the test's browser from a copy).
