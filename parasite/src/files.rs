@@ -42,17 +42,55 @@ pub(crate) fn walk(root: &Path, dir: &Path, skip: &[PathBuf], trust: Trust) -> R
             };
             let path = entry.path();
             let kind = entry.file_type().map_err(io(&path))?;
-            if kind.is_dir() && !skip.contains(&path) {
-                todo.push(rel);
-            } else if kind.is_file()
-                || (kind.is_symlink() && confined(root, &path, trust).is_ok_and(|p| p.is_file()))
-            {
-                files.push(rel);
+            match walked(root, &path, kind, skip, trust) {
+                Some(true) => todo.push(rel),
+                Some(false) => files.push(rel),
+                None => {}
             }
         }
     }
     files.sort();
     Ok(files)
+}
+
+/// What [`walk`] makes of the entry at `path` (not hidden), of the kind
+/// `kind` (not followed): a directory it enters (`true`), a file it gives
+/// (`false`), or neither.
+fn walked(root: &Path, path: &Path, kind: fs::FileType, skip: &[PathBuf], trust: Trust) -> Option<bool> {
+    if kind.is_dir() && !skip.contains(&path.to_path_buf()) {
+        Some(true)
+    } else if kind.is_file() || (kind.is_symlink() && confined(root, path, trust).is_ok_and(|p| p.is_file()))
+    {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// The file `rel` (`/`-separated) under `dir` if [`walk`] of `dir` would
+/// give it, by the same rule, without walking: each directory on the way
+/// one it enters, and the file one it gives; resolved.
+pub(crate) fn walked_file(
+    root: &Path,
+    dir: &Path,
+    rel: &str,
+    skip: &[PathBuf],
+    trust: Trust,
+) -> Option<PathBuf> {
+    let names: Vec<&str> = rel.split('/').collect();
+    let mut path = dir.to_path_buf();
+    for (i, name) in names.iter().enumerate() {
+        if name.is_empty() || name.starts_with('.') {
+            return None;
+        }
+        path.push(name);
+        let kind = fs::symlink_metadata(&path).ok()?.file_type();
+        let last = i + 1 == names.len();
+        if walked(root, &path, kind, skip, trust)? == last {
+            return None;
+        }
+    }
+    path.canonicalize().ok()
 }
 
 /// The output directory (DESIGN, "Trust"): the builder's if given;
@@ -87,12 +125,64 @@ pub(crate) fn output_dir(
             p
         }
     };
-    fs::create_dir_all(&out).map_err(io(&out))?;
-    let out = out.canonicalize().map_err(io(&out))?;
+    // resolved, not made: a build makes it (an editor's preview writes
+    // nothing into the site)
+    let out = resolved(&out)?;
     if root.starts_with(&out) {
         return Err(Error(format!("output: {} holds the site", out.display())));
     }
     Ok(out)
+}
+
+/// `path` resolved, whether it exists or not: its deepest part that exists
+/// resolved, and the rest after it (`..` taking a name off, as no link is
+/// among names that do not exist).
+fn resolved(path: &Path) -> Result<PathBuf> {
+    let mut there = path;
+    let mut rest = Vec::new();
+    while !there.exists() {
+        let (Some(parent), Some(name)) = (there.parent(), there.components().next_back()) else {
+            break;
+        };
+        rest.push(name);
+        there = parent;
+    }
+    let base = if there.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        there
+    };
+    let mut out = base.canonicalize().map_err(io(path))?;
+    for c in rest.into_iter().rev() {
+        match c {
+            Component::ParentDir => drop(out.pop()),
+            Component::Normal(name) => out.push(name),
+            _ => {}
+        }
+    }
+    Ok(out)
+}
+
+/// A name beside `path` for a file being written there, unique to this
+/// process and this call: two threads writing one file each write their
+/// own, and the rename of a whole file is the last step.
+pub(crate) fn beside(path: &Path) -> PathBuf {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(format!(".{}-{n}.para-tmp", std::process::id()));
+    PathBuf::from(tmp)
+}
+
+/// Write `bytes` to `path` whole, unless a file is there: a name made from
+/// its content (a hash), whose file holds these bytes already.
+pub(crate) fn write_once(path: &Path, bytes: &[u8]) -> Result<()> {
+    if path.is_file() {
+        return Ok(());
+    }
+    let tmp = beside(path);
+    fs::write(&tmp, bytes).map_err(io(&tmp))?;
+    fs::rename(&tmp, path).map_err(io(path))
 }
 
 /// Write `bytes` to `path` whole or not at all (a new file renamed over

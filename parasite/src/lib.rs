@@ -35,6 +35,7 @@ mod record;
 #[cfg(feature = "search")]
 mod search;
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::fs;
@@ -215,6 +216,26 @@ const STEM: &str = "{stem}";
 /// The profile of the derived pages, and of a page at a file's URL
 /// (`404.html`).
 const HTML: &str = "html";
+/// Where in the cache a preview keeps the images it puts beside its page,
+/// by their hash (several previews at once share it).
+const PREVIEW: &str = "preview";
+
+/// What a URL of a site is without a build ([`Site::resource`]): what a
+/// previewed page asks for, resolved in memory and from the site's
+/// sources.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Resource {
+    /// Bytes the library holds or makes (a built-in theme's asset, the
+    /// MathJax config).
+    Bytes { bytes: Cow<'static, [u8]> },
+    /// A file to serve as it is (a static file, a file of a `[media]`
+    /// directory, an image a preview put beside its page): resolved, and
+    /// confined to the site by the build's own rules.
+    File(PathBuf),
+    /// Another page of the site: its source (absolute), which an editor
+    /// may open.
+    Page(PathBuf),
+}
 
 /// What the builder decides, outside the site.
 #[derive(Clone, Debug, Default)]
@@ -681,7 +702,18 @@ impl Site {
         {
             site.references = site.references(vec![b])?;
         }
+        // the last build's records as this config places them, and what a
+        // page shows of the whole site (its years, the feed), for a
+        // preview: a build sets them again
+        site.place_all();
         (site.nav, site.navs) = site.resolve_nav();
+        let records = site.index.sources.values().map(|s| &s.record);
+        let records = records.filter(|r| !r.draft);
+        site.years = years(records.clone().map(|r| r.date.as_str()));
+        site.fed = site.config.site.feed
+            && records
+                .clone()
+                .any(|r| derive::post(r) && year(&r.date).is_some());
         Ok(site)
     }
 
@@ -775,19 +807,170 @@ impl Site {
         self.run(sources.into_iter().collect(), Some(&stat))
     }
 
-    /// One page's HTML from unsaved text, with the site inputs in memory:
-    /// no derived page refreshed, nothing written.
+    /// The HTML page of the source `path` (absolute, or from the site's
+    /// root) read from `text` (its unsaved text), as a build would make it
+    /// in the profile `html`, with the site inputs in memory and the other
+    /// pages' records of the last build (DESIGN, "The library and the
+    /// editor"). Nothing is written into the site or its output; the
+    /// images it puts beside its page are kept in the cache (`preview/`,
+    /// by their hash), where [`Site::resource`] finds them. A notebook is
+    /// read from its JSON (`.ipynb`) text.
     pub fn preview(&self, path: &Path, text: &str) -> Result<Vec<u8>> {
         let rel = self
             .source_of(path)
             .ok_or_else(|| Error(format!("{}: not a source of the site", path.display())))?;
-        let mut doc = self
-            .engine
-            .read(text.as_bytes(), &self.reader_of(&rel), self.trust)?;
-        gallery::galleries(&mut doc, &rel, &self.root, self.trust)?;
-        let mut record = record(&rel, &doc);
-        place(&mut record, &rel, self.collection(&rel), |p| self.stem_html(p));
-        self.page(&rel, &record, doc, HTML, None)
+        if rel.ends_with(".ipynb") && !text.trim_start().starts_with('{') {
+            let why = "a notebook is previewed from its JSON (the .ipynb file's text), not from another form";
+            return Err(Error(format!("{rel}: {why}")));
+        }
+        let own_dir = |_: &[_]| self.cache.join(PREVIEW);
+        let (doc, mut record, _) = self.read(&rel, text.as_bytes(), own_dir)?;
+        // its URL and language as the build places it
+        let has = |p: &str| self.index.sources.contains_key(p) || self.root.join(p).is_file();
+        let langs = &self.config.translations;
+        let stem_html = |p: &str| self.stem_html(p);
+        place_source(&mut record, &rel, self.collection(&rel), langs, stem_html, has);
+        // the pages it links to that no build has placed, there now
+        let new = (record.links.iter()).filter(|l| !self.index.sources.contains_key(*l));
+        let there =
+            |l: &&String| confined(&self.root, &self.root.join(l), self.trust).is_ok_and(|f| f.is_file());
+        let placed = new
+            .filter(there)
+            .filter_map(|l| Some((l.clone(), self.page_url(Path::new(l))?)));
+        self.page(&rel, &record, doc, HTML, None, &placed.collect())
+    }
+
+    /// What `url` of the site is without a build, for a preview's frame:
+    /// `url` is a path from the output's root, as the previewed page's
+    /// links resolve (no scheme, query or fragment; percent-decoded);
+    /// `a/` and `a/index.html` are one. A page of the site is its source
+    /// ([`Resource::Page`]); a built-in theme's asset and the MathJax config
+    /// are bytes; a static file (`[files]`) and a file of a `[media]`
+    /// directory are the site's file, found by the build's rules; an image
+    /// a preview put beside its page is the cache's. What only a whole
+    /// build makes (listings, tags, feeds, the sitemap, search, the post
+    /// graph's data, a sidebar's or a menu's file, other profiles'
+    /// outputs, aliases) is none.
+    pub fn resource(&self, url: &str) -> Option<Resource> {
+        let url = url.trim_start_matches('/');
+        // a path below the output's root (as the write node's rule)
+        let names = url.strip_suffix('/').unwrap_or(url);
+        if !names.is_empty() && names.split('/').any(|n| matches!(n, "" | "." | "..")) {
+            return None;
+        }
+        if let Some(source) = self.page_at(url) {
+            return Some(Resource::Page(self.root.join(source)));
+        }
+        let held = |bytes: Cow<'static, [u8]>| Some(Resource::Bytes { bytes });
+        // (any page may show a gallery, and the post graph's viewer when
+        // the site has one)
+        if let Some((_, text)) = self.assets(true).find(|a| a.0 == url) {
+            return held(Cow::Borrowed(text.as_bytes()));
+        }
+        if let Some((_, text)) = VIEWER.iter().find(|v| v.0 == url && self.config.graph.is_some()) {
+            return held(Cow::Borrowed(text.as_bytes()));
+        }
+        if url == MATHJAX {
+            return held(Cow::Owned(self.mathjax_config().ok()??));
+        }
+        let under = |dir: &str| match dir.trim_matches('/') {
+            "" => Some(url),
+            d => url.strip_prefix(d)?.strip_prefix('/'),
+        };
+        // a static file, as the build copies it ([`Site::static_files`])
+        for (dir, to) in &self.config.files {
+            let Ok(from) = confined(&self.root, &self.root.join(dir), self.trust) else {
+                continue;
+            };
+            match from.is_file() {
+                true if url == to.trim_matches('/') => return Some(Resource::File(from)),
+                true => {}
+                false => {
+                    let found = under(to)
+                        .and_then(|r| files::walked_file(&self.root, &from, r, &self.skip, self.trust));
+                    if let Some(f) = found {
+                        return Some(Resource::File(f));
+                    }
+                }
+            }
+        }
+        // a file of a `[media]` directory, as a page names it ([`media::find`])
+        for (dir, to) in &self.config.media {
+            let at = under(to).and_then(|r| media::normal(dir, r));
+            let file = at.and_then(|p| confined(&self.root, &self.root.join(p), self.trust).ok());
+            if let Some(f) = file.filter(|f| f.is_file()) {
+                return Some(Resource::File(f));
+            }
+        }
+        // an image a preview put beside its page, by its hash
+        let name = url.rsplit('/').next().unwrap_or_default();
+        let hash = name.split('.').next().unwrap_or_default();
+        if hash.len() == 40 && hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+            let file = self.cache.join(PREVIEW).join(name);
+            return file.is_file().then_some(Resource::File(file));
+        }
+        None
+    }
+
+    /// The URL of the source `source`'s HTML page, from the output's root
+    /// (`a/b/`, `a/b.html`, `""` for the front page), at which a preview's
+    /// frame shows it so that its relative links resolve; none if `source`
+    /// is not a page of the site. As the last build placed it, else by its
+    /// path (its unsaved `output-file` aside, which names a file in the
+    /// same directory).
+    pub fn page_url(&self, source: &Path) -> Option<String> {
+        let rel = self.source_of(source)?;
+        if let Some(s) = self.index.sources.get(&rel) {
+            return Some(s.record.url.clone());
+        }
+        let has = |p: &str| self.index.sources.contains_key(p) || self.root.join(p).is_file();
+        let mut record = Record::default();
+        let (langs, stem_html) = (&self.config.translations, |p: &str| self.stem_html(p));
+        place_source(&mut record, &rel, self.collection(&rel), langs, stem_html, has);
+        Some(record.url)
+    }
+
+    /// The source whose page is at `url` (`a/index.html` is `a/`), one
+    /// that is there (inside the site, untrusted): as the last build
+    /// placed it, else the source that [`Site::page_url`] places there,
+    /// among those its path could be (`a/b/`: `a/b.md`, `a/b/index.md`, in
+    /// each collection's directory and extensions).
+    fn page_at(&self, url: &str) -> Option<String> {
+        let url = match url.strip_suffix("index.html") {
+            Some(dir) if dir.is_empty() || dir.ends_with('/') => dir,
+            _ => url,
+        };
+        let there =
+            |p: &String| confined(&self.root, &self.root.join(p), self.trust).is_ok_and(|f| f.is_file());
+        let built = self.index.sources.iter().find(|s| s.1.record.url == url);
+        if let Some((p, _)) = built.filter(|s| there(s.0)) {
+            return Some(p.clone());
+        }
+        let stem = match url {
+            "" => "",
+            u => u.strip_suffix('/').or_else(|| u.strip_suffix(".html"))?,
+        };
+        let mut candidates = Vec::new();
+        for c in &self.config.collections {
+            let out = c.out.trim_matches('/');
+            let rest = match (out, stem.strip_prefix(out)) {
+                ("", _) => stem,
+                (_, Some(r)) if r.is_empty() || r.starts_with('/') => &r[r.len().min(1)..],
+                _ => continue,
+            };
+            for e in &c.ext {
+                let index = format!("{rest}/index{e}");
+                let names = [format!("{rest}{e}"), index.trim_start_matches('/').to_string()];
+                let dir = |n: &String| match c.dir.as_str() {
+                    "" => n.clone(),
+                    d => format!("{d}/{n}"),
+                };
+                candidates.extend(names.iter().filter(|n| !n.starts_with(e.as_str())).map(dir));
+            }
+        }
+        candidates
+            .into_iter()
+            .find(|p| there(p) && self.page_url(Path::new(p)).is_some_and(|u| u == url))
     }
 
     /// Every HTML file the last build wrote (its record in the cache), and
@@ -819,6 +1002,8 @@ impl Site {
             copied.extend(s.record.files.values().map(|f| f.0.clone()));
         }
         let files = match all {
+            // (none built: no output)
+            true if !self.output.is_dir() => vec![],
             true => walk(&self.output, &self.output, &[], self.trust)?,
             false => (self.index.outputs.keys())
                 .filter(|f| self.below_output(f).is_ok() && self.output.join(f).is_file())
@@ -841,9 +1026,14 @@ impl Site {
 
     /// `path`'s name in the site, if it names a source.
     fn source_of(&self, path: &Path) -> Option<String> {
-        let rel = match path.is_absolute() {
-            true => path.strip_prefix(&self.root).ok()?,
-            false => path,
+        // (an absolute path as its folder resolves: the site's root is)
+        let real = match path.is_absolute() && !path.starts_with(&self.root) {
+            true => path.parent()?.canonicalize().ok()?.join(path.file_name()?),
+            false => path.to_path_buf(),
+        };
+        let rel = match real.is_absolute() {
+            true => real.strip_prefix(&self.root).ok()?,
+            false => &real,
         };
         let abs = self.root.join(rel);
         let names: Option<Vec<&str>> = rel.components().map(|c| c.as_os_str().to_str()).collect();
@@ -945,22 +1135,13 @@ impl Site {
         let mut groups: BTreeMap<String, Vec<(bool, String, String)>> = BTreeMap::new();
         let mut members = Vec::new();
         for (p, s) in &mut self.index.sources {
-            let c = collection(collections, p).expect("a source is in a collection");
-            let split = lang::split(p, langs.keys());
-            let at = split.as_ref().map_or(p.clone(), |s| s.0.clone());
+            // (a source of an older config's, in the index a site opens)
+            let Some(c) = collection(collections, p) else {
+                continue;
+            };
             let r = &mut s.record;
-            place(r, &at, c, |n| stems.iter().any(|s| *s == n));
-            r.translation.clear();
-            r.converted.clear();
-            match split {
-                Some((primary, l)) if paths.contains(&primary) => {
-                    r.translation = l.into();
-                    r.url = lang::versioned(&out_file(&r.url, "index.html"), l);
-                    r.base = r.url.clone();
-                }
-                Some((_, l)) => r.lang = l.into(),
-                None => {}
-            }
+            let stem_html = |n: &str| stems.iter().any(|s| *s == n);
+            let at = place_source(r, p, c, langs, stem_html, |x| paths.contains(x));
             if !r.draft {
                 let (group, l) = match r.translation.is_empty() {
                     true => (p.clone(), if r.lang.is_empty() { site_lang } else { &r.lang }),
@@ -992,6 +1173,29 @@ impl Site {
             .filter(|m| groups[&m.1].len() > 1)
             .map(|(p, g)| (p, groups[&g].iter().map(|v| (v.1.clone(), v.2.clone())).collect()))
             .collect();
+    }
+
+    /// The built-in theme's assets the site's pages load: the theme's own,
+    /// reveal.js in a site with a deck (`para`), and the lightbox in a site
+    /// with a gallery (`galleries`).
+    fn assets(&self, galleries: bool) -> impl Iterator<Item = &(&'static str, &'static str)> {
+        let decks = self.profiles.values().any(|p| p.writer == "revealjs");
+        let reveal = (decks && self.para()).then_some(&REVEALJS[..]);
+        // the lightbox, in a site with a gallery and a built-in theme
+        let lightbox = (galleries && self.builtin.is_some()).then_some(&PHOTOSWIPE[..]);
+        let own = self.builtin.map_or(&[][..], |t| t.assets).iter();
+        own.chain(reveal.into_iter().flatten())
+            .chain(lightbox.into_iter().flatten())
+    }
+
+    /// The site's MathJax config as the script `MATHJAX` (none: no
+    /// `[mathjax]`).
+    fn mathjax_config(&self) -> Result<Option<Vec<u8>>> {
+        if self.config.mathjax.is_empty() {
+            return Ok(None);
+        }
+        let json = serde_json::to_string_pretty(&self.config.mathjax).map_err(|e| Error(e.to_string()))?;
+        Ok(Some(format!("window.MathJax = {json};\n").into_bytes()))
     }
 
     /// Whether the theme is `para`.
@@ -1036,6 +1240,8 @@ impl Site {
     fn run(&mut self, sources: Vec<String>, stat: Option<&BTreeSet<String>>) -> Result<Stats> {
         let mut stats = Stats::default();
         let mut errors = Vec::new();
+        // (opening a site makes no output: a build does)
+        fs::create_dir_all(&self.output).map_err(io(&self.output))?;
         let old = std::mem::take(&mut self.index.sources);
         let outputs = std::mem::take(&mut self.index.outputs);
 
@@ -1330,10 +1536,7 @@ impl Site {
                 jobs.push((out, k, Job::Sidebar(template, title, items)));
             }
         }
-        if !self.config.mathjax.is_empty() {
-            let json =
-                serde_json::to_string_pretty(&self.config.mathjax).map_err(|e| Error(e.to_string()))?;
-            let js = format!("window.MathJax = {json};\n").into_bytes();
+        if let Some(js) = self.mathjax_config()? {
             jobs.push((
                 MATHJAX.into(),
                 key(&[MATHJAX.as_bytes(), &js]),
@@ -1345,19 +1548,8 @@ impl Site {
             let k = key(&[out]);
             jobs.push((out.into(), k, Job::Derived(out.into(), Derived::Bytes(vec![]))));
         }
-        let decks = self.profiles.values().any(|p| p.writer == "revealjs");
-        let reveal = (decks && self.builtin.is_some_and(|t| t.name == PARA.name)).then_some(&REVEALJS[..]);
-        // the lightbox, in a site with a gallery and a built-in theme
-        let galleries =
-            self.builtin.is_some() && sources.values().any(|s| s.record.gallery && !s.record.draft);
-        let lightbox = galleries.then_some(&PHOTOSWIPE[..]);
-        let assets = self
-            .builtin
-            .map_or(&[][..], |t| t.assets)
-            .iter()
-            .chain(reveal.into_iter().flatten())
-            .chain(lightbox.into_iter().flatten());
-        for (out, text) in assets {
+        let galleries = sources.values().any(|s| s.record.gallery && !s.record.draft);
+        for (out, text) in self.assets(galleries) {
             let k = key(&[out, text]);
             let job = Job::Derived(out.to_string(), Derived::Bytes(text.as_bytes().into()));
             jobs.push((out.to_string(), k, job));
@@ -1472,7 +1664,6 @@ impl Site {
             return Ok((o.clone(), None));
         }
         let bytes = fs::read(&real).map_err(io(&real))?;
-        let mut reader = self.reader_of(path);
         // its key: the settings, the reader, its path and bytes, and the
         // bytes of the files it includes (read as every read)
         let read_key = |format: &str, includes: &[(String, u64, u128)]| {
@@ -1493,7 +1684,8 @@ impl Site {
             key(&k)
         };
         let includes = old.map_or(&[][..], |o| &o.includes[..]);
-        let read = read_key(&reader.format, includes);
+        let format = self.reader_of(path).format;
+        let read = read_key(&format, includes);
         if let Some(o) = old
             && o.read == read
         {
@@ -1510,13 +1702,47 @@ impl Site {
                 None,
             ));
         }
+        let mut read = String::new();
+        // the files it puts beside its page: kept with its document
+        let own_dir = |includes: &[(String, u64, u128)]| {
+            read = read_key(&format, includes);
+            let dir = self.own_dir(&read);
+            let _ = fs::remove_dir_all(&dir);
+            dir
+        };
+        let (doc, record, includes) = self.read(path, &bytes, own_dir)?;
+        write_file(&self.doc_path(&read), panir::to_string(&doc).as_bytes())?;
+        Ok((
+            Source {
+                size,
+                mtime,
+                read,
+                record,
+                includes,
+            },
+            Some(doc),
+        ))
+    }
+
+    /// The read of the source `path` from its `bytes`: its document, its
+    /// record (placed), and the files it depends on (included files, its
+    /// folders' metadata, its galleries' folders), each stat'd. The files
+    /// it puts beside its page are kept in the directory `own_dir` gives,
+    /// from those files, as content-hashed names.
+    #[allow(clippy::type_complexity)]
+    fn read(
+        &self,
+        path: &str,
+        bytes: &[u8],
+        own_dir: impl FnOnce(&[(String, u64, u128)]) -> PathBuf,
+    ) -> Result<(Document, Record, Vec<(String, u64, u128)>)> {
+        let mut reader = self.reader_of(path);
         let ipynb = path.ends_with(".ipynb");
         let text = if ipynb {
-            bytes.as_slice().into()
+            bytes.into()
         } else {
-            quarto::controls(quarto::fences(&bytes))
+            quarto::controls(quarto::fences(bytes))
         };
-        let format = reader.format.clone();
         let mut doc = self.engine.read(&text, &reader, self.trust)?;
         // a page naming its own Markdown reader (`from`, Quarto's): read
         // with it
@@ -1576,26 +1802,29 @@ impl Site {
         // its galleries, filled from their folders, the folders its inputs
         let galleries = gallery::galleries(&mut doc, path, &self.root, self.trust)?;
         includes.extend(galleries.iter().map(|f| stat(&f.to_string_lossy())));
-        let read = read_key(&format, &includes);
-        // the files it puts beside its page: kept with its document
-        let dir = self.own_dir(&read);
-        let _ = fs::remove_dir_all(&dir);
+        let dir = own_dir(&includes);
         let mut own = BTreeSet::new();
+        // (each written whole under a name of its own first, and not again:
+        // a preview's directory is shared by previews at once)
         let mut keep = |bytes: Vec<u8>, ext: &str| -> Result<String> {
             fs::create_dir_all(&dir).map_err(io(&dir))?;
             let dot = if ext.is_empty() { "" } else { "." };
             let name = format!("{}{dot}{ext}", sha1_smol::Sha1::from(&bytes).digest());
-            write_file(&dir.join(&name), &bytes)?;
+            files::write_once(&dir.join(&name), &bytes)?;
             own.insert(name.clone());
             // a PDF is shown as SVG, where a program may make it
             let tool = programs(Program::Tool, self.trust).is_ok();
             let Some(stem) = name.strip_suffix(".pdf").filter(|_| tool) else {
                 return Ok(name);
             };
-            let svg = format!("{stem}.svg");
-            engine::pdf2svg(&dir.join(&name), &dir.join(&svg), &self.cache.join("empty"))?;
-            own.insert(svg.clone());
-            Ok(svg)
+            let svg = dir.join(format!("{stem}.svg"));
+            if !svg.is_file() {
+                let tmp = files::beside(&svg);
+                engine::pdf2svg(&dir.join(&name), &tmp, &self.cache.join("empty"))?;
+                fs::rename(&tmp, &svg).map_err(io(&svg))?;
+            }
+            own.insert(format!("{stem}.svg"));
+            Ok(format!("{stem}.svg"))
         };
         if path.ends_with(".ipynb") {
             if self.ipynb_best() {
@@ -1619,7 +1848,7 @@ impl Site {
         if ipynb || !notebooks.is_empty() {
             let shown: BTreeSet<String> = media::named(&doc).into_iter().map(|n| n.0).collect();
             let mut names = BTreeMap::new();
-            let own = ipynb.then_some(bytes.as_slice());
+            let own = ipynb.then_some(bytes);
             for source in own.into_iter().chain(notebooks.iter().map(Vec::as_slice)) {
                 for (name, bytes) in notebook::images(source) {
                     if shown.contains(&name)
@@ -1675,20 +1904,10 @@ impl Site {
         place(&mut record, path, self.collection(path), stems);
         let page = page_dir(&record.url).to_string();
         let files = media::find(&mut doc, path, &page, &self.root, self.trust, &dirs, &mut keep)?;
-        write_file(&self.doc_path(&read), panir::to_string(&doc).as_bytes())?;
         record.files = files;
         record.own = own.into_iter().collect();
         record.gallery = !galleries.is_empty();
-        Ok((
-            Source {
-                size,
-                mtime,
-                read,
-                record,
-                includes,
-            },
-            Some(doc),
-        ))
+        Ok((doc, record, includes))
     }
 
     /// The items of a listing's YAML file (Quarto's: a list of maps, or a
@@ -1844,7 +2063,14 @@ impl Site {
         doc: Option<&Document>,
     ) -> Result<Vec<u8>> {
         let record = &self.index.sources[path].record;
-        self.page(path, record, self.document(path, doc)?, name, version)
+        self.page(
+            path,
+            record,
+            self.document(path, doc)?,
+            name,
+            version,
+            &BTreeMap::new(),
+        )
     }
 
     /// A source's document: `doc` if just read, else the cache's.
@@ -1920,7 +2146,9 @@ impl Site {
     /// its links to other sources made links to their pages and its images
     /// and links to files to where they are in the output, links to its
     /// other outputs and its versions; its version in `version` if given
-    /// (made by conversion).
+    /// (made by conversion). The pages it links to are found in the
+    /// records, else in `placed` (a preview's: those no build has placed).
+    #[allow(clippy::too_many_arguments)]
     fn page(
         &self,
         path: &str,
@@ -1928,6 +2156,7 @@ impl Site {
         mut doc: Document,
         name: &str,
         version: Option<&str>,
+        placed: &BTreeMap<String, String>,
     ) -> Result<Vec<u8>> {
         profile::for_profile(&mut doc, name);
         // its profile's metadata file, under its own
@@ -2037,6 +2266,7 @@ impl Site {
             &'a Record,
             &'a str,
             Option<Vec<(PathBuf, String)>>,
+            &'a BTreeMap<String, String>,
         );
         impl panir::VisitMut for Links<'_> {
             fn visit_inline(&mut self, x: &mut Inline) {
@@ -2047,9 +2277,10 @@ impl Site {
                 };
                 let here = self.3;
                 if let Some((target, fragment)) = local_page(self.1, url)
-                    && let Some(t) = self.0.index.sources.get(&target)
+                    && let Some(to) = (self.0.index.sources.get(&target).map(|t| &t.record.url))
+                        .or_else(|| self.5.get(&target))
                 {
-                    *url = format!("{}{fragment}", relative(here, &t.record.url)).into();
+                    *url = format!("{}{fragment}", relative(here, to)).into();
                 } else if let (true, Some(pictures)) = (image, &mut self.4)
                     && let Some((out, src)) = self.2.files.get(url.as_str())
                     && !src.is_empty()
@@ -2066,7 +2297,7 @@ impl Site {
                 panir::walk_inline(self, x);
             }
         }
-        let mut links = Links(self, path, record, &from, pdf.then(Vec::new));
+        let mut links = Links(self, path, record, &from, pdf.then(Vec::new), placed);
         panir::VisitMut::visit_pandoc(&mut links, &mut doc);
         let pictures = links.4.unwrap_or_default();
         // its listings, in their divs or after its content (its `listing`
@@ -2547,6 +2778,35 @@ fn runnable(
         run.push(f);
     }
     Ok(run)
+}
+
+/// Place the source `p` of the collection `c` (its URL, [`place`]), as the
+/// version in a language of another source if its name says so and that
+/// source is one (`has`: `x.en.md` of `x.md`, beside it); the path it is
+/// placed at (`x.md`'s).
+fn place_source(
+    r: &mut Record,
+    p: &str,
+    c: &Collection,
+    langs: &BTreeMap<String, config::Translation>,
+    stem_html: impl Fn(&str) -> bool,
+    has: impl Fn(&str) -> bool,
+) -> String {
+    let split = lang::split(p, langs.keys());
+    let at = split.as_ref().map_or(p.to_string(), |s| s.0.clone());
+    place(r, &at, c, stem_html);
+    r.translation.clear();
+    r.converted.clear();
+    match split {
+        Some((primary, l)) if has(&primary) => {
+            r.translation = l.into();
+            r.url = lang::versioned(&out_file(&r.url, "index.html"), l);
+            r.base = r.url.clone();
+        }
+        Some((_, l)) => r.lang = l.into(),
+        None => {}
+    }
+    at
 }
 
 /// The copy node of the file `src` to `out` in the output, keyed by its
