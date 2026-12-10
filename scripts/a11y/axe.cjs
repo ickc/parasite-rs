@@ -207,7 +207,7 @@ async function remembered(browser, origin, a, b) {
     }
   }
   // the sidebar's state, remembered for the visit, on the fixture's pages
-  const [a, b] = ["/t/a11y/para/home/index.html", "/t/a11y/para/more/other/index.html"];
+  const [a, b] = ["/t/a11y/para/content/index.html", "/t/a11y/para/more/other/index.html"];
   if (process.argv.includes(a)) {
     const ok = await remembered(browser, origin, a, b);
     console.log(`sidebar remembered for the visit: ${ok ? "yes" : "no: sidebar-not-remembered"}`);

@@ -1,7 +1,7 @@
 ---
 title: A first post with `code`
 date: 2026-12-01
-description: Its description, with [a link](../home.md).
+description: Its description, with [a link](../content.md).
 image: img/card.svg
 tags: [one]
 kind: note

@@ -2,7 +2,7 @@
 title: Another page
 ---
 
-The page after the first in the sidebar, with [a link back](../home.md).
+The page after the first in the sidebar, with [a link back](../content.md).
 
 ## A section
 

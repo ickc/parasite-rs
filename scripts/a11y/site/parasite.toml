@@ -10,7 +10,7 @@
 # the bar a directory fills (its own file too, which the run opens).
 # scripts/a11y/run builds it once with each built-in theme.
 sidebar = [
-    { href = "home.md" },
+    { href = "content.md" },
     { text = "A section", menu = [
         { href = "more/other.md" },
         { text = "A section in a section", menu = [
@@ -50,7 +50,7 @@ listed = true
 [media]
 img = "img"
 
-# a listing by the site's own template (site-15's map)
+# a listing by the site's own template (a map of readings)
 [listing-templates]
 "_map.ejs.md" = "parts/map.html"
 
@@ -67,7 +67,7 @@ keep-inputs = true
 href = ""
 text = "Home"
 [[nav]]
-href = "home.md"
+href = "content.md"
 [[nav]]
 text = "A menu"
 menu = [
