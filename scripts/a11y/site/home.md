@@ -2,6 +2,9 @@
 title: "The fixture: `code` and [links](more/other.md) everywhere"
 subtitle: A subtitle with `code`
 author: [A. Author, B. Author]
+institute: An institute with `code` and [a link](more/other.md)
+abstract: |
+  An abstract with `code` and [a link](more/other.md).
 date: 2026-12-09
 description: A description with `code` and [a link](more/other.md).
 categories: [one, two]

@@ -136,11 +136,20 @@ $endif$
 $if(author)$
 <p class="meta"><span>By</span> $for(author)$$author$$sep$, $endfor$</p>
 $endif$
+$if(institute)$
+<p class="meta"><span>Affiliation</span> $for(institute)$$institute$$sep$, $endfor$</p>
+$endif$
 $if(date)$
 <p class="meta"><span>$if(language.title-block-published)$$language.title-block-published$$else$Date$endif$</span> <time>$date$</time></p>
 $endif$
 $if(date-modified)$
 <p class="meta"><span>$if(language.title-block-modified)$$language.title-block-modified$$else$Modified$endif$</span> <time>$date-modified$</time></p>
+$endif$
+$if(abstract)$
+<section class="abstract" aria-labelledby="abstract-title">
+<h2 id="abstract-title" class="abstract-title">$if(abstract-title)$$abstract-title$$else$Abstract$endif$</h2>
+$abstract$
+</section>
 $endif$
 </header>
 $endif$

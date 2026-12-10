@@ -16,6 +16,35 @@ use crate::Document;
 /// it).
 pub(crate) const INCLUDED: &str = "para-included";
 
+/// The class of the div a paragraph `{{< include FILE >}}` is made, until
+/// [`unwrap`] takes it away.
+const SHORTCODE: &str = "para-shortcode";
+
+/// `text` without the control characters XML forbids (all below U+0020
+/// but tab, line feed and carriage return), which pandoc would write into
+/// the page as they are, and a terminal's escape sequences (`ESC [ … m`)
+/// whole: pasted into a code block (site-14's Rooms pages),
+/// shown without them, as the Python build showed them.
+pub(crate) fn controls(text: Cow<'_, [u8]>) -> Cow<'_, [u8]> {
+    let bad = |b: u8| b < 0x20 && !matches!(b, b'\t' | b'\n' | b'\r');
+    if !text.iter().any(|b| bad(*b)) {
+        return text;
+    }
+    let mut out = Vec::with_capacity(text.len());
+    let mut bytes = text.iter().copied().peekable();
+    while let Some(b) = bytes.next() {
+        match b {
+            // a control sequence: its parameters, to its final byte
+            0x1b if bytes.next_if_eq(&b'[').is_some() => {
+                while bytes.next().is_some_and(|c| !(0x40..=0x7e).contains(&c)) {}
+            }
+            b if bad(b) => {}
+            b => out.push(b),
+        }
+    }
+    Cow::Owned(out)
+}
+
 /// Markdown `text` with Quarto's ```` ```{mermaid} ```` fences written as
 /// pandoc reads a mermaid block (pandoc reads Quarto's as inline code,
 /// its lines joined).
@@ -127,11 +156,12 @@ pub(crate) fn shift(doc: &mut Document, by: i64) {
 /// FILE >}}` made a div including FILE (panclude's, which reads it as a
 /// document by its extension), a code block that is one a code block
 /// including FILE's text (site-10's source pages); and each `include` of a div or a code block
-/// made absolute, from `dir`, the source's directory (the step reads a
-/// relative path from the working directory: the input is given), as
-/// written kept in [`INCLUDED`].
-pub(crate) fn includes(doc: &mut Document, dir: &Path) {
-    struct I<'a>(&'a Path);
+/// made absolute, from `dir`, the source's directory, or from `root`, the
+/// site's, if it starts with `/` (Quarto's; the step reads a relative path
+/// from the working directory: the input is given), as written kept in
+/// [`INCLUDED`].
+pub(crate) fn includes(doc: &mut Document, dir: &Path, root: &Path) {
+    struct I<'a>(&'a Path, &'a Path);
     impl VisitMut for I<'_> {
         fn visit_block(&mut self, x: &mut Block) {
             if let Block::Para(p) | Block::Plain(p) = x
@@ -147,6 +177,7 @@ pub(crate) fn includes(doc: &mut Document, dir: &Path) {
                 && (&**open, &**word, &**close) == ("{{<", "include", ">}}")
             {
                 let attr = Attr {
+                    classes: vec![SHORTCODE.into()],
                     attributes: vec![("include".into(), panir::stringify(path).into())],
                     ..Attr::default()
                 };
@@ -173,7 +204,7 @@ pub(crate) fn includes(doc: &mut Document, dir: &Path) {
                 _ => return panir::walk_block(self, x),
             };
             if let Some(file) = attr.get("include").map(String::from) {
-                let path = self.0.join(&file).to_string_lossy().to_string();
+                let path = from(self.0, self.1, &file).to_string_lossy().to_string();
                 attr.attributes.retain(|a| a.0 != "include");
                 attr.attributes.push(("include".into(), path.into()));
                 attr.attributes.push((INCLUDED.into(), file.into()));
@@ -190,7 +221,72 @@ pub(crate) fn includes(doc: &mut Document, dir: &Path) {
     for file in after.iter().filter(|f| !matches!(f, MetaValue::MetaMap(_))) {
         doc.blocks.push(raw_include(&panir::stringify(file), "html"));
     }
-    I(dir).visit_pandoc(doc);
+    I(dir, root).visit_pandoc(doc);
+}
+
+/// An included `file`, from `dir`, or from `root` if it starts with `/`.
+fn from(dir: &Path, root: &Path, file: &str) -> std::path::PathBuf {
+    match file.strip_prefix('/') {
+        Some(f) => root.join(f),
+        None => dir.join(file),
+    }
+}
+
+/// After the include step, before the read's filters: the div a paragraph
+/// `{{< include FILE >}}` was made replaced by the blocks it included, as
+/// Quarto's textual include leaves them (a filter sees them among the
+/// page's own: site-14's `minutes.lua` drops a first heading), FILE
+/// kept in the metadata's [`INCLUDED`] for [`included`]. One that
+/// included nothing is left, to be written as it was. Its images' and
+/// links' paths are as FILE wrote them, as a textual include leaves them
+/// (the step made them absolute, from FILE's directory; `minutes.lua` looks
+/// for a minutes image from there). FILE is from `dir`, or `root` (as
+/// [`includes`]).
+pub(crate) fn unwrap(doc: &mut Document, dir: &Path, root: &Path) {
+    struct U<'a>(Vec<MetaValue>, &'a Path, &'a Path);
+    struct AsWritten<'a>(&'a Path);
+    impl VisitMut for AsWritten<'_> {
+        fn visit_inline(&mut self, x: &mut Inline) {
+            let target = match x {
+                Inline::Image(i) => &mut i.target,
+                Inline::Link(l) => &mut l.target,
+                _ => return panir::walk_inline(self, x),
+            };
+            if let Ok(rest) = Path::new(&*target.url).strip_prefix(self.0)
+                && target.url.starts_with('/')
+            {
+                target.url = rest.to_string_lossy().into_owned().into();
+            }
+            panir::walk_inline(self, x);
+        }
+    }
+    impl VisitMut for U<'_> {
+        fn visit_blocks(&mut self, xs: &mut Vec<Block>) {
+            panir::walk_blocks(self, xs);
+            let filled = |d: &Div| d.attr.classes.iter().any(|c| &**c == SHORTCODE) && !d.content.is_empty();
+            if !xs.iter().any(|b| matches!(b, Block::Div(d) if filled(d))) {
+                return;
+            }
+            for b in std::mem::take(xs) {
+                match b {
+                    Block::Div(mut d) if filled(&d) => {
+                        let file = d.attr.get(INCLUDED).unwrap_or_default().to_string();
+                        if let Some(base) = from(self.1, self.2, &file).parent() {
+                            AsWritten(base).visit_blocks(&mut d.content);
+                        }
+                        self.0.push(MetaValue::MetaString(file.into()));
+                        xs.extend(d.content);
+                    }
+                    b => xs.push(b),
+                }
+            }
+        }
+    }
+    let mut u = U(Vec::new(), dir, root);
+    u.visit_pandoc(doc);
+    if !u.0.is_empty() {
+        doc.meta.insert(INCLUDED.into(), MetaValue::MetaList(u.0));
+    }
 }
 
 /// `{{< include FILE >}}`'s FILE, if `text` is that alone.
@@ -210,12 +306,29 @@ fn raw_include(file: &str, format: &str) -> Block {
     }))
 }
 
-/// After the read: the files `doc`'s elements included, from `dir`;
+/// After the read: the files `doc`'s elements included, from `dir` (or
+/// `root`, as [`includes`]);
 /// [`INCLUDED`] taken off them, and an `include` that failed as written
-/// again.
-pub(crate) fn included(doc: &mut Document, dir: &Path) -> Vec<String> {
-    struct I<'a>(&'a Path, Vec<String>);
+/// again. An image's or link's path inside the site that the step made
+/// absolute (an included file's own, from its directory) is made
+/// relative to `dir` again: no path of the builder's disk is written.
+pub(crate) fn included(doc: &mut Document, dir: &Path, root: &Path) -> Vec<String> {
+    struct I<'a>(&'a Path, &'a Path, Vec<String>);
     impl VisitMut for I<'_> {
+        fn visit_inline(&mut self, x: &mut Inline) {
+            let target = match x {
+                Inline::Image(i) => &mut i.target,
+                Inline::Link(l) => &mut l.target,
+                _ => return panir::walk_inline(self, x),
+            };
+            let inside = Path::new(&*target.url).strip_prefix(self.1).ok();
+            if let (true, Some(rest)) = (target.url.starts_with('/'), inside) {
+                let depth = self.0.strip_prefix(self.1).map_or(0, |d| d.components().count());
+                target.url = format!("{}{}", "../".repeat(depth), rest.to_string_lossy()).into();
+            }
+            panir::walk_inline(self, x);
+        }
+
         fn visit_block(&mut self, x: &mut Block) {
             let attr = match x {
                 Block::Div(d) => &mut d.attr,
@@ -223,8 +336,9 @@ pub(crate) fn included(doc: &mut Document, dir: &Path) -> Vec<String> {
                 _ => return panir::walk_block(self, x),
             };
             if let Some(file) = attr.get(INCLUDED).map(String::from) {
-                self.1.push(self.0.join(&file).to_string_lossy().into());
+                self.2.push(from(self.0, self.1, &file).to_string_lossy().into());
                 attr.attributes.retain(|a| a.0 != INCLUDED);
+                attr.classes.retain(|c| &**c != SHORTCODE);
                 for a in attr.attributes.iter_mut().filter(|a| a.0 == "include") {
                     a.1 = file.as_str().into();
                 }
@@ -232,11 +346,16 @@ pub(crate) fn included(doc: &mut Document, dir: &Path) -> Vec<String> {
             panir::walk_block(self, x);
         }
     }
-    let mut i = I(dir, Vec::new());
+    let mut i = I(dir, root, Vec::new());
+    // those [`unwrap`] took out of their divs
+    if let Some(MetaValue::MetaList(files)) = doc.meta.remove(INCLUDED) {
+        let all = files.iter().map(|f| from(dir, root, &panir::stringify(f)));
+        i.2.extend(all.map(|f| f.to_string_lossy().into_owned()));
+    }
     i.visit_pandoc(doc);
-    i.1.sort();
-    i.1.dedup();
-    i.1
+    i.2.sort();
+    i.2.dedup();
+    i.2
 }
 
 #[cfg(test)]
@@ -251,13 +370,17 @@ mod tests {
             b"a\n```mermaid\ngraph\n```\n`{mermaid}`\n"
         );
         assert!(matches!(fences(b"x"), Cow::Borrowed(_)));
+        assert_eq!(
+            &*controls(Cow::Borrowed(b"a\x1b[1mb\x1b[0m\x07\tc\n")),
+            b"ab\tc\n"
+        );
         let mut doc: Document = panir::from_str(
             r#"{"pandoc-api-version":[1,23,1],"meta":{},"blocks":[
             {"t":"Para","c":[{"t":"Str","c":"{{<"},{"t":"Space"},{"t":"Str","c":"include"},{"t":"Space"},{"t":"Str","c":"../C.md"},{"t":"Space"},{"t":"Str","c":">}}"}]},
             {"t":"CodeBlock","c":[["",["mermaid"],[]],"a-->b"]}]}"#,
         )
         .unwrap();
-        includes(&mut doc, Path::new("/s/d"));
+        includes(&mut doc, Path::new("/s/d"), Path::new("/s"));
         render(&mut doc);
         let mut shifted: Document = panir::from_str(
             r#"{"pandoc-api-version":[1,23,1],"meta":{},"blocks":[{"t":"Div","c":[["",[],[]],[
@@ -280,17 +403,21 @@ mod tests {
             panic!()
         };
         assert_eq!(&*r.text, "<pre class=\"mermaid\">a--&gt;b</pre>");
-        assert_eq!(included(&mut doc, Path::new("/s/d")), ["/s/d/../C.md"]);
+        assert_eq!(
+            included(&mut doc, Path::new("/s/d"), Path::new("/s")),
+            ["/s/d/../C.md"]
+        );
         // (not filled here: as written again)
         let Block::Div(d) = &doc.blocks[0] else { panic!() };
         assert_eq!(d.attr.attributes, [("include".into(), "../C.md".into())]);
         // a raw block that is one, and `include-after-body`: raw includes
         let mut doc: Document = panir::from_str(
             r#"{"pandoc-api-version":[1,23,1],"meta":{"include-after-body":{"t":"MetaInlines","c":[{"t":"Str","c":"s.html"}]}},"blocks":[
-            {"t":"RawBlock","c":["html","{{< include ../b.html >}}\n"]}]}"#,
+            {"t":"RawBlock","c":["html","{{< include ../b.html >}}\n"]},
+            {"t":"Para","c":[{"t":"Str","c":"{{<"},{"t":"Space"},{"t":"Str","c":"include"},{"t":"Space"},{"t":"Str","c":"/m/C.md"},{"t":"Space"},{"t":"Str","c":">}}"}]}]}"#,
         )
         .unwrap();
-        includes(&mut doc, Path::new("/s/d"));
+        includes(&mut doc, Path::new("/s/d"), Path::new("/s"));
         let raw = |b: &Block| match b {
             Block::CodeBlock(c) => (
                 c.attr.get("include").map(String::from),
@@ -300,7 +427,44 @@ mod tests {
         };
         let html = Some("html".to_string());
         assert_eq!(raw(&doc.blocks[0]), (Some("/s/d/../b.html".into()), html.clone()));
-        assert_eq!(raw(&doc.blocks[1]), (Some("/s/d/s.html".into()), html));
+        // a path from `/`: from the site's root (Quarto's)
+        let Block::Div(d) = &doc.blocks[1] else { panic!() };
+        assert_eq!(d.attr.get("include"), Some("/s/m/C.md"));
+        assert_eq!(raw(&doc.blocks[2]), (Some("/s/d/s.html".into()), html));
         assert!(!doc.meta.contains_key("include-after-body"));
+        assert!(included(&mut doc, Path::new("/s/d"), Path::new("/s")).contains(&"/s/m/C.md".into()));
+        // a shortcode's div, filled: its blocks in its place, its image's
+        // path as the file wrote it, the file kept for `included`
+        let mut doc: Document = panir::from_str(
+            r#"{"pandoc-api-version":[1,23,1],"meta":{},"blocks":[{"t":"Div","c":[["",["para-shortcode"],[["para-included","m/C.md"]]],[
+            {"t":"Header","c":[1,["",[],[]],[{"t":"Str","c":"H"}]]},
+            {"t":"Para","c":[{"t":"Image","c":[["",[],[]],[],["/s/d/m/i/x.png",""]]}]}]]}]}"#,
+        )
+        .unwrap();
+        unwrap(&mut doc, Path::new("/s/d"), Path::new("/s"));
+        let [Block::Header(_), Block::Para(p)] = &doc.blocks[..] else {
+            panic!()
+        };
+        let [Inline::Image(i)] = &p[..] else { panic!() };
+        assert_eq!(&*i.target.url, "i/x.png");
+        assert_eq!(
+            included(&mut doc, Path::new("/s/d"), Path::new("/s")),
+            ["/s/d/m/C.md"]
+        );
+        // an included file's image, made absolute by the step: relative again
+        let mut doc: Document = panir::from_str(
+            r#"{"pandoc-api-version":[1,23,1],"meta":{},"blocks":[{"t":"Para","c":[
+            {"t":"Image","c":[["",[],[]],[],["/s/m/i/x.png",""]]},{"t":"Image","c":[["",[],[]],[],["/elsewhere/y.png",""]]}]}]}"#,
+        )
+        .unwrap();
+        included(&mut doc, Path::new("/s/d/e"), Path::new("/s"));
+        let Block::Para(p) = &doc.blocks[0] else { panic!() };
+        let urls: Vec<&str> = (p.iter())
+            .filter_map(|i| match i {
+                Inline::Image(i) => Some(&*i.target.url),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(urls, ["../../m/i/x.png", "/elsewhere/y.png"]);
     }
 }

@@ -506,6 +506,21 @@ file = "{stem}-slides.html"
     assert!(site.join("output/assets/revealjs/dist/plugin/notes.js").is_file());
     talk("b");
     assert_eq!(f.open(Trust::Untrusted).unwrap().build().unwrap(), stats(1, 2, 2));
+    // a profile's own `output-file` (site-14's note): the article
+    // there, and linked there; the deck at the source's name
+    let text = "---\ntitle: D\nformat:\n  revealjs:\n    min-scale: 0.1\n  html:\n    output-file: d-article.html\n---\n\n# S\n";
+    fs::write(site.join("talks/d.md"), text).unwrap();
+    fs::write(site.join("talks/e.md"), "# E\n\n[D](d.md)\n").unwrap();
+    assert_eq!(f.open(Trust::Untrusted).unwrap().build().unwrap(), stats(2, 3, 3));
+    let article = f.out("talks/d-article.html");
+    assert!(
+        article.contains(r#"<a href="d-slides.html">revealjs</a>"#),
+        "{article}"
+    );
+    let deck = f.out("talks/d-slides.html");
+    assert!(deck.contains("minScale: 0.1,"), "{deck}");
+    let e = f.out("talks/e.html");
+    assert!(e.contains(r#"<a href="../talks/d-article.html">D</a>"#), "{e}");
 }
 
 #[test]
@@ -752,8 +767,9 @@ fn profiles_and_filters() {
     let config = format!(
         r#"{BLOG}
 [read]
-filters = [{{ wasm = "f/q.wasm" }}, {{ lua = "f/l.lua" }}, {{ external = "f/ext.sh" }}]
+filters = [{{ wasm = "f/q.wasm" }}, {{ lua = "f/l.lua" }}, {{ quarto = "f/ql.lua" }}, {{ external = "f/ext.sh" }}]
 bibliography = "refs.yaml"
+metadata-file = "m.yml"
 
 [filters]
 "here.sh" = {{ external = "f/ext.sh" }}
@@ -777,11 +793,25 @@ tex.packages = ["physics"]
     fs::write(site.join("parasite.toml"), config).unwrap();
     fs::create_dir(site.join("f")).unwrap();
     fs::write(site.join("f/q.wasm"), wat::parse_str(WASM_FILTER).unwrap()).unwrap();
+    // a Lua filter (pandoc's: no `quarto`), and one written for Quarto
+    // (behind the shim of its API), which sees the metadata file's keys
     fs::write(
         site.join("f/l.lua"),
-        "function Str(s) if s.text == 'lua' then return pandoc.Str('LUA') end end\n",
+        "function Str(s) if s.text == 'lua' and quarto == nil then return pandoc.Str('LUA') end end\n",
     )
     .unwrap();
+    fs::write(
+        site.join("f/ql.lua"),
+        "function Pandoc(d)\n\
+           local name = function(p) return p:match('[^/]*$') end\n\
+           local by = pandoc.utils.stringify(d.meta.who or '')\n\
+           local mark = by .. '-' .. name(quarto.doc.input_file) .. '-' .. name(quarto.project.directory)\n\
+           d.blocks:insert(pandoc.Para({ pandoc.Str('read-by-' .. mark) }))\n\
+           return d\n\
+         end\n",
+    )
+    .unwrap();
+    fs::write(site.join("m.yml"), "who: Meta\n").unwrap();
     // (each run marks the first mark left with the directory it runs in)
     fs::write(
         site.join("f/ext.sh"),
@@ -821,6 +851,7 @@ tex.packages = ["physics"]
             format!("profile `pdf`: PDF: {programs}: skipped"),
             format!("read: filter `f/ext.sh`: {programs}: skipped"),
             "read: filter `f/l.lua`: an untrusted site's Lua filters are not run: skipped".into(),
+            "read: filter `f/ql.lua`: an untrusted site's Lua filters are not run: skipped".into(),
         ]
     );
     let page = f.out("c/two/index.html");
@@ -880,6 +911,7 @@ tex.packages = ["physics"]
             .to_string_lossy();
         let marks = format!("EXT-{here} EXT-c EXT-{here}");
         assert!(page.contains(&marks), "{page}");
+        assert!(page.contains(&format!("read-by-Meta-two.md-{here}")), "{page}");
         // (the PDF profile is made: no page asks for it)
         assert!(warned(&site).is_empty(), "{:?}", warned(&site));
         // each where its `cwd` says: the read's in the page's directory,

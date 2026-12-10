@@ -148,6 +148,10 @@ pub struct Read {
     pub bibliography: Option<PathBuf>,
     /// Its citation style (default: pandoc's, Chicago author-date).
     pub csl: Option<PathBuf>,
+    /// pandoc's `--metadata-file`, from the site's root: its keys under
+    /// each source's own (a project's metadata, Quarto's
+    /// `_quarto.yml` keys; a change reads every source again).
+    pub metadata_file: Option<PathBuf>,
     /// pandoc's `--default-image-extension`: for an image named without one.
     pub default_image_extension: Option<String>,
     /// The include step (panclude's `include`, and Quarto's `{{< include

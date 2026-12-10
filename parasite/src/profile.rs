@@ -11,8 +11,7 @@ use crate::Document;
 /// profile or its `unless-format` does not, `content-hidden` the other way
 /// round; and `format: {NAME: {metadata: {...}}}` in the front matter
 /// sets those fields, as do the other keys of `format: {NAME: {...}}`
-/// (Quarto's: `pdf-engine`, `documentclass`, `toc`); and its
-/// `include-in-header` texts are pandoc's `header-includes`.
+/// (Quarto's: `pdf-engine`, `documentclass`, `toc`).
 pub(crate) fn for_profile(doc: &mut Document, name: &str) {
     struct Keep<'a>(&'a str);
     impl VisitMut for Keep<'_> {
@@ -44,12 +43,14 @@ pub(crate) fn for_profile(doc: &mut Document, name: &str) {
         }
         doc.meta.extend(fields);
     }
-    header_includes(&mut doc.meta);
 }
 
 /// Quarto's `include-in-header` given as text (`- text: |`), the page's
-/// or its profile's: pandoc's `header-includes`, after its own.
-fn header_includes(meta: &mut panir::Meta) {
+/// or its profile's: pandoc's `header-includes`, after its own. For a
+/// writer of `raw` (`typst`, `latex`: a PDF's), the text is raw in it, as
+/// Quarto gave it: the text pandoc read as Markdown, written back
+/// ([`plain`]).
+pub(crate) fn header_includes(meta: &mut panir::Meta, raw: Option<&str>) {
     let texts: Vec<MetaValue> = match meta.remove("include-in-header") {
         Some(MetaValue::MetaList(l)) => l,
         Some(v) => vec![v],
@@ -57,8 +58,20 @@ fn header_includes(meta: &mut panir::Meta) {
     };
     // (raw HTML pandoc read as a paragraph is put in the head as it is,
     // not in a `<p>`, which would end the head)
-    let texts = texts.into_iter().filter_map(|t| match t {
-        MetaValue::MetaMap(mut m) => match m.remove("text") {
+    let texts = texts.into_iter().filter_map(|t| match (t, raw) {
+        (MetaValue::MetaMap(mut m), Some(format)) => m.remove("text").map(|t| {
+            let text = match t {
+                MetaValue::MetaBlocks(b) => b.iter().map(plain).collect::<Vec<_>>().join("\n\n"),
+                MetaValue::MetaInlines(i) => plain_inlines(&i),
+                t => panir::stringify(&t),
+            };
+            let raw = panir::RawBlock {
+                format: format.into(),
+                text: text.into(),
+            };
+            MetaValue::MetaBlocks(vec![Block::RawBlock(Box::new(raw))])
+        }),
+        (MetaValue::MetaMap(mut m), None) => match m.remove("text") {
             Some(MetaValue::MetaBlocks(b)) => match <[Block; 1]>::try_from(b) {
                 Ok([Block::Para(i) | Block::Plain(i)]) => Some(MetaValue::MetaInlines(i)),
                 Ok([b]) => Some(MetaValue::MetaBlocks(vec![b])),
@@ -77,6 +90,41 @@ fn header_includes(meta: &mut panir::Meta) {
     if !all.is_empty() {
         meta.insert("header-includes".into(), MetaValue::MetaList(all));
     }
+}
+
+/// A block's text as written, near enough, from what pandoc read: a
+/// paragraph's lines, quotes straight again (`smart` made them `Quoted`),
+/// code in its backticks; what else Markdown made of the text is its
+/// plain text. Enough for raw code in a format pandoc does not read
+/// (site-14's Typst `#set` and `#show` rules).
+fn plain(b: &Block) -> String {
+    match b {
+        Block::Para(i) | Block::Plain(i) => plain_inlines(i),
+        Block::CodeBlock(c) => c.text.to_string(),
+        Block::RawBlock(r) => r.text.to_string(),
+        b => panir::stringify(b),
+    }
+}
+
+fn plain_inlines(inlines: &[panir::Inline]) -> String {
+    use panir::{Inline, QuoteType};
+    let one = |i: &Inline| match i {
+        Inline::Str(s) => s.to_string(),
+        Inline::Space => " ".into(),
+        Inline::SoftBreak | Inline::LineBreak => "\n".into(),
+        Inline::Quoted(q) => {
+            let mark = if q.quote_type == QuoteType::DoubleQuote {
+                '"'
+            } else {
+                '\''
+            };
+            format!("{mark}{}{mark}", plain_inlines(&q.content))
+        }
+        Inline::Code(c) => format!("`{}`", c.text),
+        Inline::RawInline(r) => r.text.to_string(),
+        i => panir::stringify(i),
+    };
+    inlines.iter().map(one).collect()
 }
 
 /// Whether a div is shown in the profile `name`: `None` if it is not one
@@ -126,11 +174,29 @@ mod tests {
         )
         .unwrap();
         for_profile(&mut doc, "html");
+        let mut typst = doc.clone();
+        header_includes(&mut doc.meta, None);
         let Some(MetaValue::MetaList(l)) = doc.meta.get("header-includes") else {
             panic!()
         };
         assert!(
             matches!(&l[..], [MetaValue::MetaInlines(_), MetaValue::MetaInlines(i)] if matches!(&i[..], [panir::Inline::RawInline(_)]))
         );
+        // for a PDF by Typst: raw Typst, its quotes straight
+        let text: MetaValue = serde_json::from_str(
+            r##"{"t":"MetaBlocks","c":[{"t":"Para","c":[{"t":"Str","c":"#show"},{"t":"Space"},{"t":"Str","c":"x:"},{"t":"SoftBreak"},{"t":"Str","c":"rgb("},{"t":"Quoted","c":[{"t":"DoubleQuote"},[{"t":"Str","c":"#f1f3f5"}]]},{"t":"Str","c":")"}]}]}"##,
+        )
+        .unwrap();
+        let m = [("text".into(), text)].into_iter().collect();
+        typst
+            .meta
+            .insert("include-in-header".into(), MetaValue::MetaMap(m));
+        header_includes(&mut typst.meta, Some("typst"));
+        let Some(MetaValue::MetaList(l)) = typst.meta.get("header-includes") else {
+            panic!()
+        };
+        let MetaValue::MetaBlocks(b) = &l[1] else { panic!() };
+        let [Block::RawBlock(r)] = &b[..] else { panic!() };
+        assert_eq!((&*r.format, &*r.text), ("typst", "#show x:\nrgb(\"#f1f3f5\")"));
     }
 }

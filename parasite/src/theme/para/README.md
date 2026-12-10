@@ -9,7 +9,9 @@ navigation, not Quarto's look. No framework. Embedded in the binary.
   name, `[[nav]]` with menus, search, the mode's toggle), the sidebar
   (`sidebar`, or of `[[sidebars]]` the one naming the page), the table of contents (pandoc's `--toc`, on unless a page
   or `[site] toc` says false), the repository's links (`[site.repo]`),
-  the title block (with `date-modified`), previous and next, the footer.
+  the title block (with `date-modified`; `institute`, "Affiliation",
+  and `abstract` as pandoc's own template has them), previous and next,
+  the footer.
   A page's listings (`listing` in its front matter) are not the
   template's: they are blocks in its body, a `div.listing` holding a
   list (titles, `.date`, subtitles, descriptions) or a table, styled
@@ -23,7 +25,8 @@ navigation, not Quarto's look. No framework. Embedded in the binary.
   (written to `assets/para-reveal.css`, with reveal.js, only into a site
   with a deck): the page's type and colours, light, after reveal.js's
   `simple`, and Quarto's `.smaller`. Quarto's `slide-number: true` is
-  reveal.js's `c/t`.
+  reveal.js's `c/t`; its `min-scale` and `max-scale` are reveal.js's
+  `minScale` and `maxScale`.
 - `item.html`: the partial for an entry of the bar or the sidebar: a link,
   a header, a separator (`---`), a section (a link, or a fold,
   `<details>`, if it has none) with its entries, calling `item2.html` for
