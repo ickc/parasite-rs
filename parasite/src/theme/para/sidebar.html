@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="$lang$" xml:lang="$lang$">
+<head>
+<meta charset="utf-8" />
+<meta name="generator" content="para.site" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="robots" content="noindex" />
+<title>Pages$if(site-title)$ – $site-title$$endif$</title>
+<link rel="stylesheet" href="para.css" />
+</head>
+<body>
+<header class="bar">
+<a class="brand" href="../">$if(site-title)$$site-title$$else$Home$endif$</a>
+</header>
+<div class="page">
+<main id="content">
+<h1>Pages</h1>
+<div class="side">
+<nav aria-label="Pages"><ul>
+${ sidebar:item() }
+</ul></nav>
+</div>
+</main>
+</div>
+</body>
+</html>

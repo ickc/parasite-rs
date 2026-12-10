@@ -78,10 +78,8 @@ $endif$
 </header>
 <div class="page">
 $if(sidebar)$
-<details class="side" open="open"><summary>Pages</summary>
-<nav aria-label="Pages"><ul>
-${ sidebar:item() }
-</ul></nav>
+<details class="side" data-src="$sidebar$"><summary>Pages</summary>
+<nav aria-label="Pages"><p><a href="$sidebar$">All pages</a></p></nav>
 </details>
 $endif$
 <aside class="aside">

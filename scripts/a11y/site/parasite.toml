@@ -5,7 +5,8 @@
 # table, a list and one by a template; a page's own bibliography, an
 # equation's reference), and the front page's
 # listing (bootblog4's cards, and a post's preview on its page); a sidebar
-# with a section in a section and a section that is a page.
+# with a section in a section and a section that is a page (its own file,
+# assets/sidebar.html, which the run opens), previous and next.
 # scripts/a11y/run builds it once with each built-in theme.
 sidebar = [
     { href = "home.md" },
@@ -24,6 +25,7 @@ sidebar = [
 title = "Accessibility fixture"
 theme = "para"
 grid = 2
+page-navigation = true
 footer = '<p>A footer with <a href="https://example.org/">a link</a> and <code>code</code>.</p>'
 announcement = '<p>An announcement with <a href="https://example.org/">a link</a> and <code>code</code>.</p>'
 
