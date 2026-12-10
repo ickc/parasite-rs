@@ -451,6 +451,63 @@ fn pages_at_stem_html() {
     assert!(f.out("index.html").contains(r#"href="c/p1.html""#));
 }
 
+/// A reveal.js deck beside its article (site-09's talks): its
+/// file `{stem}-slides.html`, pandoc's writer with the page's options
+/// (Quarto's names), reveal.js copied in once; valid XHTML. One more talk
+/// costs its read and its two outputs.
+#[test]
+fn a_deck_beside_its_article() {
+    const CONFIG: &str = r#"[site]
+title = "Talks"
+theme = "para"
+date-format = "D MMMM YYYY"
+
+[profiles.html]
+file = "{stem}.html"
+
+[profiles.revealjs]
+writer = "revealjs"
+template = "revealjs.html"
+file = "{stem}-slides.html"
+"#;
+    let f = Fixture::new();
+    let site = f.site();
+    fs::write(site.join("parasite.toml"), CONFIG).unwrap();
+    let talk = |name: &str| {
+        let text = "---\ntitle: A talk\ndate: 2026-10-20T02:13\nformat:\n  html:\n    include-in-header:\n      - text: |\n          <style>div.notes { display: none; }</style>\n  revealjs:\n    slide-level: 2\n    slide-number: true\n    width: 1280\n---\n\n::: {.content-hidden when-format=\"revealjs\"}\nThe article only.\n:::\n\n# Part\n\n## A slide {.smaller}\n\nText.\n\n::: notes\nSaid.\n:::\n";
+        fs::write(site.join(format!("talks/{name}.md")), text).unwrap();
+    };
+    fs::create_dir_all(site.join("talks")).unwrap();
+    talk("a");
+    let mut s = f.open(Trust::Untrusted).unwrap();
+    s.build().unwrap();
+    assert_eq!(s.check().unwrap(), vec![]);
+    let deck = f.out("talks/a-slides.html");
+    assert!(
+        deck.contains(r#"<script src="../assets/revealjs/dist/reveal.js"></script>"#),
+        "{deck}"
+    );
+    assert!(
+        deck.contains("slideNumber: 'c/t',") && deck.contains("width: 1280,"),
+        "{deck}"
+    );
+    assert!(deck.contains(r#"class="slide level2 smaller""#), "{deck}");
+    assert!(deck.contains(r#"<p class="date">20 October 2026</p>"#), "{deck}");
+    assert!(!deck.contains("The article only."), "{deck}");
+    let article = f.out("talks/a.html");
+    assert!(
+        article.contains("<style>div.notes { display: none; }</style>"),
+        "{article}"
+    );
+    assert!(
+        article.contains(r#"<a href="a-slides.html">revealjs</a>"#),
+        "{article}"
+    );
+    assert!(site.join("output/assets/revealjs/dist/plugin/notes.js").is_file());
+    talk("b");
+    assert_eq!(f.open(Trust::Untrusted).unwrap().build().unwrap(), stats(1, 2, 2));
+}
+
 #[test]
 fn a_blog() {
     let f = Fixture::blog(12);

@@ -254,13 +254,13 @@ pub(crate) fn out_file(url: &str, file: &str) -> String {
 }
 
 /// The file a page at `url` is written to in a profile whose file is
-/// `file`: [`out_file`]; at a file's URL, in a profile `{stem}.X`, the file
-/// beside it (`a/b.html`, `a/b.pdf`).
+/// `file`: [`out_file`]; at a file's URL, in a profile `{stem}X`, the file
+/// beside it (`a/b.html`, `a/b.pdf`, `a/b-slides.html`).
 pub(crate) fn out_of(url: &str, file: &str) -> String {
-    match file.strip_prefix("{stem}.") {
-        Some(ext) if !is_dir(url) => {
+    match file.strip_prefix("{stem}") {
+        Some(rest) if !is_dir(url) => {
             let stem = url.rsplit_once('.').map_or(url, |s| s.0);
-            format!("{stem}.{ext}")
+            format!("{stem}{rest}")
         }
         _ => out_file(url, file),
     }
@@ -390,6 +390,7 @@ mod tests {
         assert_eq!(out_file("a/", "present.html"), "a/present.html");
         assert_eq!(out_file("404.html", "index.html"), "404.html");
         assert_eq!(out_of("a/b.html", "{stem}.pdf"), "a/b.pdf");
+        assert_eq!(out_of("a/b.html", "{stem}-slides.html"), "a/b-slides.html");
         assert_eq!(out_of("a/b/", "present.html"), "a/b/present.html");
     }
 }

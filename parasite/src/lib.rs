@@ -104,6 +104,7 @@ const PARA: Theme = Theme {
         ("page.html", include_str!("theme/para/page.html")),
         ("item.html", include_str!("theme/para/item.html")),
         ("item2.html", include_str!("theme/para/item2.html")),
+        ("revealjs.html", include_str!("theme/para/revealjs.html")),
         SLIDY,
     ],
     assets: &[
@@ -111,6 +112,43 @@ const PARA: Theme = Theme {
         ("assets/para.js", include_str!("theme/para/para.js")),
     ],
 };
+/// What a deck needs (a profile whose writer is `revealjs`), written into
+/// a site that has one: reveal.js itself, a copy pinned
+/// (`theme/revealjs/README.md`), and the `para` theme's style of a deck.
+const REVEALJS: [(&str, &str); 8] = [
+    (
+        "assets/para-reveal.css",
+        include_str!("theme/para/para-reveal.css"),
+    ),
+    (
+        "assets/revealjs/dist/reset.css",
+        include_str!("theme/revealjs/dist/reset.css"),
+    ),
+    (
+        "assets/revealjs/dist/reveal.css",
+        include_str!("theme/revealjs/dist/reveal.css"),
+    ),
+    (
+        "assets/revealjs/dist/reveal.js",
+        include_str!("theme/revealjs/dist/reveal.js"),
+    ),
+    (
+        "assets/revealjs/dist/plugin/notes.js",
+        include_str!("theme/revealjs/dist/plugin/notes.js"),
+    ),
+    (
+        "assets/revealjs/dist/plugin/search.js",
+        include_str!("theme/revealjs/dist/plugin/search.js"),
+    ),
+    (
+        "assets/revealjs/dist/plugin/zoom.js",
+        include_str!("theme/revealjs/dist/plugin/zoom.js"),
+    ),
+    (
+        "assets/revealjs/dist/plugin/math.js",
+        include_str!("theme/revealjs/dist/plugin/math.js"),
+    ),
+];
 /// paragraphic's viewer, the post graph's (`theme/paragraphic/README.md`).
 const VIEWER: [(&str, &str); 3] = [
     ("paragraphic.js", include_str!("theme/paragraphic/paragraphic.js")),
@@ -129,15 +167,16 @@ const MATHJAX: &str = "assets/js/mathjax-config.js";
 const ROBOTS: &str = "robots.txt";
 /// The cache's layout and what a read keeps: a new one reads everything
 /// again.
-const CACHE: &str = "m3e";
+const CACHE: &str = "m3g";
 /// A folder's metadata, under each of its pages' (Quarto's).
 const FOLDER: &str = "_metadata.yml";
 /// The reader of every source but notebooks.
 const FROM: &str = "markdown";
 /// A profile's file that is the page itself (`a/b.md` at `a/b.html`).
 const STEM_HTML: &str = "{stem}.html";
-/// A profile's file beside it, as it (`{stem}.pdf`: `a/b.pdf`).
-const STEM: &str = "{stem}.";
+/// A profile's file beside it, named after it (`{stem}.pdf`: `a/b.pdf`;
+/// `{stem}-slides.html`: `a/b-slides.html`).
+const STEM: &str = "{stem}";
 /// The profile of the derived pages, and of a page at a file's URL
 /// (`404.html`).
 const HTML: &str = "html";
@@ -521,6 +560,7 @@ impl Site {
             email_obfuscation: Default::default(),
             number_sections: false,
             top_level_division: None,
+            slide_level: None,
             dir: None,
             post: None,
         };
@@ -991,7 +1031,14 @@ impl Site {
             let k = key(&[out]);
             jobs.push((out.into(), k, Job::Derived(out.into(), Derived::Bytes(vec![]))));
         }
-        for (out, text) in self.builtin.map_or(&[][..], |t| t.assets) {
+        let decks = self.profiles.values().any(|p| p.writer == "revealjs");
+        let reveal = (decks && self.builtin.is_some_and(|t| t.name == PARA.name)).then_some(&REVEALJS[..]);
+        let assets = self
+            .builtin
+            .map_or(&[][..], |t| t.assets)
+            .iter()
+            .chain(reveal.into_iter().flatten());
+        for (out, text) in assets {
             let k = key(&[out, text]);
             let job = Job::Derived(out.to_string(), Derived::Bytes(text.as_bytes().into()));
             jobs.push((out.to_string(), k, job));
@@ -1484,7 +1531,8 @@ impl Site {
         // is not the template's, which says a derived page is a listing)
         doc.meta.remove("listing");
         for (l, items) in record.listings.iter().zip(self.listed(path, record)) {
-            listing::place(&mut doc.blocks, &l.id, l.block(&record.url, &items));
+            let block = l.block(&record.url, &items, self.config.site.date_format.as_deref());
+            listing::place(&mut doc.blocks, &l.id, block);
         }
         // a post's tags, linking to their pages
         if record.listed {
@@ -1616,6 +1664,14 @@ impl Site {
         }
         let site_title_text = panir::stringify(&site_title);
         doc.meta.insert("site-title".into(), site_title);
+        // its dates as the site writes them
+        for k in ["date", "date-modified"] {
+            let date = doc.meta.get(k).map(panir::stringify);
+            let format = site.date_format.as_deref();
+            if let Some(d) = date.zip(format).and_then(|(d, f)| derive::format_date(&d, f)) {
+                doc.meta.insert(k.into(), meta(&d));
+            }
+        }
         if !doc.meta.contains_key("lang") {
             doc.meta.insert("lang".into(), meta(&site.lang));
         }
@@ -1717,6 +1773,10 @@ impl Site {
             email_obfuscation: profile.email_obfuscation,
             number_sections: flag(&doc.meta, "number-sections"),
             top_level_division: division,
+            slide_level: doc
+                .meta
+                .get("slide-level")
+                .and_then(|l| panir::stringify(l).parse().ok()),
             dir,
             // the theme's transforms, after the page's filters
             post: self.para().then_some(theme_transforms as fn(&mut Document)),

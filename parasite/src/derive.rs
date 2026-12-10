@@ -147,6 +147,39 @@ pub(crate) fn year(date: &str) -> Option<&str> {
     ok.then_some(y)
 }
 
+/// `date` (`YYYY-MM-DD…`) as `format` says, in dayjs's tokens (`D MMMM
+/// YYYY`: `20 October 2026`); `None` if it is not such a date.
+pub(crate) fn format_date(date: &str, format: &str) -> Option<String> {
+    let y = year(date)?;
+    let m: usize = date.get(5..7)?.parse().ok()?;
+    let d: usize = date.get(8..10)?.parse().ok()?;
+    let name = month_name(m)?;
+    let tokens = [
+        ("YYYY", y.to_string()),
+        ("MMMM", name.into()),
+        ("MMM", name[..3].into()),
+        ("MM", format!("{m:02}")),
+        ("M", m.to_string()),
+        ("DD", format!("{d:02}")),
+        ("D", d.to_string()),
+    ];
+    let mut out = String::new();
+    let mut rest = format;
+    while let Some(c) = rest.chars().next() {
+        match tokens.iter().find(|t| rest.starts_with(t.0)) {
+            Some((t, v)) => {
+                out += v;
+                rest = &rest[t.len()..];
+            }
+            None => {
+                out.push(c);
+                rest = &rest[c.len_utf8()..];
+            }
+        }
+    }
+    Some(out)
+}
+
 /// The years from the first to the last of `dates`: `2021`, `2021–2022`.
 pub(crate) fn years<'a>(dates: impl Iterator<Item = &'a str>) -> String {
     let ys: Vec<&str> = dates.filter_map(year).collect();
@@ -436,6 +469,16 @@ mod tests {
             Some("28 Jul 2021 00:00:00 +0000")
         );
         assert!(!segment("../x") && !segment("") && segment("site-07"));
+        let f = |d: &str, f: &str| format_date(d, f);
+        assert_eq!(
+            f("2026-10-20T02:13", "D MMMM YYYY").as_deref(),
+            Some("20 October 2026")
+        );
+        assert_eq!(
+            f("2026-01-05", "YYYY-MM-DD, MMM D").as_deref(),
+            Some("2026-01-05, Jan 5")
+        );
+        assert_eq!(f("October 2026", "D MMMM YYYY"), None);
     }
 
     #[test]

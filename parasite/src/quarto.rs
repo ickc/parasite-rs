@@ -7,7 +7,7 @@
 use std::borrow::Cow;
 use std::path::Path;
 
-use panir::{Attr, Block, Div, Inline, RawBlock, VisitMut};
+use panir::{Attr, Block, Div, Inline, MetaValue, RawBlock, VisitMut};
 
 use crate::Document;
 
@@ -156,12 +156,16 @@ pub(crate) fn includes(doc: &mut Document, dir: &Path) {
                 }));
             }
             if let Block::CodeBlock(c) = x
-                && let Some(file) = (c.text.trim().strip_prefix("{{< include "))
-                    .and_then(|r| r.strip_suffix(">}}"))
-                    .map(str::trim)
+                && let Some(file) = shortcode(&c.text)
             {
                 c.attr.attributes.push(("include".into(), file.into()));
                 c.text = "".into();
+            }
+            // a raw block that is one: the file's text, raw (panclude's `raw`)
+            if let Block::RawBlock(r) = x
+                && let Some(file) = shortcode(&r.text)
+            {
+                *x = raw_include(file, &r.format);
             }
             let attr = match x {
                 Block::Div(d) => &mut d.attr,
@@ -177,7 +181,33 @@ pub(crate) fn includes(doc: &mut Document, dir: &Path) {
             panir::walk_block(self, x);
         }
     }
+    // Quarto's `include-after-body` files: their text, raw, at the end
+    let after = match doc.meta.remove("include-after-body") {
+        Some(MetaValue::MetaList(l)) => l,
+        Some(v) => vec![v],
+        None => vec![],
+    };
+    for file in after.iter().filter(|f| !matches!(f, MetaValue::MetaMap(_))) {
+        doc.blocks.push(raw_include(&panir::stringify(file), "html"));
+    }
     I(dir).visit_pandoc(doc);
+}
+
+/// `{{< include FILE >}}`'s FILE, if `text` is that alone.
+fn shortcode(text: &str) -> Option<&str> {
+    let rest = text.trim().strip_prefix("{{< include ")?;
+    Some(rest.strip_suffix(">}}")?.trim())
+}
+
+/// A code block including `file`'s text as raw `format` (panclude's).
+fn raw_include(file: &str, format: &str) -> Block {
+    Block::CodeBlock(Box::new(panir::CodeBlock {
+        attr: Attr {
+            attributes: vec![("include".into(), file.into()), ("raw".into(), format.into())],
+            ..Attr::default()
+        },
+        text: "".into(),
+    }))
 }
 
 /// After the read: the files `doc`'s elements included, from `dir`;
@@ -254,5 +284,23 @@ mod tests {
         // (not filled here: as written again)
         let Block::Div(d) = &doc.blocks[0] else { panic!() };
         assert_eq!(d.attr.attributes, [("include".into(), "../C.md".into())]);
+        // a raw block that is one, and `include-after-body`: raw includes
+        let mut doc: Document = panir::from_str(
+            r#"{"pandoc-api-version":[1,23,1],"meta":{"include-after-body":{"t":"MetaInlines","c":[{"t":"Str","c":"s.html"}]}},"blocks":[
+            {"t":"RawBlock","c":["html","{{< include ../b.html >}}\n"]}]}"#,
+        )
+        .unwrap();
+        includes(&mut doc, Path::new("/s/d"));
+        let raw = |b: &Block| match b {
+            Block::CodeBlock(c) => (
+                c.attr.get("include").map(String::from),
+                c.attr.get("raw").map(String::from),
+            ),
+            _ => (None, None),
+        };
+        let html = Some("html".to_string());
+        assert_eq!(raw(&doc.blocks[0]), (Some("/s/d/../b.html".into()), html.clone()));
+        assert_eq!(raw(&doc.blocks[1]), (Some("/s/d/s.html".into()), html));
+        assert!(!doc.meta.contains_key("include-after-body"));
     }
 }

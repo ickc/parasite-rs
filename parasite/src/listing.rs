@@ -146,8 +146,13 @@ impl Listing {
         });
     }
 
-    /// Its block, on the page at `url`.
-    pub fn block(&self, url: &str, items: &[&Record]) -> Block {
+    /// Its block, on the page at `url`; dates as `date_format` says (a
+    /// site's), else as written.
+    pub fn block(&self, url: &str, items: &[&Record], date_format: Option<&str>) -> Block {
+        let date = |d: &str| {
+            let formatted = date_format.and_then(|f| crate::derive::format_date(d, f));
+            formatted.unwrap_or_else(|| d.to_string())
+        };
         let link = |r: &Record| {
             Inline::Link(Box::new(Link {
                 attr: Attr::default(),
@@ -160,6 +165,7 @@ impl Listing {
         };
         let text = |r: &Record, field: &str| match field {
             "title" => vec![link(r)],
+            "date" if !r.date.is_empty() => vec![Inline::Str(date(&r.date).into())],
             f => match value(r, f) {
                 v if v.is_empty() => vec![],
                 v => vec![Inline::Str(v.as_ref().into())],
@@ -172,7 +178,7 @@ impl Listing {
                     if !r.date.is_empty() {
                         let date = Span {
                             attr: class("date"),
-                            content: vec![Inline::Str(r.date.as_str().into())],
+                            content: vec![Inline::Str(date(&r.date).into())],
                         };
                         line.extend([Inline::Space, Inline::Span(Box::new(date))]);
                     }
