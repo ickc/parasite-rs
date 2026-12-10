@@ -874,6 +874,16 @@ fn both_themes_build_the_a11y_fixture() {
                     .contains(r#"rel="prev" href="../../home/""#)
             );
             assert!(f.site().join("output/assets/para.js").is_file());
+            // Kolen's fonts, from font.kolen.dev, named as his sites name them
+            assert!(
+                home.contains(r#"<link rel="stylesheet" href="https://font.kolen.dev/assets/faces.css" />"#),
+                "{home}"
+            );
+            let css = f.out("assets/para.css");
+            assert!(
+                css.contains(r#"--font-body: "TeX Gyre Schola", Georgia"#),
+                "{css}"
+            );
             assert!(
                 index.contains(r#"<li><a href="second/">A second post</a>"#),
                 "{index}"

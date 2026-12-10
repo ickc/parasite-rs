@@ -18,8 +18,11 @@
   --warning: light-dark(#8a5a00, #d7a33a);
   --important: light-dark(#6e3fc6, #b9a0f0);
   --caution: light-dark(#b3261e, #f08a80);
-  --font-body: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  /* Kolen's families, declared by font.kolen.dev's faces.css (the page's
+     head links it), named as his sites' shared.scss names them, with its
+     fallbacks: they hold if font.kolen.dev is unreachable */
+  --font-body: "TeX Gyre Schola", Georgia, "Times New Roman", serif;
+  --font-mono: "JetBrains Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
   --measure: 46rem;
 }
 :root[data-theme="light"] { color-scheme: light; }
@@ -31,7 +34,8 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--fg);
-  font: 1rem/1.55 var(--font-body);
+  /* (about 17px and 1.45: shared.scss's, tuned against Schola) */
+  font: 1.0625rem/1.45 var(--font-body);
   overflow-wrap: break-word;
 }
 a { color: var(--link); text-underline-offset: 0.15em; }
@@ -48,6 +52,9 @@ hr { border: 0; border-top: 1px solid var(--line); }
 mark { background: var(--mark); color: inherit; padding: 0 0.15em; border-radius: 0.2em; }
 blockquote { margin: 1rem 0; padding: 0 1rem; border-left: 3px solid var(--line); color: var(--fg); }
 dt { font-weight: bold; }
+/* Schola has no polytonic Greek: Gentium (faces.css's too), in a span of
+   lang el, as shared.scss has it */
+:lang(el) { font-family: "Gentium", var(--font-body); }
 sup, sub { line-height: 0; }
 
 /* the bar: the site's name, its links and menus, search, the mode */
@@ -114,7 +121,8 @@ button {
    narrow, the folds first */
 .page { padding: 0 1rem; max-width: 80rem; margin: 0 auto; }
 main { max-width: var(--measure); margin: 0 auto; min-width: 0; }
-.side, .toc { margin: 0.75rem 0; font-size: 0.9rem; }
+/* lines further apart than the body's: each link a 24px target (WCAG 2.2) */
+.side, .toc { margin: 0.75rem 0; font-size: 0.9rem; line-height: 1.55; }
 .side > summary, .toc > summary { color: var(--muted); font-weight: bold; padding: 0.2rem 0; }
 .side li, .toc li { margin: 0.15rem 0; }
 .side ul ul, .toc ul ul { padding-left: 0.9rem; }
