@@ -1,8 +1,9 @@
 # The accessibility test's fixture (scripts/a11y/run): every place a colour
-# can go wrong, in the bar, the sidebar, the contents, the footer and the
-# page (a mermaid block's container, an included block), and the front
-# page's listing (bootblog4's cards); a sidebar with a section in a section
-# and a section that is a page. scripts/a11y/run
+# can go wrong, in the bar, the sidebar, the contents, the repository's
+# links, the footer and the page (a mermaid block's container, an included
+# block, a tabset, a notebook's coloured output), and the front page's
+# listing (bootblog4's cards); a sidebar with a section in a section and a
+# section that is a page. scripts/a11y/run
 # builds it once with each built-in theme.
 sidebar = [
     { href = "home.md" },
@@ -23,8 +24,13 @@ theme = "para"
 grid = 2
 footer = '<p>A footer with <a href="https://example.org/">a link</a> and <code>code</code>.</p>'
 
+[site.repo]
+url = "https://example.org/repo"
+actions = ["source", "edit", "issue"]
+
 [[collections]]
 dir = ""
+ext = [".md", ".ipynb"]
 exclude = ["parts"]
 
 [[collections]]
@@ -37,6 +43,11 @@ img = "img"
 [read]
 from = "markdown+mark"
 include-roots = []
+
+# (its escapes kept: output.ipynb's colours)
+[read.ipynb]
+output = "all"
+keep-inputs = true
 
 [[nav]]
 href = ""

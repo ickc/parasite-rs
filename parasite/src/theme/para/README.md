@@ -8,7 +8,8 @@ navigation, not Quarto's look. No framework. Embedded in the binary.
   list), from pandoc's `default.html5` (BSD-3-Clause): the bar (the site's
   name, `[[nav]]` with menus, search, the mode's toggle), the sidebar
   (`sidebar`), the table of contents (pandoc's `--toc`, on unless a page
-  says `toc: false`), the title block, previous and next, the footer.
+  or `[site] toc` says false), the repository's links (`[site.repo]`),
+  the title block, previous and next, the footer.
 - `item.html`: the partial for an entry of the bar or the sidebar: a link,
   a header, a separator (`---`), a section (a link, or a fold,
   `<details>`, if it has none) with its entries, calling `item2.html` for
@@ -22,9 +23,13 @@ navigation, not Quarto's look. No framework. Embedded in the binary.
   `--font-body`, `--font-mono`, `--measure`.
 - `para.js` (`assets/para.js`, loaded in the head): the mode (the system's,
   or the toggle's, remembered in `localStorage`), a copy button on each
-  code block, the sidebar and contents folded on a narrow screen, a menu
-  closed on a click elsewhere or Escape.
+  code block, a block scrolling sideways focusable, tabsets (a
+  `.panel-tabset`'s headings as tabs; without script, its panels one
+  after another), the sidebar and contents folded on a narrow screen, a
+  menu closed on a click elsewhere or Escape.
 
-Callouts get their title from a transform built in (`src/callout.rs`).
+Callouts get their title from a transform built in (`src/callout.rs`),
+run after a page's filters. A notebook's coloured output is `pre.ansi`
+with spans `ansi-red`… (`src/notebook.rs`), coloured here.
 Every colour pair is tested by `scripts/a11y/run` (WCAG 2 AA, light and
 dark).

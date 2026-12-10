@@ -10,7 +10,8 @@ use crate::Document;
 /// (its content, the div unwrapped) when its `when-format` names the
 /// profile or its `unless-format` does not, `content-hidden` the other way
 /// round; and `format: {NAME: {metadata: {...}}}` in the front matter
-/// sets those fields.
+/// sets those fields, as do the other keys of `format: {NAME: {...}}`
+/// (Quarto's: `pdf-engine`, `documentclass`, `toc`).
 pub(crate) fn for_profile(doc: &mut Document, name: &str) {
     struct Keep<'a>(&'a str);
     impl VisitMut for Keep<'_> {
@@ -33,16 +34,16 @@ pub(crate) fn for_profile(doc: &mut Document, name: &str) {
         }
     }
     Keep(name).visit_pandoc(doc);
-    let fields = match doc.meta.get("format") {
-        Some(MetaValue::MetaMap(m)) => match m.get(name) {
-            Some(MetaValue::MetaMap(p)) => match p.get("metadata") {
-                Some(MetaValue::MetaMap(f)) => f.clone(),
-                _ => return,
-            },
-            _ => return,
-        },
-        _ => return,
+    let Some(MetaValue::MetaMap(m)) = doc.meta.get("format") else {
+        return;
     };
+    let Some(MetaValue::MetaMap(p)) = m.get(name) else {
+        return;
+    };
+    let mut fields = p.clone();
+    if let Some(MetaValue::MetaMap(f)) = fields.remove("metadata") {
+        fields.extend(f);
+    }
     doc.meta.extend(fields);
 }
 

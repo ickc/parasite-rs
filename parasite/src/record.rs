@@ -31,6 +31,10 @@ pub struct Record {
     pub tags: Vec<String>,
     /// The profiles its front matter (`format`) names.
     pub formats: Vec<String>,
+    /// The filters its metadata (`filters`, Quarto's) names: an entry's
+    /// name, or its `path`.
+    #[serde(default)]
+    pub filters: Vec<String>,
     /// Its profiles: `formats`, or else its collection's. Set by [`place`].
     pub profiles: Vec<String>,
     /// The sources it links to, from the site's root.
@@ -87,6 +91,16 @@ pub(crate) fn record(path: &str, doc: &Document) -> Record {
         Some(v) => vec![panir::stringify(v)],
         None => vec![],
     };
+    // a filter by its name, or a map's `path` (Quarto's `{path, at}`)
+    let filters = match doc.meta.get("filters") {
+        Some(MetaValue::MetaList(l)) => (l.iter())
+            .map(|f| match f {
+                MetaValue::MetaMap(m) => m.get("path").map(panir::stringify).unwrap_or_default(),
+                f => panir::stringify(f),
+            })
+            .collect(),
+        _ => list("filters"),
+    };
     // `format: [html, slides]` or `format: {html: …, slides: …}`
     let formats = match doc.meta.get("format") {
         Some(MetaValue::MetaMap(m)) => m.keys().map(|k| k.to_string()).collect(),
@@ -112,6 +126,7 @@ pub(crate) fn record(path: &str, doc: &Document) -> Record {
         image: field("image"),
         tags: list("tags"),
         formats,
+        filters,
         links: links.1.into_iter().collect(),
         urls: seen.2,
         cites: seen.3.into_iter().collect(),
@@ -204,6 +219,19 @@ pub(crate) fn out_file(url: &str, file: &str) -> String {
     }
 }
 
+/// The file a page at `url` is written to in a profile whose file is
+/// `file`: [`out_file`]; at a file's URL, in a profile `{stem}.X`, the file
+/// beside it (`a/b.html`, `a/b.pdf`).
+pub(crate) fn out_of(url: &str, file: &str) -> String {
+    match file.strip_prefix("{stem}.") {
+        Some(ext) if !is_dir(url) => {
+            let stem = url.rsplit_once('.').map_or(url, |s| s.0);
+            format!("{stem}.{ext}")
+        }
+        _ => out_file(url, file),
+    }
+}
+
 /// The directory of the page at `url`, from the output's root.
 pub(crate) fn page_dir(url: &str) -> &str {
     &url[..url.rfind('/').map_or(0, |i| i + 1)]
@@ -214,9 +242,14 @@ pub(crate) fn is_dir(url: &str) -> bool {
     url.is_empty() || url.ends_with('/')
 }
 
+/// Whether a link's path names a source, a page: a `.md` file (Quarto's
+/// `.qmd`), a notebook.
+pub(crate) fn names_page(path: &str) -> bool {
+    [".md", ".qmd", ".ipynb"].iter().any(|e| path.ends_with(e))
+}
+
 /// The source a link from the source `from` names, and the link's
-/// fragment (`#x` or empty): a relative link to a `.md` file (or Quarto's
-/// `.qmd`).
+/// fragment (`#x` or empty): a relative link to a page ([`names_page`]).
 pub(crate) fn local_page(from: &str, url: &str) -> Option<(String, String)> {
     if url.contains(':') || url.starts_with('/') {
         return None;
@@ -225,7 +258,7 @@ pub(crate) fn local_page(from: &str, url: &str) -> Option<(String, String)> {
         Some((p, f)) => (p, format!("#{f}")),
         None => (url, String::new()),
     };
-    if !path.ends_with(".md") && !path.ends_with(".qmd") {
+    if !names_page(path) {
         return None;
     }
     let mut parts: Vec<&str> = from.split('/').collect();
@@ -313,5 +346,7 @@ mod tests {
         assert_eq!(page_dir("a/b/"), "a/b/");
         assert_eq!(out_file("a/", "present.html"), "a/present.html");
         assert_eq!(out_file("404.html", "index.html"), "404.html");
+        assert_eq!(out_of("a/b.html", "{stem}.pdf"), "a/b.pdf");
+        assert_eq!(out_of("a/b/", "present.html"), "a/b/present.html");
     }
 }

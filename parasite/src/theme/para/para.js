@@ -50,6 +50,56 @@
       box.append(button);
     });
 
+    // a block that scrolls sideways can be focused, to scroll it by keys
+    // (before the tabsets hide their panels)
+    document.querySelectorAll("pre, table").forEach(function (e) {
+      if (e.scrollWidth > e.clientWidth) e.tabIndex = 0;
+    });
+
+    // a tabset: its headings (the first's level) become tabs, each over
+    // what follows it, chosen by click or arrow keys
+    document.querySelectorAll(".panel-tabset").forEach(function (set, n) {
+      var heads = Array.prototype.filter.call(set.children, function (e) { return /^H[1-6]$/.test(e.tagName); });
+      heads = heads.filter(function (h) { return h.tagName === heads[0].tagName; });
+      if (!heads.length) return;
+      var list = document.createElement("div");
+      list.setAttribute("role", "tablist");
+      var tabs = heads.map(function (h, i) {
+        var tab = document.createElement("button"), panel = document.createElement("div");
+        tab.type = "button";
+        tab.id = "tab-" + n + "-" + i;
+        tab.setAttribute("role", "tab");
+        tab.textContent = h.textContent;
+        panel.id = h.id || tab.id + "-panel";
+        panel.setAttribute("role", "tabpanel");
+        panel.setAttribute("aria-labelledby", tab.id);
+        panel.tabIndex = 0;
+        tab.setAttribute("aria-controls", panel.id);
+        while (h.nextSibling && h.nextSibling.tagName !== h.tagName) panel.append(h.nextSibling);
+        h.replaceWith(panel);
+        list.append(tab);
+        return tab;
+      });
+      set.prepend(list);
+      var select = function (i) {
+        tabs.forEach(function (t, j) {
+          t.setAttribute("aria-selected", String(i === j));
+          t.tabIndex = i === j ? 0 : -1;
+          document.getElementById(t.getAttribute("aria-controls")).hidden = i !== j;
+        });
+      };
+      list.addEventListener("click", function (e) { if (tabs.indexOf(e.target) >= 0) select(tabs.indexOf(e.target)); });
+      list.addEventListener("keydown", function (e) {
+        var i = tabs.indexOf(document.activeElement), k = tabs.length;
+        var to = { ArrowRight: i + 1, ArrowLeft: i - 1 + k, Home: 0, End: k - 1 }[e.key];
+        if (to === undefined) return;
+        e.preventDefault();
+        select(to % k);
+        tabs[to % k].focus();
+      });
+      select(0);
+    });
+
     // on a narrow screen the sidebar and the contents start folded
     if (!matchMedia("(min-width: 64rem)").matches) {
       document.querySelectorAll("details.side, details.toc").forEach(function (d) { d.open = false; });

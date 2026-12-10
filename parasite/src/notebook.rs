@@ -54,7 +54,7 @@ pub(crate) fn images(source: &[u8]) -> BTreeMap<String, Vec<u8>> {
 /// unless `keep_inputs`; code cells lose their classes `cell` and `code`.
 pub(crate) fn pannb(
     doc: &mut Document,
-    keep_inputs: bool,
+    ipynb: &crate::config::Ipynb,
     read: impl Fn(&str, &str) -> Result<Document>,
 ) -> Result<()> {
     let has = |a: &panir::Attr, cs: &[&str]| cs.iter().all(|c| a.classes.iter().any(|x| x == c));
@@ -76,11 +76,16 @@ pub(crate) fn pannb(
         let mut content = Vec::new();
         for b in std::mem::take(&mut cell.content) {
             match b {
-                Block::Div(o) if has(&o.attr, &["output", "execute_result"]) => match result(&o.content) {
-                    Some((text, from)) => content.extend(read(text, from)?.blocks),
-                    None => content.push(Block::Div(o)),
-                },
-                Block::CodeBlock(c) if !keep_inputs && c.attr.classes == ["python"] => {}
+                Block::Div(o)
+                    if has(&o.attr, &["output", "execute_result"])
+                        || (ipynb.display && has(&o.attr, &["output", "display_data"])) =>
+                {
+                    match result(&o.content) {
+                        Some((text, from)) => content.extend(read(text, from)?.blocks),
+                        None => content.push(Block::Div(o)),
+                    }
+                }
+                Block::CodeBlock(c) if !ipynb.keep_inputs && c.attr.classes == ["python"] => {}
                 b => content.push(b),
             }
         }
@@ -88,6 +93,76 @@ pub(crate) fn pannb(
         cell.attr.classes.retain(|c| c != "cell" && c != "code");
     }
     Ok(())
+}
+
+/// An output's text holding ANSI escapes (a program's colours, as a
+/// terminal shows them; pandoc's reader keeps them with `output = "all"`,
+/// else drops them): its colours and bold as spans of classes `ansi-red`…
+/// and `ansi-bold` (the theme's, each pair tested for contrast), every
+/// other escape left out.
+pub(crate) fn ansi(doc: &mut Document) {
+    struct A;
+    impl panir::VisitMut for A {
+        fn visit_block(&mut self, x: &mut Block) {
+            if let Block::CodeBlock(c) = x
+                && c.text.contains('\x1b')
+            {
+                let html = format!("<pre class=\"ansi\"><code>{}</code></pre>", ansi_html(&c.text));
+                *x = Block::RawBlock(Box::new(panir::RawBlock {
+                    format: "html".into(),
+                    text: html.into(),
+                }));
+            }
+            panir::walk_block(self, x);
+        }
+    }
+    panir::VisitMut::visit_pandoc(&mut A, doc);
+}
+
+const COLOURS: [&str; 8] = [
+    "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white",
+];
+
+/// `text` as HTML, its escapes made spans or left out.
+fn ansi_html(text: &str) -> String {
+    let (mut out, mut colour, mut bold) = (String::new(), None, false);
+    for (i, part) in text.split('\x1b').enumerate() {
+        let mut rest = part;
+        // a CSI sequence, `[` parameters and a final byte: SGR (`m`) read
+        if i > 0
+            && let Some(csi) = part.strip_prefix('[')
+        {
+            let end = csi.find(|c: char| c.is_ascii_alphabetic() || c == '@' || c == '~');
+            let end = end.unwrap_or(csi.len());
+            if csi[end..].starts_with('m') {
+                for p in csi[..end].split(';') {
+                    match p.parse::<u8>().unwrap_or(0) {
+                        0 => (colour, bold) = (None, false),
+                        1 => bold = true,
+                        22 => bold = false,
+                        n @ (30..=37 | 90..=97) => colour = Some(COLOURS[usize::from(n % 10)]),
+                        39 => colour = None,
+                        // 256 colours and RGB: their numbers are not codes
+                        38 | 48 => break,
+                        _ => {}
+                    }
+                }
+            }
+            rest = &csi[(end + 1).min(csi.len())..];
+        }
+        let text = rest
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;");
+        let classes: Vec<String> = (colour.map(|c| format!("ansi-{c}")).into_iter())
+            .chain(bold.then(|| "ansi-bold".to_string()))
+            .collect();
+        match classes.is_empty() || text.is_empty() {
+            true => out += &text,
+            false => out += &format!("<span class=\"{}\">{text}</span>", classes.join(" ")),
+        }
+    }
+    out
 }
 
 /// A result's text and the reader to read it with: its Markdown, HTML or
@@ -109,4 +184,17 @@ fn result(blocks: &[Block]) -> Option<(&str, &'static str)> {
     ]
     .into_iter()
     .find_map(|(f, reader)| form(f).map(|t| (t, reader)))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn ansi() {
+        let text = "a \x1b[97mB\x1b[0m[x] \x1b[1;31mC\x1b[38;5;1md\x1b[0m <e>\x1b[2K";
+        let html = super::ansi_html(text);
+        assert_eq!(
+            html,
+            "a <span class=\"ansi-white\">B</span>[x] <span class=\"ansi-red ansi-bold\">C</span><span class=\"ansi-red ansi-bold\">d</span> &lt;e&gt;"
+        );
+    }
 }

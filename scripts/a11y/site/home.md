@@ -74,6 +74,20 @@ Term with `code`
 A margin note with `code` and [a link](more/other.md).
 :::
 
+## A tabset
+
+::: panel-tabset
+### A tab with `code`
+
+Its panel, with [a link](more/other.md) and `code`.
+
+### Another tab
+
+```python
+print("a tab's code")
+```
+:::
+
 ## Included
 
 ::: {include="parts/included.md"}
