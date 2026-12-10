@@ -14,6 +14,16 @@ navigation, not Quarto's look. No framework. Embedded in the binary.
   template's: they are blocks in its body, a `div.listing` holding a
   list (titles, `.date`, subtitles, descriptions) or a table, styled
   here (`src/listing.rs`).
+  `[site] announcement`, raw HTML, is a band above the bar on every
+  page, in the warning's colours.
+- `revealjs.html`: a deck (a profile whose writer is `revealjs`), pandoc
+  3.14's own reveal.js template (BSD-3-Clause, as pandoc's templates)
+  with its void elements closed, reveal.js from `assets/revealjs/`
+  (`../revealjs/`) and, in place of a reveal.js theme, `para-reveal.css`
+  (written to `assets/para-reveal.css`, with reveal.js, only into a site
+  with a deck): the page's type and colours, light, after reveal.js's
+  `simple`, and Quarto's `.smaller`. Quarto's `slide-number: true` is
+  reveal.js's `c/t`.
 - `item.html`: the partial for an entry of the bar or the sidebar: a link,
   a header, a separator (`---`), a section (a link, or a fold,
   `<details>`, if it has none) with its entries, calling `item2.html` for

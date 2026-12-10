@@ -205,6 +205,11 @@ code span.al, code span.er, code span.wa { color: light-dark(#ad1f17, #ff9c8a); 
 .callout-warning { --kind: var(--warning); }
 .callout-important { --kind: var(--important); }
 .callout-caution { --kind: var(--caution); }
+/* the site's announcement, above the bar (Quarto's, as a warning): its
+   sign hidden from screen readers, the text says it */
+.announcement { display: flex; gap: 0.6rem; align-items: baseline; padding: 0.4rem 1rem; border-bottom: 1px solid var(--warning); background: color-mix(in srgb, var(--warning) 12%, var(--bg)); }
+.announcement::before { content: "⚠" / ""; color: var(--warning); }
+.announcement > * { margin: 0; }
 
 /* a tabset (Quarto's .panel-tabset): its headings made tabs by the script;
    without it, each panel under its heading */

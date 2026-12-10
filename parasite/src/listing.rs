@@ -18,7 +18,8 @@ pub struct Listing {
     /// The div it fills (`""`: it follows the page's content).
     pub id: String,
     /// Globs from the page's directory (`*` within a name, `**` any
-    /// directories); none: every page below it.
+    /// directories; a name alone at any depth below it, but at the root);
+    /// none: every page below it.
     pub contents: Vec<String>,
     /// A table of `fields` (Quarto's `type: table`), else a list of
     /// titles, dates, subtitles and descriptions (any other type).
@@ -26,6 +27,10 @@ pub struct Listing {
     /// What it is sorted by, in order, each descending or not (`"date
     /// desc"`); none: the date, newest first, then the title.
     pub sort: Vec<(String, bool)>,
+    /// `sort: false`: in the order of `contents` (a page by the first it
+    /// matches), as Quarto lists them.
+    #[serde(default)]
+    pub unsorted: bool,
     /// A table's columns (default: the title, the date, the description).
     pub fields: Vec<String>,
 }
@@ -47,6 +52,7 @@ pub(crate) fn listings(meta: Option<&MetaValue>) -> Vec<Listing> {
                 contents: words(m.get("contents")),
                 table: field("type") == "table",
                 sort,
+                unsorted: matches!(m.get("sort"), Some(MetaValue::MetaBool(false))),
                 fields: words(m.get("fields")),
             }
         }
@@ -98,22 +104,40 @@ impl Listing {
             },
         };
         let rel: Vec<&str> = rel.split('/').collect();
-        match self.contents.is_empty() {
-            true => true,
-            false => (self.contents.iter())
-                .any(|c| glob(&c.trim_start_matches("./").split('/').collect::<Vec<_>>(), &rel)),
-        }
+        let one = |c: &String| {
+            let mut pattern: Vec<&str> = c.trim_start_matches("./").split('/').collect();
+            // a name alone, on a page below the root, is at any depth
+            // below it (as in a .gitignore: the Python build's rule)
+            if pattern.len() == 1 && !dir.is_empty() {
+                pattern.insert(0, "**");
+            }
+            glob(&pattern, &rel)
+        };
+        self.contents.is_empty() || self.contents.iter().any(one)
     }
 
-    /// Its pages in its order.
-    pub fn sort(&self, items: &mut [&Record]) {
+    /// Its pages (by source, in the directory `dir`) in its order.
+    pub fn sort(&self, dir: &str, items: &mut [(&str, &Record)]) {
+        if self.unsorted {
+            // by the first of `contents` naming it (a stable sort: then
+            // by source)
+            let at = |p: &str| {
+                let one = |c: &String| Listing {
+                    contents: vec![c.clone()],
+                    ..Listing::default()
+                };
+                self.contents.iter().position(|c| one(c).names(dir, p))
+            };
+            items.sort_by_key(|i| at(i.0));
+            return;
+        }
         let default = [("date".to_string(), true), ("title".to_string(), false)];
         let keys = if self.sort.is_empty() {
             &default[..]
         } else {
             &self.sort
         };
-        items.sort_by(|a, b| {
+        items.sort_by(|(_, a), (_, b)| {
             let order = keys.iter().map(|(field, desc)| {
                 let (a, b) = (value(a, field).to_lowercase(), value(b, field).to_lowercase());
                 if *desc { b.cmp(&a) } else { a.cmp(&b) }
@@ -122,8 +146,13 @@ impl Listing {
         });
     }
 
-    /// Its block, on the page at `url`.
-    pub fn block(&self, url: &str, items: &[&Record]) -> Block {
+    /// Its block, on the page at `url`; dates as `date_format` says (a
+    /// site's), else as written.
+    pub fn block(&self, url: &str, items: &[&Record], date_format: Option<&str>) -> Block {
+        let date = |d: &str| {
+            let formatted = date_format.and_then(|f| crate::derive::format_date(d, f));
+            formatted.unwrap_or_else(|| d.to_string())
+        };
         let link = |r: &Record| {
             Inline::Link(Box::new(Link {
                 attr: Attr::default(),
@@ -136,6 +165,7 @@ impl Listing {
         };
         let text = |r: &Record, field: &str| match field {
             "title" => vec![link(r)],
+            "date" if !r.date.is_empty() => vec![Inline::Str(date(&r.date).into())],
             f => match value(r, f) {
                 v if v.is_empty() => vec![],
                 v => vec![Inline::Str(v.as_ref().into())],
@@ -148,7 +178,7 @@ impl Listing {
                     if !r.date.is_empty() {
                         let date = Span {
                             attr: class("date"),
-                            content: vec![Inline::Str(r.date.as_str().into())],
+                            content: vec![Inline::Str(date(&r.date).into())],
                         };
                         line.extend([Inline::Space, Inline::Span(Box::new(date))]);
                     }
@@ -342,7 +372,8 @@ mod tests {
             ..Listing::default()
         };
         assert!(l("*.md").names("notes", "notes/a.md"));
-        assert!(!l("*.md").names("notes", "notes/b/a.md"));
+        assert!(l("*.md").names("notes", "notes/b/a.md"));
+        assert!(!l("*.md").names("", "notes/a.md"));
         assert!(!l("*.md").names("notes", "other/a.md"));
         assert!(l("*/*.md").names("source", "source/g/b.md"));
         assert!(!l("*/*.md").names("source", "source/b.md"));
@@ -351,6 +382,15 @@ mod tests {
         assert!(l("group-*.md").names("rooms", "rooms/group-2026-11.md"));
         assert!(!l("group-*.md").names("rooms", "rooms/index.md"));
         assert!(Listing::default().names("", "a/b.md"));
+        let l = Listing {
+            contents: vec!["b/index.md".into(), "a/*.md".into()],
+            unsorted: true,
+            ..Listing::default()
+        };
+        let r = Record::default();
+        let mut items = [("a/index.md", &r), ("b/index.md", &r)];
+        l.sort("", &mut items);
+        assert_eq!(items.map(|i| i.0), ["b/index.md", "a/index.md"]);
     }
 
     /// `*/*.md` as pandoc reads it (emphasis), its stars put back.

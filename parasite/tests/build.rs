@@ -451,6 +451,63 @@ fn pages_at_stem_html() {
     assert!(f.out("index.html").contains(r#"href="c/p1.html""#));
 }
 
+/// A reveal.js deck beside its article (site-09's talks): its
+/// file `{stem}-slides.html`, pandoc's writer with the page's options
+/// (Quarto's names), reveal.js copied in once; valid XHTML. One more talk
+/// costs its read and its two outputs.
+#[test]
+fn a_deck_beside_its_article() {
+    const CONFIG: &str = r#"[site]
+title = "Talks"
+theme = "para"
+date-format = "D MMMM YYYY"
+
+[profiles.html]
+file = "{stem}.html"
+
+[profiles.revealjs]
+writer = "revealjs"
+template = "revealjs.html"
+file = "{stem}-slides.html"
+"#;
+    let f = Fixture::new();
+    let site = f.site();
+    fs::write(site.join("parasite.toml"), CONFIG).unwrap();
+    let talk = |name: &str| {
+        let text = "---\ntitle: A talk\ndate: 2026-10-20T02:13\nformat:\n  html:\n    include-in-header:\n      - text: |\n          <style>div.notes { display: none; }</style>\n  revealjs:\n    slide-level: 2\n    slide-number: true\n    width: 1280\n---\n\n::: {.content-hidden when-format=\"revealjs\"}\nThe article only.\n:::\n\n# Part\n\n## A slide {.smaller}\n\nText.\n\n::: notes\nSaid.\n:::\n";
+        fs::write(site.join(format!("talks/{name}.md")), text).unwrap();
+    };
+    fs::create_dir_all(site.join("talks")).unwrap();
+    talk("a");
+    let mut s = f.open(Trust::Untrusted).unwrap();
+    s.build().unwrap();
+    assert_eq!(s.check().unwrap(), vec![]);
+    let deck = f.out("talks/a-slides.html");
+    assert!(
+        deck.contains(r#"<script src="../assets/revealjs/dist/reveal.js"></script>"#),
+        "{deck}"
+    );
+    assert!(
+        deck.contains("slideNumber: 'c/t',") && deck.contains("width: 1280,"),
+        "{deck}"
+    );
+    assert!(deck.contains(r#"class="slide level2 smaller""#), "{deck}");
+    assert!(deck.contains(r#"<p class="date">20 October 2026</p>"#), "{deck}");
+    assert!(!deck.contains("The article only."), "{deck}");
+    let article = f.out("talks/a.html");
+    assert!(
+        article.contains("<style>div.notes { display: none; }</style>"),
+        "{article}"
+    );
+    assert!(
+        article.contains(r#"<a href="a-slides.html">revealjs</a>"#),
+        "{article}"
+    );
+    assert!(site.join("output/assets/revealjs/dist/plugin/notes.js").is_file());
+    talk("b");
+    assert_eq!(f.open(Trust::Untrusted).unwrap().build().unwrap(), stats(1, 2, 2));
+}
+
 #[test]
 fn a_blog() {
     let f = Fixture::blog(12);
@@ -1011,7 +1068,9 @@ contents = [{ href = "other/p0.md" }, { href = "other/p1.md" }]
         };
         note("b", "Beta", "First words of beta.");
         note("a", "alpha", "First words of alpha.");
-        note("deep/d", "Deep", "Not listed: below.");
+        // (a name alone is at any depth below the page: the Python build's
+        // rule, a .gitignore's)
+        note("deep/d", "Deep", "Listed too.");
         fs::write(
             site.join("rooms/index.md"),
             "---\ntitle: Rooms\nlisting:\n  - id: chats\n    contents: \"chat-*.md\"\n    sort: \"date desc\"\n---\n\n## The chats\n\n::: {#chats}\n:::\n\n## After\n",
@@ -1030,7 +1089,8 @@ contents = [{ href = "other/p0.md" }, { href = "other/p1.md" }]
         // the page's own title block, then a table in the titles' order
         assert!(notes.contains(r#"<header class="title-block">"#), "{notes}");
         let (a, b) = (notes.find(">alpha</a>"), notes.find(">Beta</a>"));
-        assert!(a.is_some() && a < b && !notes.contains(">Deep</a>"), "{notes}");
+        let d = notes.find(">Deep</a>");
+        assert!(a.is_some() && a < b && b < d, "{notes}");
         assert!(
             notes.contains(r#"<td><a href="../notes/a/">alpha</a></td>"#),
             "{notes}"
@@ -1077,6 +1137,18 @@ contents = [{ href = "other/p0.md" }, { href = "other/p1.md" }]
         // a page no listing and no sidebar names: itself
         fs::write(site.join("other/new.md"), "# New\n").unwrap();
         assert_eq!(build(), stats(1, 1, 1));
+        // named by its `output-file`, with an alias: itself and the page
+        // sending the reader there
+        let moved =
+            "---\ntitle: Moved\noutput-file: here.html\naliases: [../old.html, /notes/a/index.html]\n---\n";
+        fs::write(site.join("other/moved.md"), moved).unwrap();
+        assert_eq!(build(), stats(1, 2, 2));
+        assert!(f.out("other/here/index.html").contains(">Moved</h1>"));
+        // (from its directory, `other/here/`)
+        let old = f.out("other/old.html");
+        assert!(old.contains(r#"<a href="../other/here/">"#), "{old}");
+        // (not where a page is)
+        assert!(!f.out("notes/a/index.html").contains("location.replace"));
     }
 }
 

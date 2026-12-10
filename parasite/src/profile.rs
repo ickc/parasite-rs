@@ -11,7 +11,8 @@ use crate::Document;
 /// profile or its `unless-format` does not, `content-hidden` the other way
 /// round; and `format: {NAME: {metadata: {...}}}` in the front matter
 /// sets those fields, as do the other keys of `format: {NAME: {...}}`
-/// (Quarto's: `pdf-engine`, `documentclass`, `toc`).
+/// (Quarto's: `pdf-engine`, `documentclass`, `toc`); and its
+/// `include-in-header` texts are pandoc's `header-includes`.
 pub(crate) fn for_profile(doc: &mut Document, name: &str) {
     struct Keep<'a>(&'a str);
     impl VisitMut for Keep<'_> {
@@ -34,17 +35,48 @@ pub(crate) fn for_profile(doc: &mut Document, name: &str) {
         }
     }
     Keep(name).visit_pandoc(doc);
-    let Some(MetaValue::MetaMap(m)) = doc.meta.get("format") else {
-        return;
-    };
-    let Some(MetaValue::MetaMap(p)) = m.get(name) else {
-        return;
-    };
-    let mut fields = p.clone();
-    if let Some(MetaValue::MetaMap(f)) = fields.remove("metadata") {
-        fields.extend(f);
+    if let Some(MetaValue::MetaMap(m)) = doc.meta.get("format")
+        && let Some(MetaValue::MetaMap(p)) = m.get(name)
+    {
+        let mut fields = p.clone();
+        if let Some(MetaValue::MetaMap(f)) = fields.remove("metadata") {
+            fields.extend(f);
+        }
+        doc.meta.extend(fields);
     }
-    doc.meta.extend(fields);
+    header_includes(&mut doc.meta);
+}
+
+/// Quarto's `include-in-header` given as text (`- text: |`), the page's
+/// or its profile's: pandoc's `header-includes`, after its own.
+fn header_includes(meta: &mut panir::Meta) {
+    let texts: Vec<MetaValue> = match meta.remove("include-in-header") {
+        Some(MetaValue::MetaList(l)) => l,
+        Some(v) => vec![v],
+        None => return,
+    };
+    // (raw HTML pandoc read as a paragraph is put in the head as it is,
+    // not in a `<p>`, which would end the head)
+    let texts = texts.into_iter().filter_map(|t| match t {
+        MetaValue::MetaMap(mut m) => match m.remove("text") {
+            Some(MetaValue::MetaBlocks(b)) => match <[Block; 1]>::try_from(b) {
+                Ok([Block::Para(i) | Block::Plain(i)]) => Some(MetaValue::MetaInlines(i)),
+                Ok([b]) => Some(MetaValue::MetaBlocks(vec![b])),
+                Err(b) => Some(MetaValue::MetaBlocks(b)),
+            },
+            t => t,
+        },
+        _ => None,
+    });
+    let mut all = match meta.remove("header-includes") {
+        Some(MetaValue::MetaList(l)) => l,
+        Some(v) => vec![v],
+        None => vec![],
+    };
+    all.extend(texts);
+    if !all.is_empty() {
+        meta.insert("header-includes".into(), MetaValue::MetaList(all));
+    }
 }
 
 /// Whether a div is shown in the profile `name`: `None` if it is not one
@@ -88,5 +120,17 @@ mod tests {
         };
         assert_eq!(text("html"), ("hh2o".into(), None));
         assert_eq!(text("slides"), ("so".into(), Some("A".into())));
+        // Quarto's `include-in-header` texts, after `header-includes`
+        let mut doc: Document = panir::from_str(
+            r#"{"pandoc-api-version":[1,23,1],"meta":{"header-includes":{"t":"MetaInlines","c":[{"t":"Str","c":"h"}]},"format":{"t":"MetaMap","c":{"html":{"t":"MetaMap","c":{"include-in-header":{"t":"MetaList","c":[{"t":"MetaMap","c":{"text":{"t":"MetaBlocks","c":[{"t":"Para","c":[{"t":"RawInline","c":["html","<x/>"]}]}]}}}]}}}}}},"blocks":[]}"#,
+        )
+        .unwrap();
+        for_profile(&mut doc, "html");
+        let Some(MetaValue::MetaList(l)) = doc.meta.get("header-includes") else {
+            panic!()
+        };
+        assert!(
+            matches!(&l[..], [MetaValue::MetaInlines(_), MetaValue::MetaInlines(i)] if matches!(&i[..], [panir::Inline::RawInline(_)]))
+        );
     }
 }

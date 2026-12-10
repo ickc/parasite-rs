@@ -127,6 +127,8 @@ pub struct Writer {
     /// pandoc's `--number-sections` and `--top-level-division`.
     pub number_sections: bool,
     pub top_level_division: Option<String>,
+    /// pandoc's `--slide-level` (a deck's headings: which make slides).
+    pub slide_level: Option<u8>,
     /// Where the page's own external filters run: its source's directory
     /// (Quarto's).
     pub dir: Option<PathBuf>,
@@ -382,6 +384,9 @@ impl Engine for Libpandoc {
         }
         if let Some(d) = &to.top_level_division {
             options["top-level-division"] = json!(d);
+        }
+        if let Some(l) = to.slide_level {
+            options["slide-level"] = json!(l);
         }
         if let Some(b) = &to.bibliography {
             options["bibliography"] = json!([b]);

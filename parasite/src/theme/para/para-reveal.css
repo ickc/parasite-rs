@@ -1,0 +1,67 @@
+/* para.site's `para` theme for reveal.js decks (pandoc's revealjs writer),
+   in place of a reveal.js theme: the page's type and colours (para.css),
+   light only. reveal.js's own rules come from its reveal.css; these are a
+   theme's, after reveal.js's `simple` (MIT), and Quarto's `.smaller`, which
+   decks use. A site's style sheet (`[profiles.NAME] css`) comes after. */
+
+:root {
+  --r-background-color: #ffffff;
+  --r-main-color: #1c1c1c;
+  --r-muted-color: #5c5c5c;
+  --r-link-color: #0a4fa8;
+  --r-code-bg: #f2f2f2;
+  --r-main-font: "TeX Gyre Schola", Georgia, "Times New Roman", serif;
+  --r-code-font: "JetBrains Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --r-main-font-size: 30px;
+  --r-block-margin: 12px;
+}
+.reveal-viewport { background-color: var(--r-background-color); color-scheme: light; }
+.reveal { font-family: var(--r-main-font); font-size: var(--r-main-font-size); color: var(--r-main-color); font-weight: normal; }
+.reveal ::selection { color: var(--r-background-color); background: var(--r-main-color); }
+.reveal .slides section, .reveal .slides section > section { line-height: 1.3; font-weight: inherit; }
+.reveal h1, .reveal h2, .reveal h3, .reveal h4, .reveal h5, .reveal h6 {
+  margin: 0 0 var(--r-block-margin) 0;
+  color: var(--r-main-color);
+  font-family: var(--r-main-font);
+  font-weight: bold;
+  line-height: 1.2;
+  overflow-wrap: break-word;
+}
+.reveal h1 { font-size: 2.2em; }
+.reveal h2 { font-size: 1.45em; }
+.reveal h3 { font-size: 1.3em; }
+.reveal h4 { font-size: 1em; }
+.reveal h1:last-child, .reveal h2:last-child, .reveal h3:last-child { margin-bottom: 0; }
+.reveal p { margin: var(--r-block-margin) 0; line-height: 1.3; }
+.reveal .subtitle, .reveal .author, .reveal .institute, .reveal .date { color: var(--r-muted-color); }
+.reveal strong, .reveal b { font-weight: bold; }
+.reveal em { font-style: italic; }
+.reveal ol, .reveal dl, .reveal ul { display: inline-block; text-align: left; margin: 0 0 0 1em; }
+.reveal ul ul, .reveal ul ol, .reveal ol ol, .reveal ol ul { display: block; margin-left: 40px; }
+.reveal li + li { margin-top: 0.3em; }
+.reveal dt { font-weight: bold; }
+.reveal dd { margin-left: 40px; }
+.reveal blockquote { display: block; width: 80%; margin: var(--r-block-margin) auto; padding: 0 1em; border-left: 3px solid var(--r-muted-color); }
+.reveal img, .reveal video, .reveal iframe { max-width: 95%; max-height: 95%; }
+.reveal img { margin: var(--r-block-margin) 0; }
+.reveal pre { display: block; width: 90%; margin: var(--r-block-margin) auto; text-align: left; font-size: 0.55em; line-height: 1.2em; background: var(--r-code-bg); }
+.reveal code { font-family: var(--r-code-font); tab-size: 2; }
+.reveal pre code { display: block; padding: 5px; overflow: auto; max-height: 400px; word-wrap: normal; }
+.reveal table { border-collapse: collapse; border-spacing: 0; margin: auto; }
+.reveal table th { font-weight: bold; border-bottom: 2px solid var(--r-main-color); }
+.reveal table th, .reveal table td { text-align: left; padding: 0.2em 0.5em; border-bottom: 1px solid #d4d4d4; }
+.reveal table th[align="center"], .reveal table td[align="center"] { text-align: center; }
+.reveal table th[align="right"], .reveal table td[align="right"] { text-align: right; }
+.reveal table tbody tr:last-child td { border-bottom: none; }
+.reveal sup { vertical-align: super; font-size: smaller; }
+.reveal sub { vertical-align: sub; font-size: smaller; }
+.reveal a { color: var(--r-link-color); text-decoration: underline; text-underline-offset: 0.15em; }
+.reveal .controls, .reveal .progress { color: var(--r-link-color); }
+.reveal :focus-visible, .reveal .controls button:focus-visible { outline: 2px solid var(--r-link-color); outline-offset: 2px; }
+.reveal .slide-number { color: var(--r-muted-color); background: transparent; }
+.reveal .slide-number a { color: inherit; text-decoration: none; }
+/* Quarto's `.smaller`: a slide's text smaller, its headings not */
+.reveal .slides section.smaller { font-size: 0.7em; }
+.reveal .slides section.smaller h1 { font-size: calc(2.2em / 0.7); }
+.reveal .slides section.smaller h2 { font-size: calc(1.45em / 0.7); }
+.reveal .slides section.smaller h3 { font-size: calc(1.3em / 0.7); }

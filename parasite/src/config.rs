@@ -281,6 +281,10 @@ pub struct SiteConfig {
     /// dates).
     #[serde(default)]
     pub footer: String,
+    /// Raw HTML above the bar on every page, set apart as a warning
+    /// (Quarto's announcement; the `para` theme).
+    #[serde(default)]
+    pub announcement: String,
     /// How many posts the front page, a tag's and a category's page, and
     /// the feed show: the newest.
     #[serde(default = "newest")]
@@ -314,6 +318,10 @@ pub struct SiteConfig {
     /// `toc: false`; `false`: on none unless it says `toc: true`.
     #[serde(default = "yes")]
     pub toc: bool,
+    /// How a page's dates (`YYYY-MM-DD…`) are shown, on it and in
+    /// listings: dayjs's `YYYY`, `MMMM`, `MMM`, `MM`, `M`, `DD`, `D`
+    /// (Quarto's `date-format`); none, as written.
+    pub date_format: Option<String>,
     /// Links to each page's source in its repository.
     pub repo: Option<Repo>,
 }

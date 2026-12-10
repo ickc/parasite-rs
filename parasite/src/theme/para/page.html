@@ -59,6 +59,11 @@ $endif$
 </head>
 <body>
 <a class="skip" href="#content">Skip to content</a>
+$if(announcement)$
+<div class="announcement" role="note">
+$announcement$
+</div>
+$endif$
 <header class="bar">
 <a class="brand" href="$if(root)$$root$$else$./$endif$">$if(logo)$<img src="${root}$logo$" alt="$site-title$" />$else$$site-title$$endif$</a>
 $if(nav)$
