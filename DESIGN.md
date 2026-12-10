@@ -167,7 +167,8 @@ Nodes, each a pure function with a key (a hash of its inputs) and a value:
   one page: a post added to a term, or retitled, renders it again, one
   render whatever the site's size (its bytes are an exception below). Feeds
   carry the newest K. The sitemap's pieces are years too
-  (`sitemap-YYYY.xml`, `sitemap-undated.xml`) behind `sitemap.xml`, which
+  (`sitemap-YYYY.xml`, `sitemap-undated.xml`, which holds the front page
+  the listings make; `404.html` is in none) behind `sitemap.xml`, which
   `robots.txt` names (`Sitemap:`) unless the site has its own among its
   static files.
 - **Nothing stamped on a page comes from the clock.** One value comes from

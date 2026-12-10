@@ -1218,6 +1218,9 @@ fn a_blog() {
         map.contains("<loc>https://example.org/blog/about/</loc>"),
         "{map}"
     );
+    // the front page in it, the error page not
+    assert!(map.contains("<loc>https://example.org/blog/</loc>"), "{map}");
+    assert!(!map.contains("404"), "{map}");
     assert_eq!(
         f.out("robots.txt"),
         "Sitemap: https://example.org/blog/sitemap.xml\n"
