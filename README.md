@@ -38,6 +38,69 @@ site. It succeeds the Python generator
   `para` (small, no framework, light and dark), both tested for
   accessibility (WCAG 2 AA).
 
+## Install
+
+Linux x86_64 (glibc 2.35 or later, with zlib, GMP and libstdc++, as any
+desktop or CI image has) and macOS arm64:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/ickc/parasite-rs/main/scripts/install | sh -s -- ~/.local/opt/para
+~/.local/opt/para/bin/para --version     # para 0.1.0 (the commit it was built from)
+```
+
+`scripts/install [DIR [RELEASE]]` downloads the release's tarball for the
+platform (`para-linux-64.tar.gz`, `para-osx-arm64.tar.gz`, about 75 MB)
+and its `SHA256SUMS`, checks one against the other, and puts the whole
+tree in `DIR` (default `~/.local/opt/para`) in one swap; the command is
+`DIR/bin/para`, which can be linked from a directory on `PATH`. `DIR` must
+be absent, empty or an earlier install. Running it again updates. It needs
+`curl`, `tar`, and `sha256sum` or `shasum`.
+
+The tarball holds `bin/para` (a launcher), `libexec/para` (the binary,
+default features), libpandoc's shared library in `lib/`,
+`share/libpandoc/libpandoc.wasm` (for untrusted sites), and
+`share/doc/para/` (the licences, libpandoc's notices, and `BUILDINFO`: the
+commit, the run that built it, and the libpandoc files it holds by
+checksum). The programs a site may start (`pixi.toml`) are not in it.
+
+**Releases.** `continuous` is the newest build of `main`, replaced on every
+push once CI has passed; `para --version` and `BUILDINFO` say which commit
+it is. It is the default and, for now, the only release; when tagged
+releases come, a site pins one by fetching the installer at that tag and
+naming it:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/ickc/parasite-rs/TAG/scripts/install | sh -s -- DIR TAG
+```
+
+**In GitHub Actions:**
+
+```yaml
+- name: para
+  run: |
+    curl -fsSL https://raw.githubusercontent.com/ickc/parasite-rs/main/scripts/install | sh -s -- "$RUNNER_TEMP/para"
+    echo "$RUNNER_TEMP/para/bin" >> "$GITHUB_PATH"
+```
+
+**In a site's `pixi.toml`** (the tree under the site's `.pixi/`, which pixi
+keeps out of git; `pixi run install-para` once, and again to update):
+
+```toml
+[tasks]
+install-para = "curl -fsSL https://raw.githubusercontent.com/ickc/parasite-rs/main/scripts/install | sh -s -- .pixi/para"
+build = ".pixi/para/bin/para build"
+```
+
+**Verifying.** The installer's checksum catches a download cut short or a
+release caught half-replaced (run it again), not a release replaced on
+purpose, as `SHA256SUMS` comes from the same place. Each tarball and
+`SHA256SUMS` has a build provenance attestation, made by this repository's
+workflow from the commit it names:
+
+```sh
+gh attestation verify para-linux-64.tar.gz -R ickc/parasite-rs
+```
+
 ## Build and run
 
 Rust 1.97 or later. Building needs libpandoc 1.17 or later, found as
