@@ -158,6 +158,8 @@ main { max-width: var(--measure); margin: 0 auto; min-width: 0; }
 .description { margin: 0.5rem 0; }
 .meta, .outputs { margin: 0.25rem 0; color: var(--muted); font-size: 0.9rem; }
 .meta > span { font-weight: bold; margin-right: 0.3rem; }
+.abstract { margin: 1rem 0 0; }
+.abstract-title { font-size: 1rem; margin: 0 0 0.3rem; }
 .categories, .tags { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 0.4rem; font-size: 0.85rem; }
 .categories li, .tags li { border: 1px solid var(--line); border-radius: 1rem; padding: 0 0.6rem; }
 /* a listing: the derived pages' (ul.listing) and a page's own (div.listing) */

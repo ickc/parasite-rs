@@ -2,9 +2,13 @@
 
 para.site in Rust: a static site generator on libpandoc. See `DESIGN.md`.
 
+M3h (site-14 on `para`: a profile's own `output-file`, Quarto's
+includes from the root and as its textual ones, Quarto's Lua filters
+anywhere, a project's metadata file, a PDF by Typst, a page's abstract
+and affiliation) adds to
 M3g (hpc-guide and site-09 on `para`: a page's
 `output-file`, aliases as redirect pages, an announcement, reveal.js
-decks by pandoc's writer and template, a site's date format) adds to
+decks by pandoc's writer and template, a site's date format), which adds to
 M3f (site-10 and site-12 on `para`: listings in a page, as a
 list or a table; several sidebars, each on the pages it names), which adds to
 M3e (four more sites on `para`: folder metadata, filters a page names,
@@ -50,14 +54,18 @@ Without the default feature `search`, `parasite` leaves Pagefind out;
 without `opencc`, OpenCC (pages converted into another script).
 
 The programs para.site may start (pdf2svg; pandoc-crossref, an external
-filter of trusted sites, built for libpandoc's pandoc) are declared in
+filter of trusted sites, built for libpandoc's pandoc; Typst, a PDF
+profile's engine) are declared in
 `pixi.toml`, with their hashes in `pixi.lock`: `pixi install`, then put
 `.pixi/envs/default/bin` on `PATH` to build sites. A PDF profile's
-engine (LaTeX, Typst) is taken from `PATH`, the system's: TeX is too big
+LaTeX is taken from `PATH`, the system's: TeX is too big
 for `pixi.toml`. Building and testing para.site needs none of them.
 An external filter runs in the site's directory, or, when a page names
 it (`[filters]`), in the page's; `cwd = "site"` or `cwd = "page"` beside
-`external` chooses (`{ external = "pantable", cwd = "page" }`).
+`external` chooses (`{ external = "pantable", cwd = "page" }`). A Lua
+filter written for Quarto is `{ quarto = "f.lua" }`: it runs behind a
+shim of Quarto's API (`quarto.doc`, `quarto.project`, `quarto.log`), as
+a filter a page names does.
 
 ## License
 

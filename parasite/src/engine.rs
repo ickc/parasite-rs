@@ -54,8 +54,8 @@ pub fn programs(p: Program, trust: Trust) -> Result<(), &'static str> {
 pub fn may_run(f: &Filter, trust: Trust) -> Result<(), &'static str> {
     match f {
         Filter::Wasm(_) => Ok(()),
-        Filter::Lua(_) if trust == Trust::Trusted => Ok(()),
-        Filter::Lua(_) => Err("an untrusted site's Lua filters are not run"),
+        Filter::Lua(_) | Filter::Quarto(_) if trust == Trust::Trusted => Ok(()),
+        Filter::Lua(_) | Filter::Quarto(_) => Err("an untrusted site's Lua filters are not run"),
         Filter::External(..) => programs(Program::Steered, trust),
     }
 }
@@ -70,6 +70,10 @@ pub enum Filter {
     Wasm(PathBuf),
     /// A Lua filter, run by pandoc: trusted sites only.
     Lua(PathBuf),
+    /// A Lua filter written for Quarto (`{ quarto = "f.lua" }`), run
+    /// behind the shim of Quarto's API its filters use, as a filter a
+    /// page names is: trusted sites only.
+    Quarto(PathBuf),
     /// A program reading and writing pandoc's JSON (a name without `/` is
     /// found on `PATH`), run in the directory its `cwd` says, else in the
     /// site's for the read's and a profile's filters and in the page's for
@@ -94,6 +98,7 @@ pub enum Cwd {
 struct FilterEntry {
     wasm: Option<PathBuf>,
     lua: Option<PathBuf>,
+    quarto: Option<PathBuf>,
     external: Option<PathBuf>,
     cwd: Option<Cwd>,
 }
@@ -101,11 +106,14 @@ struct FilterEntry {
 impl TryFrom<FilterEntry> for Filter {
     type Error = &'static str;
     fn try_from(e: FilterEntry) -> Result<Filter, Self::Error> {
-        match (e.wasm, e.lua, e.external, e.cwd) {
-            (Some(p), None, None, None) => Ok(Filter::Wasm(p)),
-            (None, Some(p), None, None) => Ok(Filter::Lua(p)),
-            (None, None, Some(p), cwd) => Ok(Filter::External(p, cwd)),
-            _ => Err("a filter is one of `wasm`, `lua` or `external`; `cwd` is an external filter's"),
+        match (e.wasm, e.lua, e.quarto, e.external, e.cwd) {
+            (Some(p), None, None, None, None) => Ok(Filter::Wasm(p)),
+            (None, Some(p), None, None, None) => Ok(Filter::Lua(p)),
+            (None, None, Some(p), None, None) => Ok(Filter::Quarto(p)),
+            (None, None, None, Some(p), cwd) => Ok(Filter::External(p, cwd)),
+            _ => {
+                Err("a filter is one of `wasm`, `lua`, `quarto` or `external`; `cwd` is an external filter's")
+            }
         }
     }
 }
@@ -120,12 +128,18 @@ pub struct Reader {
     /// pandoc's `--default-image-extension` and `--ipynb-output`.
     pub default_image_extension: Option<String>,
     pub ipynb_output: Option<String>,
-    /// The include step (panclude), first, reading inside these roots; and
-    /// the source's directory, from which an `include` is read.
+    /// The include step (panclude), first, reading inside these roots (the
+    /// first the site, from which an `include` starting with `/` is read);
+    /// and the source's directory, from which another is read.
     pub include: Option<(Vec<PathBuf>, PathBuf)>,
     /// The source's directory, where an external filter with `cwd =
     /// "page"` runs (none: the site's).
     pub dir: Option<PathBuf>,
+    /// The source, as its metadata's `para-input-file` (the Lua shim's
+    /// `quarto.doc.input_file`).
+    pub input: Option<PathBuf>,
+    /// pandoc's `--metadata-file`: its keys under the document's own.
+    pub metadata_file: Option<PathBuf>,
 }
 
 impl Reader {
@@ -138,6 +152,8 @@ impl Reader {
             ipynb_output: None,
             include: None,
             dir: None,
+            input: None,
+            metadata_file: None,
         }
     }
 }
@@ -232,7 +248,8 @@ impl Libpandoc {
         for (f, default) in filters {
             run.push(match f {
                 Filter::Wasm(p) => libpandoc::Filter::Wasm(self.wasm[p].clone()),
-                Filter::Lua(p) => libpandoc::Filter::lua(&p.to_string_lossy()),
+                // (a Quarto filter is its shim, a Lua filter, by now)
+                Filter::Lua(p) | Filter::Quarto(p) => libpandoc::Filter::lua(&p.to_string_lossy()),
                 Filter::External(p, cwd) => match cwd.unwrap_or(default) {
                     Cwd::Page => external(p, page.unwrap_or(site))?,
                     Cwd::Site => external(p, site)?,
@@ -376,14 +393,24 @@ impl Engine for Libpandoc {
             let (first, rest) = o.split_at(o.len().min(1));
             options["ipynb-output"] = json!(format!("IpynbOutput{}{rest}", first.to_uppercase()));
         }
+        if let Some(f) = &from.metadata_file {
+            options["metadata-files"] = json!([f]);
+        }
+        if let Some(i) = &from.input {
+            options["metadata"] = json!({ "para-input-file": i });
+        }
         let mut first = Vec::new();
         if let Some((roots, dir)) = &from.include {
             first.push(libpandoc::Filter::func(move |doc, _| {
-                crate::quarto::includes(doc, dir);
+                crate::quarto::includes(doc, dir, &roots[0]);
                 Ok(())
             }));
             let roots = roots.iter().map(|r| r.to_string_lossy().into_owned());
             first.push(libpandoc::Filter::panclude_roots(roots));
+            first.push(libpandoc::Filter::func(|doc, _| {
+                crate::quarto::unwrap(doc);
+                Ok(())
+            }));
         }
         let filters = from.filters.iter().map(|f| (f, Cwd::Site));
         let json = self.pandoc(options, source, first, filters, from.dir.as_deref(), None, trust)?;

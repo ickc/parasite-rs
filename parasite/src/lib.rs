@@ -52,7 +52,7 @@ pub use engine::{
 use files::{confined, copy_file, io, output_dir, walk, write_file};
 pub use listing::Listing;
 pub use record::Record;
-use record::{collection, flag, is_dir, local_page, out_file, out_of, page_dir, place, record, relative};
+use record::{collection, flag, is_dir, local_page, out_file, page_dir, place, record, relative};
 
 /// What went wrong, said for a person.
 #[derive(Debug)]
@@ -169,7 +169,7 @@ const MATHJAX: &str = "assets/js/mathjax-config.js";
 const ROBOTS: &str = "robots.txt";
 /// The cache's layout and what a read keeps: a new one reads everything
 /// again.
-const CACHE: &str = "m3g";
+const CACHE: &str = "m3h";
 /// A folder's metadata, under each of its pages' (Quarto's).
 const FOLDER: &str = "_metadata.yml";
 /// The reader of every source but notebooks.
@@ -373,15 +373,26 @@ impl Site {
         let mut code = Vec::new();
         config.profiles.entry(HTML.into()).or_default();
         let read = &config.read;
-        let mut filters =
-            |fs: &[Filter], whose: &str| runnable(fs, whose, &root, trust, &mut left_out, &mut code);
+        // a Quarto filter (and a Lua one a page names, `quarto`) behind
+        // the shim of Quarto's API (`quarto.doc`)
+        let mut filters = |fs: &[Filter], whose: &str, quarto: bool| -> Result<Vec<Filter>> {
+            let run = runnable(fs, whose, &root, trust, &mut left_out, &mut code)?;
+            let shim = |f| match f {
+                Filter::Quarto(p) => Ok(Filter::Lua(lua_shim(&cache, &root, &p)?)),
+                Filter::Lua(p) if quarto => Ok(Filter::Lua(lua_shim(&cache, &root, &p)?)),
+                f => Ok(f),
+            };
+            run.into_iter().map(shim).collect()
+        };
         let reader = Reader {
             format: read.from.clone().unwrap_or(FROM.into()),
-            filters: filters(&read.filters, "read")?,
+            filters: filters(&read.filters, "read", false)?,
             default_image_extension: read.default_image_extension.clone(),
             ipynb_output: read.ipynb.output.clone(),
             include: None,
             dir: None,
+            input: None,
+            metadata_file: None,
         };
         let (mut profiles, mut skipped) = (BTreeMap::new(), vec![]);
         for (name, p) in &config.profiles {
@@ -405,7 +416,7 @@ impl Site {
                 file: p.file.clone(),
                 label: p.label.clone().unwrap_or_else(|| name.clone()),
                 css: p.css.clone(),
-                filters: filters(&p.filters, &format!("profile `{name}`"))?,
+                filters: filters(&p.filters, &format!("profile `{name}`"), false)?,
                 include_after: p.include_after.clone(),
                 email_obfuscation: p.email_obfuscation,
                 show_image: p.show_image,
@@ -416,11 +427,7 @@ impl Site {
         // Quarto's `quarto.doc` (the shim, in the cache)
         let mut named = BTreeMap::new();
         for (n, f) in &config.filters {
-            for f in filters(std::slice::from_ref(f), &format!("filters.\"{n}\""))? {
-                let f = match f {
-                    Filter::Lua(p) => Filter::Lua(lua_shim(&cache, &p)?),
-                    f => f,
-                };
+            for f in filters(std::slice::from_ref(f), &format!("filters.\"{n}\""), true)? {
                 named.insert(n.clone(), f);
             }
         }
@@ -456,6 +463,13 @@ impl Site {
         }
         if profiles.get(HTML).is_none_or(|p| p.engine.is_some()) {
             return Err(Error("profiles.html: the pages' profile, not a PDF".into()));
+        }
+        // pandoc's metadata file, read inside the site when untrusted
+        let mut reader = reader;
+        if let Some(p) = &read.metadata_file {
+            let real = confined(&root, &root.join(p), trust)?;
+            code.push(fs::read(&real).map_err(io(&real))?);
+            reader.metadata_file = Some(real);
         }
         // citeproc's files, read inside the site when untrusted
         let mut citeproc = [None, None];
@@ -699,6 +713,7 @@ impl Site {
             reader.include = Some((roots.clone(), dir.clone().unwrap_or(self.root.clone())));
         }
         reader.dir = dir;
+        reader.input = Some(self.root.join(path));
         reader
     }
 
@@ -769,6 +784,7 @@ impl Site {
                 Some((primary, l)) if paths.contains(&primary) => {
                     r.translation = l.into();
                     r.url = lang::versioned(&out_file(&r.url, "index.html"), l);
+                    r.base = r.url.clone();
                 }
                 Some((_, l)) => r.lang = l.into(),
                 None => {}
@@ -925,7 +941,7 @@ impl Site {
             let primary = |s: &(&String, &Source)| !s.1.record.draft && s.1.record.translation.is_empty();
             for (path, s) in sources.iter().filter(primary) {
                 let outputs = self.outputs(&s.record);
-                let outs: Vec<_> = outputs.iter().map(|o| out_of(&s.record.url, &o.1.file)).collect();
+                let outs: Vec<_> = outputs.iter().map(|o| s.record.output(o.0, &o.1.file)).collect();
                 if !outs.is_empty() {
                     let record = &s.record;
                     pages.push(graph::Page { path, record, outs });
@@ -994,7 +1010,7 @@ impl Site {
             let listed: Vec<String> = listed.iter().flatten().map(|r| listing::shown(r)).collect();
             k.extend(listed.iter().map(String::as_bytes));
             for (name, profile) in &outputs {
-                let out = out_of(&s.record.url, &profile.file);
+                let out = s.record.output(name, &profile.file);
                 let k = key(&[key(&k).as_bytes(), name.as_bytes()]);
                 // and its versions made by conversion, beside it
                 for l in &s.record.converted {
@@ -1195,7 +1211,7 @@ impl Site {
         let text = if ipynb {
             bytes.as_slice().into()
         } else {
-            quarto::fences(&bytes)
+            quarto::controls(quarto::fences(&bytes))
         };
         let format = reader.format.clone();
         let mut doc = self.engine.read(&text, &reader, self.trust)?;
@@ -1207,7 +1223,7 @@ impl Site {
             doc = self.engine.read(&text, &reader, self.trust)?;
         }
         let mut includes: Vec<_> = match (&reader.include, &self.includes) {
-            (Some((_, dir)), Some(roots)) => (quarto::included(&mut doc, dir).iter())
+            (Some((_, dir)), Some(roots)) => (quarto::included(&mut doc, dir, &roots[0]).iter())
                 .filter_map(|p| fs::canonicalize(p).ok())
                 .filter(|p| roots.iter().any(|r| p.starts_with(r)))
                 .map(|p| stat(&p.to_string_lossy()))
@@ -1335,7 +1351,7 @@ impl Site {
         let made = |n: &String| self.profiles.get_key_value(n).map(|(n, p)| (n.as_str(), p));
         let mut outputs: Vec<_> = record.profiles.iter().filter_map(made).collect();
         let beside = |p: &Profile| p.file.starts_with(STEM);
-        outputs.retain(|o| is_dir(&record.url) != beside(o.1) || o.1.file == "index.html");
+        outputs.retain(|o| is_dir(&record.base) != beside(o.1) || o.1.file == "index.html");
         outputs.dedup_by_key(|o| o.0);
         outputs
     }
@@ -1374,10 +1390,10 @@ impl Site {
         let mut pages = Vec::new();
         let primary = |s: &(&String, &Source)| !s.1.record.draft && s.1.record.translation.is_empty();
         for (p, s) in self.index.sources.iter().filter(primary) {
-            if let Some((_, o)) = self.outputs(&s.record).first() {
+            if let Some((name, o)) = self.outputs(&s.record).first() {
                 let url = match o.file == "index.html" {
                     true => s.record.url.clone(),
-                    false => out_of(&s.record.url, &o.file),
+                    false => s.record.output(name, &o.file),
                 };
                 pages.push((p, s, url));
             }
@@ -1434,6 +1450,12 @@ impl Site {
         version: Option<&str>,
     ) -> Result<Vec<u8>> {
         profile::for_profile(&mut doc, name);
+        // a PDF's writer is Typst's or LaTeX's: header texts raw in it
+        let raw = self.profiles[name].engine.map(|e| match e {
+            config::PdfEngine::Typst => "typst",
+            _ => "latex",
+        });
+        profile::header_includes(&mut doc.meta, raw);
         // where its links are made from: itself, or the site's root
         let from = self.links_from(&record.url);
         let lang = self.lang_of(record, version);
@@ -1553,9 +1575,9 @@ impl Site {
             doc.meta.insert("tag-links".into(), MetaValue::MetaList(tags));
         }
         let outputs = self.outputs(record);
-        let link = |(_, p): &(&str, &Profile)| {
-            let out = out_of(&record.url, &p.file);
-            let href = if p.file == "index.html" {
+        let link = |(n, p): &(&str, &Profile)| {
+            let out = record.output(n, &p.file);
+            let href = if p.file == "index.html" && !record.output_files.contains_key(*n) {
                 "./"
             } else {
                 out.rsplit('/').next().unwrap_or_default()
@@ -1882,17 +1904,18 @@ fn runnable(
 ) -> Result<Vec<Filter>> {
     let mut run = Vec::new();
     for f in fs {
-        let (Filter::Wasm(p) | Filter::Lua(p) | Filter::External(p, _)) = f;
+        let (Filter::Wasm(p) | Filter::Lua(p) | Filter::Quarto(p) | Filter::External(p, _)) = f;
         if let Err(why) = may_run(f, trust) {
             left_out.push(format!("{whose}: filter `{}`: {why}: skipped", p.display()));
             continue;
         }
         let f = match f {
-            Filter::Wasm(_) | Filter::Lua(_) => {
+            Filter::Wasm(_) | Filter::Lua(_) | Filter::Quarto(_) => {
                 let real = confined(root, &root.join(p), trust)?;
                 code.push(fs::read(&real).map_err(io(&real))?);
                 match f {
                     Filter::Wasm(_) => Filter::Wasm(real),
+                    Filter::Quarto(_) => Filter::Quarto(real),
                     _ => Filter::Lua(real),
                 }
             }
@@ -1936,9 +1959,10 @@ fn theme_transforms(doc: &mut Document) {
 }
 
 /// A Lua filter of the site's, with Quarto's API its filters use
-/// (`quarto.doc.input_file`, the page's source; `is_format`), as the
-/// Python build gave them: a file in the cache running it.
-fn lua_shim(cache: &Path, filter: &Path) -> Result<PathBuf> {
+/// (`quarto.doc.input_file`, the page's source; `is_format`;
+/// `quarto.project.directory`, the site; `quarto.log`), as the Python
+/// build gave them: a file in the cache running it.
+fn lua_shim(cache: &Path, root: &Path, filter: &Path) -> Result<PathBuf> {
     let q = |p: &Path| format!("{:?}", p.to_string_lossy());
     let lua = format!(
         r#"-- para.site: Quarto's quarto.doc for {path}, then it
@@ -1948,7 +1972,16 @@ local function is_format(name)
   if FORMAT == "typst" then return name == "typst" end
   return name == "html" or name == "html:js"
 end
-quarto = {{ doc = {{ input_file = "", is_format = is_format }} }}
+local function log(...)
+  local words = {{}}
+  for i = 1, select('#', ...) do words[i] = tostring((select(i, ...))) end
+  io.stderr:write(table.concat(words, " "), "\n")
+end
+quarto = {{
+  doc = {{ input_file = "", is_format = is_format }},
+  project = {{ directory = {root} }},
+  log = {{ output = log, warning = log, error = log }},
+}}
 -- a program it runs, in the page's folder (Quarto ran the filter there)
 local pipe = pandoc.pipe
 pandoc.pipe = function(command, args, input)
@@ -1970,7 +2003,8 @@ table.insert(filters, 1, {{ Meta = function(m)
 end }})
 return filters
 "#,
-        path = q(filter)
+        path = q(filter),
+        root = q(root)
     );
     let file = cache.join("lua").join(format!("{}.lua", key(&[&lua])));
     fs::create_dir_all(cache.join("lua")).map_err(io(cache))?;

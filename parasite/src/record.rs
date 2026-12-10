@@ -42,6 +42,15 @@ pub struct Record {
     /// instead of its source's (an extension is dropped: the profile's).
     #[serde(default)]
     pub output_file: String,
+    /// A profile's own `output-file` (`format: {NAME: {output-file}}`),
+    /// by the profile's name: its file's name in the page's directory
+    /// (an extension is dropped: the profile's).
+    #[serde(default)]
+    pub output_files: BTreeMap<String, String>,
+    /// Where its profiles' files are made from: its URL, but when its
+    /// first profile's own `output-file` names another. Set by [`place`].
+    #[serde(default)]
+    pub base: String,
     /// Its `aliases` (Quarto's): where it was, as written, from its
     /// directory or from the root (`/a.html`); a page there redirects to it.
     #[serde(default)]
@@ -126,6 +135,16 @@ pub(crate) fn record(path: &str, doc: &Document) -> Record {
         Some(MetaValue::MetaMap(m)) => m.keys().map(|k| k.to_string()).collect(),
         _ => list("format"),
     };
+    // a profile's own `output-file`
+    let output_files = match doc.meta.get("format") {
+        Some(MetaValue::MetaMap(m)) => (m.iter())
+            .filter_map(|(k, v)| match v {
+                MetaValue::MetaMap(o) => o.get("output-file").map(|f| (k.to_string(), panir::stringify(f))),
+                _ => None,
+            })
+            .collect(),
+        _ => BTreeMap::new(),
+    };
     // the graph's links and citations: what its first profile shows, as
     // the Python build saw its page (its render's links: every profile's)
     let mut shown = doc.clone();
@@ -147,6 +166,7 @@ pub(crate) fn record(path: &str, doc: &Document) -> Record {
         excerpt: crate::listing::excerpt(&doc.blocks, 175),
         listings: crate::listing::listings(doc.meta.get("listing")),
         output_file: field("output-file"),
+        output_files,
         aliases: list("aliases"),
         image: field("image"),
         tags: list("tags"),
@@ -192,7 +212,7 @@ pub(crate) fn place(
     .to_string();
     // its `output-file`, a name in its directory
     let named = &record.output_file;
-    if !named.is_empty() && !named.contains('/') && !named.starts_with('.') {
+    if segment_name(named) {
         let name = named.rsplit_once('.').map_or(named.as_str(), |s| s.0);
         stem = format!("{}{name}", page_dir(&stem));
     }
@@ -205,12 +225,18 @@ pub(crate) fn place(
         true => collection.profiles.clone(),
         false => record.formats.clone(),
     };
-    let file = record.profiles.first().is_some_and(|p| stem_html(p));
-    record.url = match stem.strip_suffix("index") {
+    let first = record.profiles.first().cloned().unwrap_or_default();
+    let file = stem_html(&first);
+    record.base = match stem.strip_suffix("index") {
         _ if file => format!("{out}{stem}.html"),
         Some(dir) if dir.is_empty() || dir.ends_with('/') => format!("{out}{dir}"),
         _ if stem == "404" && out.is_empty() => "404.html".into(),
         _ => format!("{out}{stem}/"),
+    };
+    // at its first profile's own file, if it names one
+    record.url = match record.output_files.contains_key(&first) {
+        true => record.output(&first, if file { "{stem}.html" } else { "index.html" }),
+        false => record.base.clone(),
     };
     record.listed = collection.listed;
     record.category = match (collection.listed, rel.rsplit_once('/')) {
@@ -264,6 +290,28 @@ pub(crate) fn out_of(url: &str, file: &str) -> String {
         }
         _ => out_file(url, file),
     }
+}
+
+impl Record {
+    /// The file it is written to in the profile `name`, whose file is
+    /// `file`: [`out_of`] its base, or the profile's own `output-file`
+    /// beside it, with the profile's extension.
+    pub(crate) fn output(&self, name: &str, file: &str) -> String {
+        let out = out_of(&self.base, file);
+        let own = self.output_files.get(name).filter(|f| segment_name(f));
+        match (own, out.rsplit_once('.')) {
+            (Some(f), Some((_, ext))) => {
+                let stem = f.rsplit_once('.').map_or(f.as_str(), |s| s.0);
+                format!("{}{stem}.{ext}", page_dir(&self.base))
+            }
+            _ => out,
+        }
+    }
+}
+
+/// Whether `name` is a file's name in a directory: no `/`, not hidden.
+fn segment_name(name: &str) -> bool {
+    !name.is_empty() && !name.contains('/') && !name.starts_with('.')
 }
 
 /// The directory of the page at `url`, from the output's root.

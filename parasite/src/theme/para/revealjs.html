@@ -300,12 +300,20 @@ $if(margin)$
         // Factor of the display size that should remain empty around the content
         margin: $margin$,
 $endif$
-$if(minScale)$
+$if(min-scale)$
+
+        // Bounds for smallest/largest possible scale to apply to content
+        // (Quarto's min-scale and max-scale, the decks')
+        minScale: $min-scale$,
+$elseif(minScale)$
 
         // Bounds for smallest/largest possible scale to apply to content
         minScale: $minScale$,
 $endif$
-$if(maxScale)$
+$if(max-scale)$
+
+        maxScale: $max-scale$,
+$elseif(maxScale)$
 
         maxScale: $maxScale$,
 $endif$
