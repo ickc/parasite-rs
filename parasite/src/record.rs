@@ -106,7 +106,13 @@ pub struct Record {
 /// What a page tells others from its document: its title, date, author,
 /// description, tags, and the sources it links to.
 pub(crate) fn record(path: &str, doc: &Document) -> Record {
-    struct Links<'a>(&'a str, BTreeSet<String>, Vec<String>, BTreeSet<String>, Vec<String>);
+    struct Links<'a>(
+        &'a str,
+        BTreeSet<String>,
+        Vec<String>,
+        BTreeSet<String>,
+        Vec<String>,
+    );
     impl panir::Visit for Links<'_> {
         fn visit_inline(&mut self, x: &Inline) {
             match x {

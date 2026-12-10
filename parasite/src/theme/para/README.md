@@ -13,7 +13,8 @@ navigation, not Quarto's look. No framework. Embedded in the binary.
   or `[site] toc` says false), the repository's links (`[site.repo]`),
   the title block (with `date-modified`; `institute`, "Affiliation",
   and `abstract` as pandoc's own template has them), previous and next
-  (`[site] page-navigation`), the footer.
+  (`[site] page-navigation`), the footer; a page's `body-classes`
+  (Quarto's) are its `<body>`'s classes, for a site's style.
 - `sidebar.html`: a sidebar's own file, `assets/sidebar.html` (and
   `assets/sidebar-N.html` for `[[sidebars]]`), written once, not into
   every page: a small page (the site's name, linking home; "Pages"; the
@@ -57,7 +58,8 @@ navigation, not Quarto's look. No framework. Embedded in the binary.
   on a click elsewhere or Escape, and the sidebar: its file fetched once
   the page is loaded, its links made absolute from the file's URL, the
   page's entry marked `aria-current="page"`, and put in place of the
-  link (the focus, if it was on the link, moved to that entry); if the
+  link (the focus, if it was on the link, moved to that entry), its
+  maths typeset by the page's MathJax if it has one; if the
   fetch fails (a page opened from a file), the link stays.
 
 Callouts get their title from a transform built in (`src/callout.rs`),
