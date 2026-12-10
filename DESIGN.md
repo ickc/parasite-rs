@@ -662,7 +662,7 @@ page: its bytes in the page's read key, its size and time in the cache
 entry, so a change to it reads that page again and nothing else
 (`an_included_file_is_a_dependency`). That holds in every form, raw ones
 too (a code block with `raw`, an include inside a raw block, a page's
-`include-after-body`): the step leaves a raw include a raw block with no
+`include-after-body` and the like): the step leaves a raw include a raw block with no
 attribute, so the paths are recorded in the document's metadata before
 the step runs (`a_file_included_raw_is_a_dependency`). A file included by an included file
 is not tracked, nor the image form. Every path the step made absolute is
@@ -966,10 +966,18 @@ filters need belongs in pandoc or libpandoc, not here. It lives mostly in
   >}}` is an include of the step ("Filters"); a paragraph's is unwrapped
   after the step, so filters see the file's blocks among the page's as a
   textual include leaves them, their paths as the file wrote them. A page's
-  `include-after-body` (a file or a list: its text, raw HTML, at the end
-  of the content) and `include-in-header` given as text (pandoc's
-  `header-includes`; in a PDF's writer raw LaTeX or Typst, written back from
-  what pandoc read as Markdown).
+  `include-in-header`, `include-before-body` and `include-after-body`
+  (pandoc's options as front matter, in a page's or a profile's
+  `format:` metadata, a profile's after the page's; `[read] metadata-file`
+  gives them to every page), alike: each a file, a text (`text:`), or a
+  list of them; in the head (after pandoc's `header-includes`), at the
+  start and at the end of the content. A file is the include step's
+  (raw, in the format its extension names: `.tex` LaTeX, `.typ` Typst,
+  else HTML), so a dependency of the page, and needs `[read]
+  include-roots`; a text is read by pandoc as Markdown, and in a PDF's
+  writer is raw LaTeX or Typst, written back from what pandoc read. A file
+  where the step cannot read it (a profile's metadata file, a site without
+  the step), or an entry neither form, is the page's error.
 - **Cross-references to equations.** `$$…$$ {#eq-x}` numbered (`\tag{n}`
   in a span with the id) and `@eq-x` a link, "Equation n" (`[-@eq-x]`:
   "n"). Other kinds are not built; pandoc-crossref is the program for them.
@@ -1022,7 +1030,6 @@ What is not built yet, one line each, with why it waits.
 - OpenCC's dictionaries are `ferrous-opencc`'s, a little older than the C library's (3 characters in 141,000 differ on one site's text).
 - The `para` theme: a listing's grid and its images, its sort and filter controls, `max-items`, a category box; `auto` by glob; collapse levels; breadcrumbs; a margin column (shown inline); callouts' `icon`; the bar's right side; a page's own date format.
 - reveal.js beyond pandoc's writer: Quarto's menu, chalkboard, footer and logo; a deck's own theme (a profile's `css` instead).
-- `include-in-header` as a file: the text form suffices so far.
 - A page's bibliography heading: pandoc's list has none (a pandoc default kept).
 - paragraphic's local graph card fails axe (`nested-interactive`, `target-size`, contrast in the dark): paragraphic's markup, to be fixed there.
 - Windows: untried (paths are `/`-separated in the site; the link tests are Unix only).

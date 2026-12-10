@@ -2248,6 +2248,87 @@ fn a_file_included_raw_is_a_dependency() {
     }
 }
 
+/// `include-in-header`, `include-before-body` and `include-after-body`
+/// alike: each a file or a text (`text:`, alone or in a list), the page's
+/// or a profile's (`format: {NAME: {...}}`), in the head, before and after
+/// the content. A form not understood is the page's error.
+#[test]
+fn what_a_page_includes_by_text_and_by_file() {
+    let f = Fixture::blog(0);
+    let config = fs::read_to_string(f.site().join("parasite.toml")).unwrap();
+    fs::write(
+        f.site().join("parasite.toml"),
+        format!("{config}\n[read]\ninclude-roots = []\n"),
+    )
+    .unwrap();
+    for (name, text) in [
+        ("head", "<meta name=\"f-head\" content=\"x\" />"),
+        ("before", "<p id=\"f-before\">b</p>"),
+        ("after", "<p id=\"f-after\">a</p>"),
+        ("html-after", "<p id=\"f-html-after\">h</p>"),
+    ] {
+        fs::write(f.site().join(format!("pages/{name}.html")), text).unwrap();
+    }
+    let page = r#"---
+title: Includes
+include-in-header:
+  - text: '<meta name="t-head" content="x" />'
+  - head.html
+include-before-body:
+  - before.html
+  - text: '<script>var tBefore = 1;</script>'
+include-after-body:
+  text: |
+    <script>var tAfter = 1;</script>
+format:
+  html:
+    include-after-body:
+      - after.html
+      - text: '<script>var tHtmlAfter = 1;</script>'
+      - html-after.html
+  slides:
+    include-after-body: after.html
+---
+
+The content.
+"#;
+    fs::write(f.site().join("pages/inc.md"), page).unwrap();
+    let mut site = f.open(Trust::Untrusted).unwrap();
+    site.build().unwrap();
+    assert_eq!(site.check().unwrap().faults, vec![]);
+    let html = f.out("inc/index.html");
+    let (head, body) = html.split_once("</head>").unwrap();
+    assert!(head.contains("t-head") && head.contains("f-head"), "{html}");
+    let at = |s: &str| body.find(s).unwrap_or_else(|| panic!("{s}: {html}"));
+    let content = at("The content.");
+    assert!(at("f-before") < content && at("tBefore") < content, "{html}");
+    for after in ["tAfter", "f-after", "tHtmlAfter", "f-html-after"] {
+        assert!(at(after) > content, "{after}: {html}");
+    }
+    let slides = f.out("inc/present.html");
+    assert!(
+        slides.contains("f-after") && slides.contains("tAfter"),
+        "{slides}"
+    );
+    assert!(
+        !slides.contains("html-after") && !slides.contains("tHtml"),
+        "{slides}"
+    );
+    // a form not understood: the page's error, never silence
+    let bad = "---\ntitle: Bad\ninclude-after-body:\n  - nottext: x\n---\n";
+    fs::write(f.site().join("pages/bad.md"), bad).unwrap();
+    let e = f.open(Trust::Untrusted).unwrap().build().unwrap_err().to_string();
+    assert!(
+        e.contains("bad/index.html") && e.contains("include-after-body"),
+        "{e}"
+    );
+    fs::remove_file(f.site().join("pages/bad.md")).unwrap();
+    // a file without the include step: the page's error
+    fs::write(f.site().join("parasite.toml"), config).unwrap();
+    let e = f.open(Trust::Untrusted).unwrap().build().unwrap_err().to_string();
+    assert!(e.contains("inc/index.html") && e.contains("head.html"), "{e}");
+}
+
 /// A multilingual blog (kcic.github.io's): a post's version written by
 /// hand (`x.en.md`), a page in English alone (`us.en.md`), and the
 /// Simplified Chinese made by OpenCC from the Traditional pages, each

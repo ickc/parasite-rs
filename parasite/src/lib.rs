@@ -1915,7 +1915,7 @@ impl Site {
             config::PdfEngine::Typst => "typst",
             _ => "latex",
         });
-        profile::header_includes(&mut doc.meta, raw);
+        profile::includes(&mut doc, raw).map_err(Error)?;
         // where its links are made from: itself, or the site's root
         let from = self.links_from(&record.url);
         let lang = self.lang_of(record, version);
