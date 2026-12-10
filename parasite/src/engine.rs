@@ -56,24 +56,58 @@ pub fn may_run(f: &Filter, trust: Trust) -> Result<(), &'static str> {
         Filter::Wasm(_) => Ok(()),
         Filter::Lua(_) if trust == Trust::Trusted => Ok(()),
         Filter::Lua(_) => Err("an untrusted site's Lua filters are not run"),
-        Filter::External(_) => programs(Program::Steered, trust),
+        Filter::External(..) => programs(Program::Steered, trust),
     }
 }
 
 /// A filter of the site's (DESIGN, "Filters"), as the config names it
 /// (`{ wasm = "f.wasm" }`): a path from the site's root.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+#[serde(try_from = "FilterEntry")]
 pub enum Filter {
     /// A wasm filter (a WASI command), given no directory: run untrusted
     /// too.
     Wasm(PathBuf),
     /// A Lua filter, run by pandoc: trusted sites only.
     Lua(PathBuf),
-    /// A program reading and writing pandoc's JSON, run in the site's
-    /// directory (a name without `/` is found on `PATH`): trusted sites
-    /// only, and with the `subprocess` feature.
-    External(PathBuf),
+    /// A program reading and writing pandoc's JSON (a name without `/` is
+    /// found on `PATH`), run in the directory its `cwd` says, else in the
+    /// site's for the read's and a profile's filters and in the page's for
+    /// a filter a page names: trusted sites only, and with the
+    /// `subprocess` feature.
+    External(PathBuf, Option<Cwd>),
+}
+
+/// Where an external filter runs: the site's directory or the page's
+/// source's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Cwd {
+    Site,
+    Page,
+}
+
+/// A filter as written in the config: one of its kinds, and for an
+/// external one its `cwd`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FilterEntry {
+    wasm: Option<PathBuf>,
+    lua: Option<PathBuf>,
+    external: Option<PathBuf>,
+    cwd: Option<Cwd>,
+}
+
+impl TryFrom<FilterEntry> for Filter {
+    type Error = &'static str;
+    fn try_from(e: FilterEntry) -> Result<Filter, Self::Error> {
+        match (e.wasm, e.lua, e.external, e.cwd) {
+            (Some(p), None, None, None) => Ok(Filter::Wasm(p)),
+            (None, Some(p), None, None) => Ok(Filter::Lua(p)),
+            (None, None, Some(p), cwd) => Ok(Filter::External(p, cwd)),
+            _ => Err("a filter is one of `wasm`, `lua` or `external`; `cwd` is an external filter's"),
+        }
+    }
 }
 
 /// How a source is read.
@@ -89,6 +123,9 @@ pub struct Reader {
     /// The include step (panclude), first, reading inside these roots; and
     /// the source's directory, from which an `include` is read.
     pub include: Option<(Vec<PathBuf>, PathBuf)>,
+    /// The source's directory, where an external filter with `cwd =
+    /// "page"` runs (none: the site's).
+    pub dir: Option<PathBuf>,
 }
 
 impl Reader {
@@ -100,6 +137,7 @@ impl Reader {
             default_image_extension: None,
             ipynb_output: None,
             include: None,
+            dir: None,
         }
     }
 }
@@ -113,9 +151,10 @@ pub struct Writer {
     pub template: Option<PathBuf>,
     /// The template's variables.
     pub variables: BTreeMap<String, String>,
-    /// The filters the page names (Quarto's), run first, in `dir`.
+    /// The filters the page names (Quarto's), run first, by default in
+    /// `dir`.
     pub page_filters: Vec<Filter>,
-    /// Then the profile's, in the site's directory (the Python
+    /// Then the profile's, by default in the site's directory (the Python
     /// generator's).
     pub filters: Vec<Filter>,
     /// A table of contents, this deep (pandoc's `--toc-depth`).
@@ -129,8 +168,8 @@ pub struct Writer {
     pub top_level_division: Option<String>,
     /// pandoc's `--slide-level` (a deck's headings: which make slides).
     pub slide_level: Option<u8>,
-    /// Where the page's own external filters run: its source's directory
-    /// (Quarto's).
+    /// The page's source's directory: where its own external filters run
+    /// by default (Quarto's), and those with `cwd = "page"`.
     pub dir: Option<PathBuf>,
     /// A transform after the filters, before citeproc: the theme's own,
     /// as Quarto's processing follows the user's filters.
@@ -173,25 +212,31 @@ impl Libpandoc {
 
     /// Every pandoc call passes here, so the trust mode holds by
     /// construction. `filters` have passed [`may_run`].
-    /// Each external filter runs in the directory given with it; `post`
-    /// after the filters.
+    /// Each external filter runs in the site's directory or in `page`, as
+    /// its `cwd` says, else as given with it; `post` after the filters.
+    #[allow(clippy::too_many_arguments)]
     fn pandoc<'a>(
         &self,
         mut options: Value,
         input: &[u8],
         mut run: Vec<libpandoc::Filter<'a>>,
-        filters: impl Iterator<Item = (&'a Filter, &'a Path)>,
+        filters: impl Iterator<Item = (&'a Filter, Cwd)>,
+        page: Option<&Path>,
         post: Option<fn(&mut Document)>,
         trust: Trust,
     ) -> Result<Vec<u8>> {
         if trust == Trust::Untrusted {
             options["sandbox"] = json!({ "read": self.dirs });
         }
-        for (f, dir) in filters {
+        let site = self.dirs[0].as_path();
+        for (f, default) in filters {
             run.push(match f {
                 Filter::Wasm(p) => libpandoc::Filter::Wasm(self.wasm[p].clone()),
                 Filter::Lua(p) => libpandoc::Filter::lua(&p.to_string_lossy()),
-                Filter::External(p) => external(p, dir)?,
+                Filter::External(p, cwd) => match cwd.unwrap_or(default) {
+                    Cwd::Page => external(p, page.unwrap_or(site))?,
+                    Cwd::Site => external(p, site)?,
+                },
             });
         }
         if let Some(f) = post {
@@ -287,10 +332,6 @@ pub(crate) fn typeset(source: &[u8], engine: PdfEngine, dir: &Path) -> Result<Ve
         PdfEngine::Pdflatex => ("pdflatex", "doc.tex"),
         PdfEngine::Typst => ("typst", "doc.typ"),
     };
-    let source = match engine {
-        PdfEngine::Typst => source.to_vec(),
-        _ => without_selnolig(source),
-    };
     std::fs::write(dir.join(input), source).map_err(io(dir))?;
     for _ in 0..3 {
         let mut c = Command::new(name);
@@ -315,24 +356,6 @@ pub(crate) fn typeset(source: &[u8], engine: PdfEngine, dir: &Path) -> Result<Ve
     let pdf = std::fs::read(dir.join("doc.pdf")).map_err(io(dir));
     let _ = std::fs::remove_dir_all(dir);
     pdf
-}
-
-/// pandoc's LaTeX without the line of its template that loads `selnolig`
-/// under LuaTeX when a language is set: not every TeX has the package, and
-/// the Python generator's template dropped it too (DESIGN, "Decided"). A
-/// few ligatures across word parts ("shelfful") differ. The template's
-/// line only, as pandoc 3.13 writes it: a page's own `header-includes`
-/// may still ask for the package.
-#[cfg(feature = "subprocess")]
-fn without_selnolig(latex: &[u8]) -> Vec<u8> {
-    const LINE: &[u8] = br"\usepackage{selnolig} % disable illegal ligatures";
-    let mut out = Vec::with_capacity(latex.len());
-    for line in latex.split_inclusive(|b| *b == b'\n') {
-        if line.trim_ascii() != LINE {
-            out.extend_from_slice(line);
-        }
-    }
-    out
 }
 
 #[cfg(not(feature = "subprocess"))]
@@ -362,9 +385,8 @@ impl Engine for Libpandoc {
             let roots = roots.iter().map(|r| r.to_string_lossy().into_owned());
             first.push(libpandoc::Filter::panclude_roots(roots));
         }
-        let site = self.dirs[0].as_path();
-        let filters = from.filters.iter().map(|f| (f, site));
-        let json = self.pandoc(options, source, first, filters, None, trust)?;
+        let filters = from.filters.iter().map(|f| (f, Cwd::Site));
+        let json = self.pandoc(options, source, first, filters, from.dir.as_deref(), None, trust)?;
         panir::from_slice(&json).map_err(|e| Error(e.to_string()))
     }
 
@@ -404,10 +426,17 @@ impl Engine for Libpandoc {
             options["toc-depth"] = json!(depth);
         }
         let input = panir::to_string(doc);
-        let site = self.dirs[0].as_path();
-        let dir = to.dir.as_deref().unwrap_or(site);
-        let filters = (to.page_filters.iter().map(|f| (f, dir))).chain(to.filters.iter().map(|f| (f, site)));
-        self.pandoc(options, input.as_bytes(), vec![], filters, to.post, trust)
+        let filters =
+            (to.page_filters.iter().map(|f| (f, Cwd::Page))).chain(to.filters.iter().map(|f| (f, Cwd::Site)));
+        self.pandoc(
+            options,
+            input.as_bytes(),
+            vec![],
+            filters,
+            to.dir.as_deref(),
+            to.post,
+            trust,
+        )
     }
 
     fn version(&self) -> String {

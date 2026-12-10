@@ -528,6 +528,12 @@ fn a_blog() {
         warned(&site),
         ["1 posts have no date (YYYY-MM-DD…): in no listing"]
     );
+    // `404.html` links from the site's path, its `url`'s
+    let missing = f.out("404.html");
+    assert!(
+        missing.contains(r#"href="/blog/assets/css/all-nocdn.css""#),
+        "{missing}"
+    );
     // again: nothing, the search step included
     assert_eq!(
         f.open(Trust::Untrusted).unwrap().build().unwrap(),
@@ -876,6 +882,25 @@ tex.packages = ["physics"]
         assert!(page.contains(&marks), "{page}");
         // (the PDF profile is made: no page asks for it)
         assert!(warned(&site).is_empty(), "{:?}", warned(&site));
+        // each where its `cwd` says: the read's in the page's directory,
+        // the page's own in the site's
+        let config = fs::read_to_string(f.site().join("parasite.toml")).unwrap();
+        let config = config
+            .replace(
+                r#"{ external = "f/ext.sh" }]
+bibliography"#,
+                r#"{ external = "f/ext.sh", cwd = "page" }]
+bibliography"#,
+            )
+            .replace(
+                r#""here.sh" = { external = "f/ext.sh" }"#,
+                r#""here.sh" = { external = "f/ext.sh", cwd = "site" }"#,
+            );
+        fs::write(f.site().join("parasite.toml"), config).unwrap();
+        f.open(Trust::Trusted).unwrap().build().unwrap();
+        let page = f.out("c/two/index.html");
+        let marks = format!("EXT-c EXT-{here} EXT-{here}");
+        assert!(page.contains(&marks), "{page}");
     }
 }
 
@@ -924,6 +949,7 @@ fn both_themes_build_the_a11y_fixture() {
         let config = fs::read_to_string(f.site().join("parasite.toml")).unwrap();
         let config = config.replace("theme = \"para\"", &format!("theme = \"{theme}\""));
         fs::write(f.site().join("parasite.toml"), config).unwrap();
+        fs::write(f.site().join("404.md"), "# Not here\n\nTry [home](home.md).\n").unwrap();
         let mut site = f.open(Trust::Untrusted).unwrap();
         site.build().unwrap();
         assert_eq!(site.check().unwrap(), vec![]);
@@ -932,6 +958,18 @@ fn both_themes_build_the_a11y_fixture() {
         // the front page's two posts, as cards in bootblog4, the preview
         // copied by reference
         assert_eq!(f.out("img/card.svg").len(), 184);
+        // `404.html`, shown for a missing URL at any depth, links from the
+        // site's root (no `url`: `/`)
+        let missing = f.out("404.html");
+        let css = if theme == "para" {
+            "assets/para.css"
+        } else {
+            "assets/css/all-nocdn.css"
+        };
+        for href in [css, "home/"] {
+            assert!(missing.contains(&format!(r#"href="/{href}""#)), "{missing}");
+        }
+        assert!(!missing.contains(r#"href="home/""#), "{missing}");
         if theme == "para" {
             assert!(
                 home.contains(r#"<details class="callout callout-caution"><summary"#),
@@ -1435,7 +1473,7 @@ fn folder_metadata_and_page_filters() {
     let site = f.site();
     fs::write(
         site.join("parasite.toml"),
-        "[[collections]]\ndir = \"\"\nexclude = [\"f\"]\n\n[filters]\n\"up.lua\" = { lua = \"f/up.lua\" }\n\n[profiles.html]\nfile = \"{stem}.html\"\n\n[profiles.pdf]\nwriter = \"pdf\"\nengine = \"lualatex\"\nfile = \"{stem}.pdf\"\n",
+        "[[collections]]\ndir = \"\"\nexclude = [\"f\"]\n\n[filters]\n\"up.lua\" = { lua = \"f/up.lua\" }\n\n[profiles.html]\nfile = \"{stem}.html\"\n\n[profiles.pdf]\nwriter = \"pdf\"\nengine = \"pdflatex\"\nfile = \"{stem}.pdf\"\n",
     )
     .unwrap();
     fs::create_dir(site.join("f")).unwrap();
@@ -1481,7 +1519,7 @@ fn folder_metadata_and_page_filters() {
     assert_eq!(build(Trust::Trusted), stats(sub, sub, sub));
     assert!(f.out("sub/quiet.html").contains("From the root"));
     // untrusted: the filter is not run, and said so
-    folder("filters: [up.lua, nothing.lua]\nlang: en-GB\nformat:\n  html: default\n  pdf: default\n");
+    folder("filters: [up.lua, nothing.lua]\nformat:\n  html: default\n  pdf: default\n");
     let mut untrusted = f.open(Trust::Untrusted).unwrap();
     untrusted.build().unwrap();
     let mut warnings = warned(&untrusted);
@@ -1501,9 +1539,9 @@ fn folder_metadata_and_page_filters() {
     );
     assert!(f.out("sub/quiet.html").contains("quiet words"));
     // trusted, with LaTeX: each of the folder's pages a PDF too, one more
-    // render and write each (LuaLaTeX, in a language: pandoc's template
-    // would load selnolig, which not every TeX has, this one's neither)
-    let latex = std::process::Command::new("lualatex")
+    // render and write each (pdflatex: pandoc's template under LuaTeX wants
+    // selnolig, which not every TeX has)
+    let latex = std::process::Command::new("pdflatex")
         .arg("--version")
         .output()
         .is_ok();
@@ -1512,9 +1550,7 @@ fn folder_metadata_and_page_filters() {
         site.build().unwrap();
         assert!(f.site().join("output/sub/quiet.pdf").is_file());
         assert!(f.out("sub/quiet.html").contains(r#"href="quiet.pdf""#));
-        folder(
-            "filters: [up.lua]\nlang: en-GB\nformat:\n  html: default\n  pdf: default\nnumber-sections: true\n",
-        );
+        folder("filters: [up.lua]\nformat:\n  html: default\n  pdf: default\nnumber-sections: true\n");
         assert_eq!(build(Trust::Trusted), stats(sub, 2 * sub, 2 * sub));
     }
 }
