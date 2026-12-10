@@ -14,7 +14,8 @@
 # Needs cargo-about (`cargo install --locked cargo-about@0.8.4`; CI's
 # pin, or its release binary). It reads each crate's licence files from the sources
 # cargo has fetched (--offline: no clearlydefined.io, the same text every run),
-# so build or `cargo fetch` first.
+# and cargo's metadata names the crates of every platform, so they are
+# fetched first (a build fetches only its own platform's).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -23,6 +24,7 @@ mkdir -p "$(dirname "$out")"
 tmp=$(mktemp "${TMPDIR:-/tmp}/notices.XXXXXX")
 trap 'rm -f "$tmp"' EXIT
 
+cargo fetch --locked
 cargo about generate --locked --offline --fail -m para/Cargo.toml -o "$tmp" about.hbs
 
 # name, licence and files of each vendored asset: the theme's directory, its
