@@ -23,7 +23,7 @@ const SHORTCODE: &str = "para-shortcode";
 /// `text` without the control characters XML forbids (all below U+0020
 /// but tab, line feed and carriage return), which pandoc would write into
 /// the page as they are, and a terminal's escape sequences (`ESC [ … m`)
-/// whole: pasted into a code block (site-14's Rooms pages),
+/// whole: pasted into a code block (a chat log's colours),
 /// shown without them, as the Python build showed them.
 pub(crate) fn controls(text: Cow<'_, [u8]>) -> Cow<'_, [u8]> {
     let bad = |b: u8| b < 0x20 && !matches!(b, b'\t' | b'\n' | b'\r');
@@ -122,8 +122,7 @@ pub(crate) fn render(doc: &mut Document) {
 
 /// Quarto's cross-references to equations: a display equation followed by
 /// `{#eq-x}` is numbered in order (`\tag{n}`, in a span of that id), and
-/// `@eq-x` is a link to it, "Equation n" (`[-@eq-x]`: "n"; site-15's
-/// note).
+/// `@eq-x` is a link to it, "Equation n" (`[-@eq-x]`: "n").
 /// Other kinds of reference are not built (DESIGN, "Later").
 fn equations(doc: &mut Document) {
     struct Label(Vec<String>);
@@ -231,7 +230,7 @@ pub(crate) fn shift(doc: &mut Document, by: i64) {
 /// Before the include step: a paragraph that is Quarto's `{{< include
 /// FILE >}}` made a div including FILE (panclude's, which reads it as a
 /// document by its extension), a code block that is one a code block
-/// including FILE's text (site-10's source pages); and each `include` of a div or a code block
+/// including FILE's text (a page showing a source file); and each `include` of a div or a code block
 /// made absolute, from `dir`, the source's directory, or from `root`, the
 /// site's, if it starts with `/` (Quarto's; the step reads a relative path
 /// from the working directory: the input is given), as written kept in
@@ -311,12 +310,12 @@ fn from(dir: &Path, root: &Path, file: &str) -> std::path::PathBuf {
 /// After the include step, before the read's filters: the div a paragraph
 /// `{{< include FILE >}}` was made replaced by the blocks it included, as
 /// Quarto's textual include leaves them (a filter sees them among the
-/// page's own: site-14's `minutes.lua` drops a first heading), FILE
+/// page's own: a site's filter may drop a first heading), FILE
 /// kept in the metadata's [`INCLUDED`] for [`included`]. One that
 /// included nothing is left, to be written as it was. Its images' and
 /// links' paths are as FILE wrote them, as a textual include leaves them
-/// (the step made them absolute, from FILE's directory; `minutes.lua` looks
-/// for a minutes image from there). FILE is from `dir`, or `root` (as
+/// (the step made them absolute, from FILE's directory; a site's filter
+/// may look for an image from there). FILE is from `dir`, or `root` (as
 /// [`includes`]).
 pub(crate) fn unwrap(doc: &mut Document, dir: &Path, root: &Path) {
     struct U<'a>(Vec<MetaValue>, &'a Path, &'a Path);

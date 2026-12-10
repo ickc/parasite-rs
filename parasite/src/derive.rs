@@ -476,7 +476,7 @@ mod tests {
             rfc822("2021-07-28").as_deref(),
             Some("28 Jul 2021 00:00:00 +0000")
         );
-        assert!(!segment("../x") && !segment("") && segment("site-07"));
+        assert!(!segment("../x") && !segment("") && segment("Notes-2024"));
         let f = |d: &str, f: &str| format_date(d, f);
         assert_eq!(
             f("2026-10-20T02:13", "D MMMM YYYY").as_deref(),

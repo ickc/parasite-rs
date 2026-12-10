@@ -424,7 +424,7 @@ impl Engine for Libpandoc {
             "to": to.format,
             "standalone": true,
             "wrap": "none",
-            // TeX in the page, typeset by MathJax (DESIGN, "Profiles")
+            // TeX in the page, typeset by MathJax (DESIGN, "Maths")
             "html-math-method": {"method": "mathjax"},
             "variables": to.variables,
             "number-sections": to.number_sections,

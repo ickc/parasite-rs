@@ -156,7 +156,7 @@
         var focused = old.contains(document.activeElement);
         var fresh = document.importNode(list, true);
         old.replaceWith(fresh);
-        // its maths (site-03's titles), by the page's MathJax if any
+        // its maths (a title holding `\(…\)`), by the page's MathJax if any
         var mj = window.MathJax;
         if (mj && mj.startup && mj.startup.promise) {
           mj.startup.promise.then(function () { return mj.typesetPromise([fold]); }).catch(function () {});

@@ -110,7 +110,7 @@ The posts as a table here, and as a list after the content:
 ::: {#a-table}
 :::
 
-A listing by the site's template (site-15's map), its posts and an
+A listing by the site's template (a map of readings), its posts and an
 item of a YAML file:
 
 ::: {#a-map}
@@ -154,7 +154,7 @@ some-command --with-a-long-option=value --and-another-one=value --and-a-third-op
 
 ```{=html}
 <p>Every token class pandoc's highlighter writes, each on the block's background:</p>
-<div class="sourceCode"><pre class="sourceCode"><code class="sourceCode"><span class="al">al</span> <span class="an">an</span> <span class="at">at</span> <span class="bn">bn</span> <span class="bu">bu</span> <span class="cf">cf</span> <span class="ch">ch</span> <span class="cn">cn</span> <span class="co">co</span> <span class="site-02">site-02</span>
+<div class="sourceCode"><pre class="sourceCode"><code class="sourceCode"><span class="al">al</span> <span class="an">an</span> <span class="at">at</span> <span class="bn">bn</span> <span class="bu">bu</span> <span class="cf">cf</span> <span class="ch">ch</span> <span class="cn">cn</span> <span class="co">co</span> <span class="cv">cv</span>
 <span class="do">do</span> <span class="dt">dt</span> <span class="dv">dv</span> <span class="er">er</span> <span class="ex">ex</span> <span class="fl">fl</span> <span class="fu">fu</span> <span class="im">im</span> <span class="in">in</span> <span class="kw">kw</span>
 <span class="op">op</span> <span class="ot">ot</span> <span class="pp">pp</span> <span class="sc">sc</span> <span class="ss">ss</span> <span class="st">st</span> <span class="va">va</span> <span class="vs">vs</span> <span class="wa">wa</span> plain</code></pre></div>
 ```
