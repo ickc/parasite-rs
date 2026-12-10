@@ -5,7 +5,8 @@ use quick_xml::escape::resolve_predefined_entity;
 use quick_xml::events::Event;
 
 /// Whether `html` is well-formed XML: one root element, tags that match,
-/// attributes once each and quoted, only XML's five named entities. The
+/// attributes once each, quoted and without `<`, only XML's five named
+/// entities. The
 /// error names the first fault and its line.
 pub fn xhtml(html: &str) -> Result<(), String> {
     let mut reader = Reader::from_str(html);
@@ -30,6 +31,12 @@ pub fn xhtml(html: &str) -> Result<(), String> {
                 }
                 for a in e.attributes().with_checks(true) {
                     let a = a.map_err(|e| fault(&e))?;
+                    // XML's AttValue holds no `<`; quick-xml finds a tag's
+                    // end by its `>` and does not look
+                    if a.value.contains('<') {
+                        let name: &str = a.key.as_ref();
+                        return Err(fault(&format!("`<` in the value of `{name}`")));
+                    }
                     a.normalized_value(quick_xml::XmlVersion::Implicit1_0)
                         .map_err(|e| fault(&e))?;
                 }
@@ -74,6 +81,9 @@ mod tests {
             "<html>&nbsp;</html>",
             "<html><p a=\"1\" a=\"2\"/></html>",
             "<html><p a=1/></html>",
+            "<html><a title=\"a < b\"/></html>",
+            "<html><a title=\"a & b\"/></html>",
+            "<html>a & b</html>",
             "<html/><html/>",
             "x<html/>",
             "<html>",
@@ -84,6 +94,10 @@ mod tests {
         assert_eq!(
             xhtml("<html>\n<p>&nbsp;</p></html>").unwrap_err(),
             "line 2: &nbsp;: not an XML entity"
+        );
+        assert_eq!(
+            xhtml("<html>\n<a title=\"a < b\"/></html>").unwrap_err(),
+            "line 2: `<` in the value of `title`"
         );
     }
 }
