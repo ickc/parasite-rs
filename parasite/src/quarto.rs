@@ -122,7 +122,8 @@ pub(crate) fn render(doc: &mut Document) {
 
 /// Quarto's cross-references to equations: a display equation followed by
 /// `{#eq-x}` is numbered in order (`\tag{n}`, in a span of that id), and
-/// `@eq-x` is a link to it, "Equation n" (site-15's note).
+/// `@eq-x` is a link to it, "Equation n" (`[-@eq-x]`: "n"; site-15's
+/// note).
 /// Other kinds of reference are not built (DESIGN, "Later").
 fn equations(doc: &mut Document) {
     struct Label(Vec<String>);
@@ -166,9 +167,14 @@ fn equations(doc: &mut Document) {
                 && let [one] = &c.citations[..]
                 && let Some(n) = self.0.iter().position(|id| *id == one.id.as_str())
             {
+                // `[-@eq-x]`: the number alone
+                let text = match one.mode {
+                    panir::CitationMode::SuppressAuthor => format!("{}", n + 1),
+                    _ => format!("Equation\u{a0}{}", n + 1),
+                };
                 let link = panir::Link {
                     attr: Attr::default(),
-                    content: vec![Inline::Str(format!("Equation\u{a0}{}", n + 1).into())],
+                    content: vec![Inline::Str(text.into())],
                     target: panir::Target {
                         url: format!("#{}", one.id).into(),
                         title: "".into(),

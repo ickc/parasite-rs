@@ -130,6 +130,13 @@ pub struct Graph {
     /// Tags never coloured (they say what form a post takes).
     #[serde(default)]
     pub uncoloured: Vec<String>,
+    /// Every page a node, coloured by its `categories` (Quarto's), as
+    /// paragraphic's quarto preset made them.
+    #[serde(default)]
+    pub categories: bool,
+    /// Pages never nodes, by their file in the output (`404.html`).
+    #[serde(default)]
+    pub exclude: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]

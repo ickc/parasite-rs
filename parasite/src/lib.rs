@@ -535,7 +535,7 @@ impl Site {
                     inputs.push(fs::read(&real).map_err(io(&real))?);
                     listing_templates.insert(name.clone(), real);
                 }
-                Err(e) => left_out.push(format!("listing-templates.\"{name}\": {e}: its listings are lists")),
+                Err(e) => left_out.push(format!("listing-templates.\"{name}\": {e}: left out")),
             }
         }
         let inputs = key(&inputs);
@@ -573,16 +573,18 @@ impl Site {
             index,
             warnings: Vec::new(),
         };
-        if site.config.graph.is_some() && site.citeproc[0].is_some() {
-            site.references = site.references()?;
+        if site.config.graph.is_some()
+            && let Some(b) = site.citeproc[0].clone()
+        {
+            site.references = site.references(vec![b])?;
         }
         (site.nav, site.navs) = site.resolve_nav();
         Ok(site)
     }
 
-    /// Every entry of the bibliography, by key, with the URLs it names:
-    /// citeproc's own list, all cited (`nocite: '@*'`), in one call.
-    fn references(&self) -> Result<BTreeMap<String, Vec<String>>> {
+    /// Every entry of the bibliography `files`, by key, with the URLs it
+    /// names: citeproc's own list, all cited (`nocite: '@*'`), in one call.
+    fn references(&self, files: Vec<PathBuf>) -> Result<BTreeMap<String, Vec<String>>> {
         let doc = (self.engine).read(b"---\nnocite: '@*'\n---\n", &Reader::plain(FROM), self.trust)?;
         let writer = Writer {
             format: "json".into(),
@@ -591,7 +593,7 @@ impl Site {
             page_filters: vec![],
             filters: vec![],
             toc: None,
-            bibliography: self.citeproc[0].clone().into_iter().collect(),
+            bibliography: files,
             csl: self.citeproc[1].clone(),
             email_obfuscation: Default::default(),
             number_sections: false,
@@ -955,8 +957,8 @@ impl Site {
             }
         }
         for (t, n) in lists {
-            let why = "not in [listing-templates]: shown as a list";
-            self.warnings.push(format!("{n} listings name the template `{t}`: {why}"));
+            let why = "which this build has not: shown as lists";
+            self.warnings.push(format!("{n} listings name the template `{t}`, {why}"));
         }
 
         // render, copy and write nodes: each page and the files it names,
@@ -968,17 +970,42 @@ impl Site {
         self.warnings.extend(warnings);
         let sources = &self.index.sources;
         if let Some(g) = &self.config.graph {
-            let mut pages = Vec::new();
             let primary = |s: &(&String, &Source)| !s.1.record.draft && s.1.record.translation.is_empty();
+            // the entries of the pages' own bibliographies: one citeproc
+            // call for each a page names, each build
+            let mut own = BTreeMap::new();
+            for (path, s) in sources.iter().filter(primary) {
+                let field = s.record.meta.get("bibliography");
+                let Ok(files) = self.bibliographies(path, field) else { continue };
+                if !files.is_empty() && !own.contains_key(&files) {
+                    match self.references(files.clone()) {
+                        Ok(r) => drop(own.insert(files, r)),
+                        Err(e) => errors.push(format!("{path}: bibliography: {e}")),
+                    }
+                }
+            }
+            let mut pages = Vec::new();
             for (path, s) in sources.iter().filter(primary) {
                 let outputs = self.outputs(&s.record);
                 let outs: Vec<_> = outputs.iter().map(|o| s.record.output(o.0, &o.1.file)).collect();
+                let field = s.record.meta.get("bibliography");
+                let files = self.bibliographies(path, field).unwrap_or_default();
+                let references = own.get(&files).unwrap_or(&self.references);
+                // what its listings link to: the pages they show (by their
+                // sources) and their YAML items' `path`s
+                let pages_listed = self.listed_sources(path, &s.record).into_iter().flatten();
+                let mut listed: Vec<String> = pages_listed.map(|i| i.0.to_string()).collect();
+                let items = s.record.listings.iter().flat_map(|l| &l.items);
+                listed.extend(items.filter_map(|i| match i {
+                    MetaValue::MetaMap(m) => m.get("path").map(panir::stringify),
+                    _ => None,
+                }));
                 if !outs.is_empty() {
                     let record = &s.record;
-                    pages.push(graph::Page { path, record, outs });
+                    pages.push(graph::Page { path, record, outs, references, listed });
                 }
             }
-            let json = graph::graph(&pages, g, &self.config.site.url, &self.references);
+            let json = graph::graph(&pages, g, &self.config.site.url);
             derived.push(("graph.json".into(), Derived::Bytes(json)));
             for (name, text) in VIEWER {
                 derived.push((name.into(), Derived::Bytes(text.into())));
@@ -1266,7 +1293,7 @@ impl Site {
         includes.extend(folders.iter().map(|f| stat(&f.to_string_lossy())));
         // its own bibliography (citeproc's, at the render), as an
         // included file
-        for b in self.bibliographies(path, &doc.meta)? {
+        for b in self.bibliographies(path, doc.meta.get("bibliography"))? {
             includes.push(stat(&b.to_string_lossy()));
         }
         // the items of the YAML files its listings name, read with it (as
@@ -1444,8 +1471,8 @@ impl Site {
 
     /// The source `path`'s own `bibliography` (Quarto's: a file or a list,
     /// from its directory), read inside the site when untrusted.
-    fn bibliographies(&self, path: &str, meta: &panir::Meta) -> Result<Vec<PathBuf>> {
-        let names = match meta.get("bibliography") {
+    fn bibliographies(&self, path: &str, field: Option<&MetaValue>) -> Result<Vec<PathBuf>> {
+        let names = match field {
             Some(MetaValue::MetaList(l)) => l.iter().map(panir::stringify).collect(),
             Some(v) => vec![panir::stringify(v)],
             None => vec![],
@@ -1768,7 +1795,7 @@ impl Site {
         doc.meta
             .insert("para-input-file".into(), meta(&source.to_string_lossy()));
         let dir = source.parent().map(Path::to_path_buf);
-        let bibliography = self.bibliographies(path, &doc.meta)?;
+        let bibliography = self.bibliographies(path, doc.meta.get("bibliography"))?;
         let page = Page {
             toc,
             filters,
@@ -1799,6 +1826,12 @@ impl Site {
     /// drafts and written versions. From the records (no read): O(N) a
     /// listing, in memory.
     fn listed(&self, path: &str, record: &Record) -> Vec<Vec<&Record>> {
+        let listed = self.listed_sources(path, record).into_iter();
+        listed.map(|items| items.into_iter().map(|i| i.1).collect()).collect()
+    }
+
+    /// [`Site::listed`], each page with its source.
+    fn listed_sources(&self, path: &str, record: &Record) -> Vec<Vec<(&str, &Record)>> {
         let dir = path.rsplit_once('/').map_or("", |d| d.0);
         let each = |l: &Listing| {
             let mut items: Vec<(&str, &Record)> = (self.index.sources.iter())
@@ -1807,7 +1840,7 @@ impl Site {
                 .map(|(p, s)| (p.as_str(), &s.record))
                 .collect();
             l.sort(dir, &mut items);
-            items.into_iter().map(|i| i.1).collect()
+            items
         };
         record.listings.iter().map(each).collect()
     }
