@@ -776,7 +776,10 @@ matter is in the listing page's render key
   bibliography of the site's, the works its pages' bibliographies list
   (citeproc's `ref-KEY` entries, kept in the record) are what is cited.
   `directories = n` makes every page a node, coloured by its directory `n`
-  deep; `categories` every page a node coloured by the front matter's list
+  deep (the folder its source is in, as the output places it: `a/b.md`
+  at `a/b/` is in `a`), a group named by the title of that directory's
+  index page (`a/index.html`) when it has one, else by its path;
+  `categories` every page a node coloured by the front matter's list
   of that name; `title` names the field a node is called by; `exclude`
   names pages never nodes.
 - **Its page.** paragraphic's viewer (`paragraphic.js`,
