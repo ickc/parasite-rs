@@ -574,7 +574,12 @@ shadow; more built pages may be given as arguments.
 
 Every HTML output is parsed as XML (`quick-xml`) in the tests and by `para
 check`; a page that fails names its first error
-(`the_fixture_builds_valid_xhtml`).
+(`the_fixture_builds_valid_xhtml`). `para check` reads the HTML files the
+last build wrote, as the cache's index records them, so a file another
+step put in the output (another tool's API docs) is not checked; with no
+build recorded (a new or deleted cache) it says so and checks nothing.
+`--all` reads every HTML file in the output but the site's static files
+(`check_reads_what_the_build_wrote`).
 
 ## Filters
 

@@ -168,6 +168,33 @@ fn the_fixture_builds_valid_xhtml() {
     }
 }
 
+/// `para check` reads what the last build wrote, as its record says: an
+/// HTML file another step put in the output (another tool's API docs) is
+/// not para.site's, and is read only when every file is asked for; with no
+/// build recorded, it says so.
+#[test]
+fn check_reads_what_the_build_wrote() {
+    let f = Fixture::new();
+    let mut site = f.open(Trust::Untrusted).unwrap();
+    site.build().unwrap();
+    let other = f.site().join("output/api/x.html");
+    fs::create_dir_all(other.parent().unwrap()).unwrap();
+    fs::write(&other, "<p>another tool's<br></p>").unwrap();
+    assert_eq!(site.check().unwrap(), vec![]);
+    assert_eq!(f.open(Trust::Untrusted).unwrap().check().unwrap(), vec![]);
+    let all = site.check_all().unwrap();
+    assert_eq!(all.len(), 1, "{all:?}");
+    assert_eq!(all[0].0, "api/x.html");
+    let options = Options {
+        cache: Some(f.tmp.path().join("new-cache")),
+        ..Options::default()
+    };
+    let fresh = Site::open(f.site(), Trust::Untrusted, options).unwrap();
+    let e = fresh.check().unwrap_err().to_string();
+    assert!(e.ends_with("no build recorded in the cache: build first, or check every file"), "{e}");
+    assert_eq!(fresh.check_all().unwrap().len(), 1);
+}
+
 #[test]
 fn nothing_changed_runs_nothing() {
     let f = Fixture::new();

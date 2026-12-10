@@ -9,7 +9,7 @@ use parasite::{Options, Site, Trust};
 
 const USAGE: &str = "\
 usage: para build [DIR] [--sandbox] [-o OUTPUT] [--config FILE]
-       para check [DIR] [--sandbox] [-o OUTPUT] [--config FILE]
+       para check [DIR] [--all] [--sandbox] [-o OUTPUT] [--config FILE]
        para trust [DIR]
        para untrust [DIR]
        para --version
@@ -17,7 +17,9 @@ usage: para build [DIR] [--sandbox] [-o OUTPUT] [--config FILE]
 DIR is the site directory (default: the working directory). A site is built
 untrusted unless `para trust` recorded it; --sandbox builds it untrusted
 whatever the record says. -o writes the pages there instead of the config's
-output; --config reads that file instead of the site's parasite.toml.";
+output; --config reads that file instead of the site's parasite.toml. check reads
+the HTML files the last build wrote (build first); --all, every HTML file
+in the output but the site's static files.";
 
 fn main() -> ExitCode {
     match run(std::env::args().skip(1).collect()) {
@@ -33,9 +35,11 @@ fn run(args: Vec<String>) -> Result<ExitCode, String> {
     let mut args = args.into_iter();
     let command = args.next().unwrap_or_default();
     let (mut dir, mut sandbox, mut output, mut config) = (None, false, None, None);
+    let mut all = false;
     while let Some(a) = args.next() {
         match a.as_str() {
             "--sandbox" => sandbox = true,
+            "--all" if command == "check" => all = true,
             "-o" | "--output" => output = Some(PathBuf::from(args.next().ok_or("-o: no directory given")?)),
             "--config" => config = Some(PathBuf::from(args.next().ok_or("--config: no file given")?)),
             "-h" | "--help" => {
@@ -75,7 +79,12 @@ fn run(args: Vec<String>) -> Result<ExitCode, String> {
             );
         }
         "check" => {
-            let faults = open()?.0.check().map_err(|e| e.to_string())?;
+            let site = open()?.0;
+            let faults = match all {
+                true => site.check_all(),
+                false => site.check(),
+            };
+            let faults = faults.map_err(|e| e.to_string())?;
             for (page, fault) in &faults {
                 eprintln!("{page}: {fault}");
             }

@@ -725,9 +725,26 @@ impl Site {
         self.page(&rel, &record, doc, HTML, None)
     }
 
-    /// Every HTML file in the output that does not parse as XML, with its
-    /// first fault; not the static files, which are the site's as they are.
+    /// Every HTML file the last build wrote (its record in the cache) that
+    /// does not parse as XML, with its first fault; not the static files,
+    /// which are the site's as they are, nor a file another step put in
+    /// the output. With no build recorded (a new cache), an error: build
+    /// first, or check every file ([`Site::check_all`]).
     pub fn check(&self) -> Result<Vec<(String, String)>> {
+        if self.index.outputs.is_empty() {
+            let why = "no build recorded in the cache: build first, or check every file";
+            return Err(Error(format!("{}: {why}", self.output.display())));
+        }
+        self.check_files(false)
+    }
+
+    /// Every HTML file in the output that does not parse as XML, with its
+    /// first fault, whoever wrote it, but the site's static files.
+    pub fn check_all(&self) -> Result<Vec<(String, String)>> {
+        self.check_files(true)
+    }
+
+    fn check_files(&self, all: bool) -> Result<Vec<(String, String)>> {
         let mut copied = BTreeSet::new();
         for (dir, to) in &self.config.files {
             copied.extend(self.static_files(dir, to)?.into_iter().map(|j| j.0));
@@ -735,8 +752,15 @@ impl Site {
         for s in self.index.sources.values() {
             copied.extend(s.record.files.values().map(|f| f.0.clone()));
         }
+        let files = match all {
+            true => walk(&self.output, &self.output, &[], self.trust)?,
+            false => (self.index.outputs.keys())
+                .filter(|f| self.below_output(f).is_ok() && self.output.join(f).is_file())
+                .cloned()
+                .collect(),
+        };
         let mut faults = Vec::new();
-        for f in walk(&self.output, &self.output, &[], self.trust)? {
+        for f in files {
             if f.ends_with(".html") && !copied.contains(&f) {
                 let path = self.output.join(&f);
                 let text = fs::read_to_string(&path).map_err(io(&path))?;

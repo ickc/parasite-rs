@@ -135,7 +135,7 @@ GitHub CLI, `gh`).
 ```sh
 cargo build --release
 para build [DIR] [--sandbox] [-o OUTPUT] [--config FILE]  # untrusted unless `para trust DIR`
-para check [DIR]                                          # every page parses as XML
+para check [DIR] [--all]                                  # every page built parses as XML
 para trust [DIR]                                          # build DIR trusted from now on
 para untrust [DIR]
 ```
