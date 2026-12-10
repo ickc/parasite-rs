@@ -2,10 +2,8 @@ $if(open-graph)$
 <meta property="og:title" content="$pagetitle$$if(listing)$$elseif(site-titled)$$elseif(site-title)$ – $site-title$$endif$" />
 $if(description-meta)$
 <meta property="og:description" content="$description-meta$" />
-$elseif(og-description)$
-<meta property="og:description" content="$og-description$" />
-$elseif(site-description)$
-<meta property="og:description" content="$site-description$" />
+$elseif(page-description)$
+<meta property="og:description" content="$page-description$" />
 $endif$
 $if(og-image)$
 <meta property="og:image" content="$og-image$" />

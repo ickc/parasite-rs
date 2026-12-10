@@ -2000,25 +2000,6 @@ impl Site {
                 panir::walk_inline_ref(self, x);
             }
         }
-        // its description, else its abstract's text (pandoc's
-        // `description-meta` is the first's)
-        if self.config.site.open_graph
-            && !doc.meta.contains_key("description")
-            && let Some(a) = doc.meta.get("abstract")
-        {
-            let text = match a {
-                MetaValue::MetaBlocks(b) => b.iter().map(panir::stringify).collect::<Vec<_>>().join(" "),
-                a => panir::stringify(a),
-            };
-            let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-            // raw: a text's `"` would end the attribute
-            let text = Inline::RawInline(Box::new(panir::RawInline {
-                format: "html".into(),
-                text: callout::escape(&text).into(),
-            }));
-            doc.meta
-                .insert("og-description".into(), MetaValue::MetaInlines(vec![text]));
-        }
         let mut images = Images(Vec::new());
         if self.config.site.open_graph && !base.is_empty() {
             match record.image.is_empty() {
@@ -2299,6 +2280,35 @@ impl Site {
             doc.meta.insert("pagetitle".into(), meta(title));
         }
         let title = doc.meta.get("title").map(panir::stringify);
+        // its description: its `description` (pandoc's `description-meta`),
+        // else its abstract's text, else on the front page the site's;
+        // else none (the site's line does not describe another page)
+        if !doc.meta.contains_key("description") {
+            let text = match doc.meta.get("abstract") {
+                Some(MetaValue::MetaBlocks(b)) => {
+                    b.iter().map(panir::stringify).collect::<Vec<_>>().join(" ")
+                }
+                Some(a) => panir::stringify(a),
+                None if url.is_empty() || url == "index.html" => {
+                    let mut d = meta(&site.description);
+                    if let Some(c) = convert {
+                        c.meta(&mut d);
+                    }
+                    panir::stringify(&d)
+                }
+                None => String::new(),
+            };
+            let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            if !text.is_empty() {
+                // raw: a text's `"` would end the attribute
+                let text = Inline::RawInline(Box::new(panir::RawInline {
+                    format: "html".into(),
+                    text: callout::escape(&text).into(),
+                }));
+                doc.meta
+                    .insert("page-description".into(), MetaValue::MetaInlines(vec![text]));
+            }
+        }
         // the page's style sheets (the search page's), then the profile's
         let mut css = match doc.meta.remove("css") {
             Some(MetaValue::MetaList(l)) => l,
@@ -2339,7 +2349,6 @@ impl Site {
         }
         if site.open_graph {
             variables.insert("open-graph".into(), "true".into());
-            variables.insert("site-description".into(), site.description.clone());
         }
         if self.config.graph.is_some() {
             variables.insert("graph".into(), "true".into());

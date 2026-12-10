@@ -443,10 +443,16 @@ built-in themes turn pandoc's own document style off (`document-css`).
 
 **Open Graph.** With `[site] open-graph`, every page and deck of both
 themes (a partial, `og.html`) has Open Graph's `og:title`,
-`og:description` (the page's `description`, else its `abstract`'s text,
-else the site's), `og:site_name` and `og:image` (the page's `image`,
+`og:description`, `og:site_name` and `og:image` (the page's `image`,
 else its first image that is a file of the site or a URL: not a figure
-a filter fills; `open_graph_image`).
+a filter fills; `open_graph_image`). A page's description (`og:description`
+and `<meta name="description">`, Open Graph or not) is its `description`,
+else its `abstract`'s text, else none: no tag. Only the front page (the
+root, `index.html`, a source's or the derived listing's) falls back to the
+site's `description`; a page made of the site's lists (the archive, a
+year, a category or tag and their overviews, the search page) has none.
+The feed's channel is described by the site's, its items only by their
+own.
 
 ### The navigation
 
@@ -1077,6 +1083,9 @@ Not built, or built one way, by decision; each a rule with its reason.
 - **RSS only**: one feed format.
 - **No jumbotron**: the grid is the one way a listing shows a picture.
 - **No Twitter cards**: Open Graph covers them.
+- **A page without a description of its own has none**, not the site's
+  (only the front page has the site's): "I'd rather it have no
+  description than to use the site's as the page's."
 - **Decks are each page's choice of pandoc's writers**: slidy as pandoc
   gives it; reveal.js as pandoc's own writer, a pinned copy, one small
   style sheet following the theme, none of Quarto's layer unless a deck

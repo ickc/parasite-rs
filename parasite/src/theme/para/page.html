@@ -12,6 +12,8 @@ $if(date-meta)$
 $endif$
 $if(description-meta)$
 <meta name="description" content="$description-meta$" />
+$elseif(page-description)$
+<meta name="description" content="$page-description$" />
 $endif$
 ${ og.html() }
 <title>$pagetitle$$if(listing)$$elseif(site-titled)$$elseif(site-title)$ – $site-title$$endif$</title>

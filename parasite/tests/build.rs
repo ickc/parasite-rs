@@ -974,8 +974,8 @@ fn a_profile_metadata_file() {
 
 /// Open Graph's image: the page's `image`, or else its first that is a
 /// file of the site, with its alt text; its description: `description`,
-/// else `abstract`'s text; a deck's the same tags as the page's, in both
-/// themes.
+/// else `abstract`'s text, else none (the site's only on the front page);
+/// a deck's the same tags as the page's, in both themes.
 #[test]
 fn open_graph_image() {
     for theme in ["bootblog4", "para"] {
@@ -1011,7 +1011,10 @@ fn open_graph(theme: &str) {
         fs::write(f.site().join(format!("posts/c/{name}.md")), text).unwrap();
     };
     post("first", "");
-    post("chosen", "image: ../../static/img/b.png\n");
+    post(
+        "chosen",
+        "image: ../../static/img/b.png\ndescription: Its own\ntags: [t]\n",
+    );
     // a first image that is no file of the site (a figure a filter fills)
     let text = "---\ntitle: later\ndate: 2000-01-01\nabstract: |\n  An *abstract*, \"quoted\".\n\n  Two.\nformat: [html, slides, deck]\n---\n\n![Fig](#fig-x)\n\n![B](../../static/img/b.png)\n";
     let text = match theme {
@@ -1024,7 +1027,12 @@ fn open_graph(theme: &str) {
     assert_eq!(site.check().unwrap().faults, vec![], "{theme}");
     let tag = |page: &str, property: &str| {
         let page = f.out(page);
-        let at = (page.find(&format!(r#"<meta property="{property}" content=""#)))
+        let attr = if property.starts_with("og:") {
+            "property"
+        } else {
+            "name"
+        };
+        let at = (page.find(&format!(r#"<meta {attr}="{property}" content=""#)))
             .unwrap_or_else(|| panic!("{theme}: {property}: {page}"));
         page[at..].split('"').nth(3).unwrap().to_string()
     };
@@ -1038,9 +1046,24 @@ fn open_graph(theme: &str) {
         first.contains(r#"<meta property="og:image:alt" content="A &quot;q&quot;" />"#),
         "{first}"
     );
-    assert_eq!(tag("c/first/index.html", "og:description"), "The site");
+    // its description, both tags: its own, its abstract's, else none;
+    // the site's on the front page only (not a term's, the archive's)
+    let name = |page: &str| tag(page, "og:description") + "|" + &tag(page, "description");
     let abstract_ = "An abstract, “quoted”. Two.";
-    assert_eq!(tag("c/later/index.html", "og:description"), abstract_);
+    assert_eq!(name("c/chosen/index.html"), "Its own|Its own");
+    assert_eq!(name("c/later/index.html"), format!("{abstract_}|{abstract_}"));
+    assert_eq!(name("index.html"), "The site|The site");
+    for page in ["c/first/index.html", "tags/t/index.html", "archive/index.html"] {
+        let page = f.out(page);
+        assert!(!page.contains("description\""), "{theme}: {page}");
+    }
+    // nor in the front page's list (a post without one shows none)
+    assert_eq!(f.out("index.html").matches("The site").count(), 2, "{theme}");
+    // the feed: the site's for its channel, an item's own or none
+    let feed = f.out("rss.xml");
+    assert_eq!(feed.matches("<description>").count(), 2, "{feed}");
+    assert!(feed.contains("<description>The site</description>"), "{feed}");
+    assert!(feed.contains("<description>Its own</description>"), "{feed}");
     // the decks: the page's tags
     for deck in decks {
         assert_eq!(tag(deck, "og:image"), "https://example.org/blog/img/b.png");
