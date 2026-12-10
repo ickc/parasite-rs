@@ -86,6 +86,10 @@ pub struct Record {
     pub entries: Vec<String>,
     /// `draft: true`: not built, in no listing.
     pub draft: bool,
+    /// `unlisted: true`: built, at its URL, and shown nowhere else: in no
+    /// listing, feed, sitemap, search or post graph.
+    #[serde(default)]
+    pub unlisted: bool,
     /// Its language, as its front matter (`lang`) or its file's name says.
     pub lang: String,
     /// The language it is a version in, of the source its name drops it
@@ -212,6 +216,7 @@ pub(crate) fn record(path: &str, doc: &Document) -> Record {
         cites: seen.3.into_iter().collect(),
         entries: seen.4,
         draft: flag(&doc.meta, "draft"),
+        unlisted: flag(&doc.meta, "unlisted"),
         lang: field("lang"),
         ..Record::default()
     }
@@ -369,9 +374,12 @@ pub(crate) fn names_page(path: &str) -> bool {
 }
 
 /// The source a link from the source `from` names, and the link's
-/// fragment (`#x` or empty): a relative link to a page ([`names_page`]).
+/// fragment (`#x` or empty): a link to a page ([`names_page`]), from the
+/// source's directory or, starting with `/`, from the site's root.
 pub(crate) fn local_page(from: &str, url: &str) -> Option<(String, String)> {
-    if url.contains(':') || url.starts_with('/') {
+    // a URL (a scheme before any `/`), or another host's
+    let head = url.split(['#', '?']).next().unwrap_or_default();
+    if head.find(':').is_some_and(|i| !head[..i].contains('/')) || url.starts_with("//") {
         return None;
     }
     let (path, fragment) = match url.split_once('#') {
@@ -381,7 +389,11 @@ pub(crate) fn local_page(from: &str, url: &str) -> Option<(String, String)> {
     if !names_page(path) {
         return None;
     }
-    let mut parts: Vec<&str> = from.split('/').collect();
+    // from the source's directory, or from the site's root with `/`
+    let mut parts: Vec<&str> = match path.starts_with('/') {
+        true => vec![],
+        false => from.split('/').collect(),
+    };
     parts.pop();
     for c in path.split('/') {
         match c {
@@ -426,7 +438,12 @@ mod tests {
             local_page("a/b.md", "../index.md"),
             Some(("index.md".into(), "".into()))
         );
+        assert_eq!(
+            local_page("a/b.md", "/c/d.md#sec:x"),
+            Some(("c/d.md".into(), "#sec:x".into()))
+        );
         assert_eq!(local_page("b.md", "../x.md"), None);
+        assert_eq!(local_page("b.md", "//x.org/a.md"), None);
         assert_eq!(local_page("b.md", "https://x.org/a.md"), None);
         assert_eq!(local_page("b.md", "c.html"), None);
         assert_eq!(relative("a/b/", "c/"), "../../c/");

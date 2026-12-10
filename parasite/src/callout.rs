@@ -87,7 +87,8 @@ fn raw(text: String) -> Block {
     }))
 }
 
-fn escape(s: &str) -> String {
+/// `s` in an HTML attribute's quotes.
+pub(crate) fn escape(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('"', "&quot;")
         .replace('<', "&lt;")

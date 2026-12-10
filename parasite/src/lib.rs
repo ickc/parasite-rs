@@ -250,6 +250,10 @@ struct Profile {
     include_after: String,
     email_obfuscation: config::EmailObfuscation,
     show_image: bool,
+    /// A PDF engine's own arguments.
+    engine_opts: Vec<String>,
+    /// Its metadata file's (`metadata-file`), under each page's own.
+    meta: panir::Meta,
 }
 
 pub struct Site {
@@ -426,6 +430,8 @@ impl Site {
                 include_after: p.include_after.clone(),
                 email_obfuscation: p.email_obfuscation,
                 show_image: p.show_image,
+                engine_opts: p.pdf_engine_opts.clone(),
+                meta: Default::default(),
             };
             profiles.insert(name.clone(), profile);
         }
@@ -519,6 +525,17 @@ impl Site {
                     .into_iter()
                     .for_each(|t| t.extend(macros.clone()));
             }
+            inputs.push(text);
+        }
+        // each profile's metadata file, read once (a site input)
+        for (name, p) in &config.profiles {
+            let (Some(file), Some(profile)) = (&p.metadata_file, profiles.get_mut(name)) else {
+                continue;
+            };
+            let real = confined(&root, &root.join(file), trust)?;
+            let text = fs::read(&real).map_err(io(&real))?;
+            let yaml = [&b"---\n"[..], &text, b"\n---\n"].concat();
+            profile.meta = engine.read(&yaml, &Reader::plain(FROM), trust)?.meta;
             inputs.push(text);
         }
         for f in walk(&root, &theme, &[], trust)? {
@@ -987,7 +1004,10 @@ impl Site {
         self.warnings.extend(warnings);
         let sources = &self.index.sources;
         if let Some(g) = &self.config.graph {
-            let primary = |s: &(&String, &Source)| !s.1.record.draft && s.1.record.translation.is_empty();
+            let primary = |s: &(&String, &Source)| {
+                let r = &s.1.record;
+                !r.draft && !r.unlisted && r.translation.is_empty()
+            };
             // the entries of the pages' own bibliographies: one citeproc
             // call for each a page names, each build
             let mut own = BTreeMap::new();
@@ -1361,6 +1381,22 @@ impl Site {
         for b in self.bibliographies(path, doc.meta.get("bibliography"))? {
             includes.push(stat(&b.to_string_lossy()));
         }
+        // and its own style, its profiles' too (`format: {NAME: {csl}}`)
+        let profiles = match doc.meta.get("format") {
+            Some(MetaValue::MetaMap(m)) => m.values().collect(),
+            _ => vec![],
+        };
+        let styles = profiles.into_iter().filter_map(|v| match v {
+            MetaValue::MetaMap(m) => m.get("csl"),
+            _ => None,
+        });
+        for c in styles.chain(doc.meta.get("csl")) {
+            includes.extend(
+                self.bibliographies(path, Some(c))?
+                    .iter()
+                    .map(|c| stat(&c.to_string_lossy())),
+            );
+        }
         // the items of the YAML files its listings name, read with it (as
         // every read), the files as included files
         let mut listings = listing::listings(doc.meta.get("listing"));
@@ -1646,7 +1682,10 @@ impl Site {
         // each page at its first output's URL (`a/b/present.html` for a
         // page in slides alone)
         let mut pages = Vec::new();
-        let primary = |s: &(&String, &Source)| !s.1.record.draft && s.1.record.translation.is_empty();
+        let primary = |s: &(&String, &Source)| {
+            let r = &s.1.record;
+            !r.draft && !r.unlisted && r.translation.is_empty()
+        };
         for (p, s) in self.index.sources.iter().filter(primary) {
             if let Some((name, o)) = self.outputs(&s.record).first() {
                 let url = match o.file == "index.html" {
@@ -1708,6 +1747,10 @@ impl Site {
         version: Option<&str>,
     ) -> Result<Vec<u8>> {
         profile::for_profile(&mut doc, name);
+        // its profile's metadata file, under its own
+        for (k, v) in &self.profiles[name].meta {
+            doc.meta.entry(k.clone()).or_insert_with(|| v.clone());
+        }
         // a PDF's writer is Typst's or LaTeX's: header texts raw in it
         let raw = self.profiles[name].engine.map(|e| match e {
             config::PdfEngine::Typst => "typst",
@@ -1760,7 +1803,8 @@ impl Site {
                 doc.meta.insert("show-image".into(), meta(&image));
             }
         }
-        // Open Graph's image: the first, at its URL in the output
+        // Open Graph's image: its `image` (the one its listings show), or
+        // else the first, at its URL in the output
         let base = self.config.site.url.trim_end_matches('/');
         struct First(Option<(String, String)>);
         impl panir::Visit for First {
@@ -1775,7 +1819,10 @@ impl Site {
         }
         let mut first = First(None);
         if self.config.site.open_graph && !base.is_empty() {
-            panir::Visit::visit_pandoc(&mut first, &doc);
+            match record.image.is_empty() {
+                true => panir::Visit::visit_pandoc(&mut first, &doc),
+                false => first.0 = Some((record.image.clone(), record.title.clone())),
+            }
         }
         if let Some((url, alt)) = first.0 {
             let image = match record.files.get(&url) {
@@ -1786,15 +1833,30 @@ impl Site {
             };
             if let Some(image) = image {
                 doc.meta.insert("og-image".into(), meta(&image));
-                doc.meta.insert("og-image-alt".into(), meta(&alt));
+                // raw: a text's `"` would end the attribute
+                let alt = Inline::RawInline(Box::new(panir::RawInline {
+                    format: "html".into(),
+                    text: callout::escape(&alt).into(),
+                }));
+                doc.meta
+                    .insert("og-image-alt".into(), MetaValue::MetaInlines(vec![alt]));
             }
         }
-        struct Links<'a>(&'a Site, &'a str, &'a Record, &'a str);
+        // a PDF's pictures: named by their place in the output, and copied
+        // there in the engine's scratch directory (`pictures`)
+        let pdf = self.profiles.get(name).is_some_and(|p| p.engine.is_some());
+        struct Links<'a>(
+            &'a Site,
+            &'a str,
+            &'a Record,
+            &'a str,
+            Option<Vec<(PathBuf, String)>>,
+        );
         impl panir::VisitMut for Links<'_> {
             fn visit_inline(&mut self, x: &mut Inline) {
-                let url = match x {
-                    Inline::Link(l) => &mut l.target.url,
-                    Inline::Image(i) => &mut i.target.url,
+                let (url, image) = match x {
+                    Inline::Link(l) => (&mut l.target.url, false),
+                    Inline::Image(i) => (&mut i.target.url, true),
                     _ => return panir::walk_inline(self, x),
                 };
                 let here = self.3;
@@ -1802,6 +1864,12 @@ impl Site {
                     && let Some(t) = self.0.index.sources.get(&target)
                 {
                     *url = format!("{}{fragment}", relative(here, &t.record.url)).into();
+                } else if let (true, Some(pictures)) = (image, &mut self.4)
+                    && let Some((out, src)) = self.2.files.get(url.as_str())
+                    && !src.is_empty()
+                {
+                    pictures.push((self.0.root.join(src), out.clone()));
+                    *url = out.clone().into();
                 } else if let Some(path) = media::local(url)
                     && let Some((out, _)) = self.2.files.get(url.as_str())
                     && media::decode(path) != relative(here, out)
@@ -1812,7 +1880,9 @@ impl Site {
                 panir::walk_inline(self, x);
             }
         }
-        panir::VisitMut::visit_pandoc(&mut Links(self, path, record, &from), &mut doc);
+        let mut links = Links(self, path, record, &from, pdf.then(Vec::new));
+        panir::VisitMut::visit_pandoc(&mut links, &mut doc);
+        let pictures = links.4.unwrap_or_default();
         // its listings, in their divs or after its content (its `listing`
         // is not the template's, which says a derived page is a listing)
         doc.meta.remove("listing");
@@ -1898,11 +1968,16 @@ impl Site {
             .insert("para-input-file".into(), meta(&source.to_string_lossy()));
         let dir = source.parent().map(Path::to_path_buf);
         let bibliography = self.bibliographies(path, doc.meta.get("bibliography"))?;
+        // its own citation style (pandoc's `csl`, from its directory), in
+        // place of the site's
+        let csl = self.bibliographies(path, doc.meta.get("csl"))?.pop();
         let page = Page {
             toc,
             filters,
             dir,
             bibliography,
+            csl,
+            pictures,
         };
         self.render(doc, &from, path, &years, profile, Some(page), lang, convert)
     }
@@ -1939,7 +2014,8 @@ impl Site {
         let dir = path.rsplit_once('/').map_or("", |d| d.0);
         let each = |l: &Listing| {
             let mut items: Vec<(&str, &Record)> = (self.index.sources.iter())
-                .filter(|(p, s)| *p != path && !s.record.draft && s.record.translation.is_empty())
+                .filter(|(p, s)| *p != path && !s.record.draft && !s.record.unlisted)
+                .filter(|(_, s)| s.record.translation.is_empty())
                 .filter(|(p, _)| l.names(dir, p))
                 .map(|(p, s)| (p.as_str(), &s.record))
                 .collect();
@@ -2044,7 +2120,7 @@ impl Site {
             variables.insert("mathjax-config".into(), MATHJAX.into());
         }
         if site.feed {
-            variables.insert("feed".into(), "true".into());
+            variables.insert("feed".into(), site.feed_file.clone());
         }
         if site.open_graph {
             variables.insert("open-graph".into(), "true".into());
@@ -2077,8 +2153,8 @@ impl Site {
         if pdf.is_some() {
             variables.clear();
         }
-        let (toc, page_filters, dir, own) = page.map_or((None, vec![], None, vec![]), |p| {
-            (p.toc, p.filters, p.dir, p.bibliography)
+        let (toc, page_filters, dir, own, own_csl, pictures) = page.map_or_else(Default::default, |p| {
+            (p.toc, p.filters, p.dir, p.bibliography, p.csl, p.pictures)
         });
         // a source's page: citeproc, with its own bibliography or the
         // site's (a derived page cites nothing)
@@ -2095,7 +2171,7 @@ impl Site {
             filters: profile.filters.clone(),
             toc,
             bibliography,
-            csl: dir.as_ref().and(self.citeproc[1].clone()),
+            csl: own_csl.or_else(|| dir.as_ref().and(self.citeproc[1].clone())),
             email_obfuscation: profile.email_obfuscation,
             number_sections: flag(&doc.meta, "number-sections"),
             top_level_division: division,
@@ -2109,7 +2185,10 @@ impl Site {
         };
         let bytes = self.engine.write(&doc, &writer, self.trust)?;
         match pdf {
-            Some(e) => engine::typeset(&bytes, e, &self.cache.join("pdf").join(key(&[url]))),
+            Some(e) => {
+                let scratch = self.cache.join("pdf").join(key(&[url]));
+                engine::typeset(&bytes, e, &profile.engine_opts, &pictures, &scratch)
+            }
             None => Ok(bytes),
         }
     }
@@ -2233,6 +2312,11 @@ struct Page {
     /// Its own `bibliography` (Quarto's, from its directory), in place of
     /// the site's.
     bibliography: Vec<PathBuf>,
+    /// Its own `csl`, from its directory, in place of the site's.
+    csl: Option<PathBuf>,
+    /// A PDF's pictures: the site's file, and where the document names it
+    /// (its place in the output), in the engine's scratch directory.
+    pictures: Vec<(PathBuf, String)>,
 }
 
 /// The `para` theme's transforms of a page, after its filters (as

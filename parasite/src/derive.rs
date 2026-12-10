@@ -29,7 +29,7 @@ pub(crate) fn derive<'a>(
 ) -> Vec<(String, Derived)> {
     let records: Vec<&Record> = records.collect();
     // a page once: not its versions in other languages
-    let listed = |r: &&Record| r.listed && r.translation.is_empty();
+    let listed = |r: &&Record| r.listed && r.translation.is_empty() && !r.unlisted;
     let mut posts: Vec<&Record> = records.iter().copied().filter(listed).collect();
     let undated = posts.len();
     posts.retain(|r| year(&r.date).is_some());
@@ -85,7 +85,7 @@ pub(crate) fn derive<'a>(
     };
     if site.feed && !posts.is_empty() {
         out.push((
-            "rss.xml".into(),
+            site.feed_file.clone(),
             Derived::Bytes(feed(&posts[..k.min(posts.len())], site, years, &base)),
         ));
     }
@@ -426,7 +426,7 @@ pub(crate) fn redirect(url: &str, lang: &str) -> Vec<u8> {
 /// is in it.
 fn sitemap(records: &[&Record], base: &str) -> Vec<(String, Derived)> {
     let mut pieces: BTreeMap<&str, Vec<String>> = BTreeMap::new();
-    for r in records {
+    for r in records.iter().filter(|r| !r.unlisted) {
         let file = crate::record::out_file(&r.url, "index.html");
         let converted = r.converted.iter().map(|l| crate::lang::versioned(&file, l));
         pieces

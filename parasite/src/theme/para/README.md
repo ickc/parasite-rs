@@ -39,7 +39,9 @@ decks, in light and dark. No framework. Embedded in the binary.
   with a deck): the page's type and colours, light, after reveal.js's
   `simple`, and Quarto's `.smaller`. Quarto's `slide-number: true` is
   reveal.js's `c/t`; its `min-scale` and `max-scale` are reveal.js's
-  `minScale` and `maxScale`.
+  `minScale` and `maxScale`. Its maths is reveal.js's MathJax 4 plugin in
+  place of the template's MathJax 2 one, with the site's `[mathjax]`
+  settings (`assets/js/mathjax-config.js`) and pandoc's delimiters only.
 - `item.html`: the partial for an entry of the bar or the sidebar's file: a
   fetched menu (`src`, the bar's only), a link,
   a header, a separator (`---`), a section (a link, or a fold,

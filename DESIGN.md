@@ -223,8 +223,10 @@ sitemap, the newest 5 shown, the post graph and search):
   more per listing page (`listings_and_sidebars`).
 
 A second build with nothing changed runs nothing
-(`nothing_changed_runs_nothing`). A draft keeps its read and record and
-makes no node.
+(`nothing_changed_runs_nothing`). A draft (`draft: true`) keeps its read
+and record and makes no node. An unlisted page (`unlisted: true`) is built
+at its URL and shown nowhere else: in no listing, feed, sitemap, search or
+post graph (`a_blog`).
 
 ### Honest exceptions
 
@@ -284,12 +286,17 @@ for the trait; nothing is built for them yet.
   `template` (a file of the theme; `page.html`), `file` (its name in the
   page's directory; `index.html`), `label` (what links to it say), `css`
   (URLs, after the theme's), `filters`, `include-after` (raw HTML at the end
-  of the body), `email-obfuscation` (pandoc's), `show-image`, and for a PDF
-  `engine`. `html` exists unless the site sets it, and makes the derived
-  pages.
+  of the body), `email-obfuscation` (pandoc's), `show-image`,
+  `metadata-file` (pandoc's `--metadata-file` for that profile's outputs
+  alone, under each page's own; a site input: `a_profile_metadata_file`),
+  and for a PDF `engine` and `pdf-engine-opts` (pandoc's
+  `--pdf-engine-opt`, after the engine's own). `html` exists unless the
+  site sets it, and makes the derived pages.
 - A page names its profiles in its front matter (`format: [html, slides]`,
   or a map whose keys are the names; `format: {NAME: {...}}` sets metadata
-  for that profile), else takes its collection's `profiles` (`["html"]`).
+  for that profile, and `format` itself is gone from that output's metadata,
+  so another profile's raw header is no citation to citeproc), else takes
+  its collection's `profiles` (`["html"]`).
   Each output links to the page's others (`output-links`).
 - **URLs.** The page's directory and the profile's file (`x/index.html`).
   `file = "{stem}.html"` makes the page the file `a/b.html` instead of the
@@ -317,7 +324,9 @@ for the trait; nothing is built for them yet.
 - **Site settings** in `[site]`: `title`, `url`, `description`, `lang`,
   `output`, `theme`, `header-includes`, `footer`, `announcement` (raw HTML
   above the bar on every page of the `para` theme, a site input), `newest`,
-  `grid`, `feed`, `sitemap`, `copyright` (`{years}`), `logo`, `nojekyll`,
+  `grid`, `feed` (and `feed-file`, `rss.xml` unless named: where a moved
+  site's readers subscribe, as a feed reader follows no page's redirect;
+  `feed_file`), `sitemap`, `copyright` (`{years}`), `logo`, `nojekyll`,
   `open-graph`, `toc`, `date-format`, `repo` (links to view, edit and
   report an issue on each page's source), `page-navigation`.
 - A page's `toc` (and `toc-depth`), `number-sections`,
@@ -381,7 +390,8 @@ built-in themes turn pandoc's own document style off (`document-css`).
   them a `<details>`. A code block of class `mermaid` is a `<pre
   class="mermaid">` for mermaid's script, which the site loads. A block that
   scrolls sideways (code, a table) is focusable. With `[site] open-graph`,
-  Open Graph's `og:title`, `og:description`, `og:site_name` and `og:image`.
+  Open Graph's `og:title`, `og:description`, `og:site_name` and `og:image`
+  (the page's `image`, else its first; `open_graph_image`).
 
 ### The navigation
 
@@ -457,7 +467,9 @@ built-in themes turn pandoc's own document style off (`document-css`).
   light, and a `.smaller` class). reveal.js is a pinned copy (6.0.2, the
   version pandoc's template is written for; `theme/revealjs/README.md`),
   embedded in the binary and written only into a site with a deck: nothing
-  is fetched at the build, and a deck needs no network but for the fonts.
+  is fetched at the build, and a deck needs no network but for the fonts
+  and MathJax (reveal.js's MathJax 4 plugin, with the site's `[mathjax]`
+  settings and pandoc's delimiters only).
   A page's options for the profile are pandoc's variables; `slide-level`
   is pandoc's option. One more deck beside its article costs its read and
   its two outputs (`a_deck_beside_its_article`); reveal.js's files are
@@ -469,8 +481,10 @@ A profile whose writer is `pdf` has a typed `engine` (`lualatex`, the
 default; `xelatex`, `pdflatex`, `typst`); a page's `pdf-engine` picks
 another. pandoc writes LaTeX or Typst with its own template and none of
 the theme's variables; the engine runs as a steered program (a trusted
-site, `subprocess`), in a fresh scratch directory holding that file alone,
-LaTeX again while its log says "Rerun" (three runs at most). The PDF's
+site, `subprocess`), in a fresh scratch directory holding that file and
+the pictures it names that are the site's files (each where the document
+names it, its place in the output), LaTeX again while its log says "Rerun"
+(three runs at most). The PDF's
 bytes go through the write node like any output; a failure is the page's
 error with the log's last lines. pandoc's LaTeX reaches the engine as
 pandoc writes it (under LuaTeX in a language its template loads
@@ -544,7 +558,9 @@ warning, and the rest is built.
 - **citeproc** runs at the render, after the profile's filters, when
   `[read] bibliography` (with `csl`) is set, or a page names its own
   `bibliography` (from its directory, in place of the site's; its files are
-  the page's inputs). So a filter that must see one profile's content alone
+  the page's inputs). A page's `csl` (from its directory, its profiles' too)
+  is its style in place of the site's, an input as its bibliography is
+  (`a_template_listing_and_a_page_bibliography`). So a filter that must see one profile's content alone
   (pandoc-crossref) is a profile's filter and still runs before citeproc.
 - **Filters a page names.** `[filters]` maps the names pages give in their
   front matter's `filters:` to filters, gated as every filter; a page's run
@@ -610,14 +626,16 @@ a copy node keyed as a static file, so a file named by many pages is
 copied once. Untrusted, a file is read inside the site only. A PDF image
 is also shown as SVG, by pdf2svg (a tool); without `subprocess` the page
 shows the PDF, one warning counting the pages. A link to a source
-(`.md`, `.qmd`, `.ipynb`) is a link to its page.
+(`.md`, `.qmd`, `.ipynb`), from the source's directory or, starting with
+`/`, from the site's root, is a link to its page, its fragment kept (`#sec:x`).
 
 ### Notebooks
 
 Read by pandoc's ipynb reader as stored: nothing in them runs.
 `[read.ipynb]` has `from` (the reader with extensions), `output`
 (`--ipynb-output`), `keep-inputs` and `display`. Built in, after the read's
-filters: jupytext's front matter (a first raw cell) becomes the metadata; a
+filters: jupytext's front matter (a first raw cell) is the metadata, over
+the reader's (`metadata-file`'s keys reach a notebook); a
 code cell's result without an image is read from its Markdown, HTML or
 LaTeX form (with `display`, a displayed output too); Python code is dropped
 unless `keep-inputs`; code cells lose their classes `cell` and `code`. The
@@ -815,9 +833,9 @@ What is not built yet, one line each, with why it waits.
 - The files a copied HTML, SVG or CSS file names in turn: no site's media names a local one.
 - A file copied beside its page by its hash and changed alone keeps its old name until the page is read again: the read hashed it.
 - A link to a draft is left pointing where the page would be; links to sources with percent-encoded names are left as written.
+- A PDF's files other than pictures (an included file the engine reads): the scratch directory holds the document and its pictures alone.
 - A feed of full posts: the feed is derived from records, as every derived output is; the full text would make it depend on documents.
 - Category pages for parent categories, a tag cloud's sizes: no decision yet.
-- A PDF's pictures and other files: the scratch directory holds the LaTeX or Typst alone; copy what the document names when a site needs it.
 - Folder metadata merges top-level keys only (a page's `format` replaces the folder's whole).
 - ANSI background colours, 256 and RGB colours, italics and underline: left out until an output uses them.
 - An include inside an included file, and the include step's image form: not dependencies of the page.
@@ -830,7 +848,7 @@ What is not built yet, one line each, with why it waits.
 - A written translation is made in its first profile only; the `para` theme shows no links between a page's versions.
 - OpenCC's dictionaries are `ferrous-opencc`'s, a little older than the C library's (3 characters in 141,000 differ on one site's text).
 - The `para` theme: a listing's grid and its images, its sort and filter controls, `max-items`, a category box; `auto` by glob; collapse levels; breadcrumbs; a margin column (shown inline); callouts' `icon`; the bar's right side; a page's own date format.
-- reveal.js beyond pandoc's writer: Quarto's menu, chalkboard, footer and logo; a deck's own theme (a profile's `css` instead); MathJax in a deck is pandoc's plugin (MathJax 2).
+- reveal.js beyond pandoc's writer: Quarto's menu, chalkboard, footer and logo; a deck's own theme (a profile's `css` instead).
 - `include-in-header` as a file: the text form suffices so far.
 - A page's bibliography heading: pandoc's list has none (a pandoc default kept).
 - paragraphic's local graph card fails axe (`nested-interactive`, `target-size`, contrast in the dark): paragraphic's markup, to be fixed there.
