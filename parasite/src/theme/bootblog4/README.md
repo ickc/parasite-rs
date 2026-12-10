@@ -23,3 +23,6 @@ it. Embedded in the binary.
   - `nikola_rst.css`, `code.css`, `theme.css`, `bootblog.css`: Nikola's (MIT);
   - `custom.css`: the Python generator's additions, and para.site's for
     contrast and focus (the accessibility test) and a gallery's grid.
+
+The notices of the style sheets' projects (Bootstrap and Bootswatch, Nikola,
+docutils) are in `LICENSE`, and in the release's `THIRD-PARTY-NOTICES.txt`.

@@ -42,3 +42,11 @@ cargo clippy --workspace --all-targets --no-default-features -- -D warnings
 cargo test --workspace
 # and its tests (no search, no OpenCC, no programs)
 cargo test --workspace --no-default-features
+# the licences of the crates the release links are all accepted (about.toml);
+# the notices themselves are made by scripts/notices (CI, "package")
+if command -v cargo-about > /dev/null; then
+    cargo about generate --locked --offline --fail -m para/Cargo.toml --format json -o /dev/null
+else
+    echo "ci-local: cargo-about not installed: about.toml's licences not checked" \
+        "(cargo install --locked cargo-about@0.8.4)" >&2
+fi
