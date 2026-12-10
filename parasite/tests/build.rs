@@ -636,6 +636,11 @@ fn a_blog() {
     fs::write(f.site().join("static/img/x.png"), "PNG2").unwrap();
     assert_eq!(f.open(Trust::Untrusted).unwrap().build().unwrap(), stats(0, 0, 1));
     assert_eq!(f.out("img/x.png"), "PNG2");
+    // the site's own robots.txt is written in place of ours
+    let robots = "User-Agent: *\nDisallow: /x/\n";
+    fs::write(f.site().join("static/robots.txt"), robots).unwrap();
+    assert_eq!(f.open(Trust::Untrusted).unwrap().build().unwrap(), stats(0, 0, 1));
+    assert_eq!(f.out("robots.txt"), robots);
     // a tag that would leave the output: left out, with a warning
     fs::write(
         f.site().join("posts/c/p0.md"),

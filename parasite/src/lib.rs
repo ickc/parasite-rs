@@ -123,6 +123,8 @@ const VIEWER: [(&str, &str); 3] = [
 ];
 /// Where the site's MathJax config is written.
 const MATHJAX: &str = "assets/js/mathjax-config.js";
+/// Where the sitemap is named for crawlers, unless the site has its own.
+const ROBOTS: &str = "robots.txt";
 /// The cache's layout and what a read keeps: a new one reads everything
 /// again.
 const CACHE: &str = "m3e";
@@ -989,6 +991,11 @@ impl Site {
                 Ok(files) => jobs.extend(files),
                 Err(e) => errors.push(format!("{dir}: {e}")),
             }
+        }
+        // the site's own robots.txt, if it has one, in place of ours (the
+        // Python build's rule: kcic.github.io's `Disallow` lines)
+        if jobs.iter().any(|j| j.0 == ROBOTS && matches!(j.2, Job::Copy(_))) {
+            jobs.retain(|j| !(j.0 == ROBOTS && matches!(j.2, Job::Derived(..))));
         }
         // a file named by two pages, or also in a directory copied whole,
         // is copied once
