@@ -82,8 +82,8 @@ curl -fsSL https://raw.githubusercontent.com/ickc/parasite-rs/TAG/scripts/instal
     echo "$RUNNER_TEMP/para/bin" >> "$GITHUB_PATH"
 ```
 
-**In a site's `pixi.toml`** (the tree under the site's `.pixi/`, which pixi
-keeps out of git; `pixi run install-para` once, and again to update):
+**In a site's `pixi.toml`** (the tree under `.pixi/`, git-ignored with the
+rest of it; `pixi run install-para` once, and again to update):
 
 ```toml
 [tasks]
