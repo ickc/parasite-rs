@@ -7,7 +7,7 @@ version = "0.1.0"
 edition = "2024"
 # libpandoc-rs's (wasmtime's minimum)
 rust-version = "1.97"
-license = "BSD-3-Clause"
+license = "GPL-2.0-or-later"
 repository = "https://github.com/ickc/parasite-rs"
 authors = ["Kolen Cheung <christian.kolen@gmail.com>"]
 

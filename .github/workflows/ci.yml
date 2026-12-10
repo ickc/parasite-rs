@@ -136,7 +136,7 @@ jobs:
           EOF
           chmod 755 "$pkg/bin/para"
           doc="$pkg/share/doc/para"
-          cp LICENSE README.md "$doc/"
+          cp LICENSE.md README.md "$doc/"
           # the Rust crates linked in and the web assets compiled in
           scripts/notices "$doc/THIRD-PARTY-NOTICES.txt"
           cp "$lp/prefix/COPYING.md" "$doc/libpandoc-COPYING.md"

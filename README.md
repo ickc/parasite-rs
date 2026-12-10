@@ -65,7 +65,7 @@ stops it at once.
 The tarball holds `bin/para` (a launcher), `libexec/para` (the binary,
 default features), libpandoc's shared library in `lib/`,
 `share/libpandoc/libpandoc.wasm` (for untrusted sites), and
-`share/doc/para/` (`LICENSE`, `THIRD-PARTY-NOTICES.txt`: the Rust crates
+`share/doc/para/` (`LICENSE.md`, `THIRD-PARTY-NOTICES.txt`: the Rust crates
 linked in and the web assets compiled in, each with its licence text;
 libpandoc's `libpandoc-COPYING.md` and notices, with the pointer to its
 source; and `BUILDINFO`: the
@@ -190,7 +190,9 @@ A11Y_ALL=1 A11Y_SHOTS=1 scripts/a11y/run  # every element; screenshots in target
 
 ## Licence
 
-The source is BSD-3-Clause (`LICENSE`), except two copies of other projects
+Copyright (C) 2026 Kolen Cheung. The source is under the GNU General Public
+License, version 2 or (at your option) any later version (`LICENSE.md`), the
+licence of pandoc and of libpandoc, except three copies of other projects
 kept as data and written into the sites that use them:
 
 - paragraphic's viewer (`parasite/src/theme/paragraphic/`, written into a
@@ -203,8 +205,10 @@ kept as data and written into the sites that use them:
 
 The built-in themes' templates derive from pandoc's (BSD-3-Clause), and
 bootblog4's style sheets from Bootstrap, Nikola (MIT) and docutils
-(BSD-2-Clause): see each theme's README. A binary linked with libpandoc
-(GPL-2.0-or-later, as pandoc is) is distributed under the GPL.
+(BSD-2-Clause): see each theme's README. A released binary also links
+crates under the Apache License 2.0, which combines with version 3 of the
+GPL and not with version 2: the binary as a whole is distributed under
+version 3 or later.
 
 The release's `share/doc/para/THIRD-PARTY-NOTICES.txt` lists the crates the
 binary links and the assets above, each with its licence: it is made by
