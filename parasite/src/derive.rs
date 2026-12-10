@@ -18,6 +18,12 @@ pub(crate) enum Derived {
     Bytes(Vec<u8>),
 }
 
+/// Whether a page is a post the listings and the feed show (dated): listed,
+/// shown, and the page itself, not its version in another language.
+pub(crate) fn post(r: &Record) -> bool {
+    r.listed && r.translation.is_empty() && !r.unlisted
+}
+
 /// The derived outputs of a site, by URL, from its records; and the
 /// warnings (a post without a date is in no listing). `years` is the
 /// site's (the feed's copyright).
@@ -29,8 +35,7 @@ pub(crate) fn derive<'a>(
 ) -> Vec<(String, Derived)> {
     let records: Vec<&Record> = records.collect();
     // a page once: not its versions in other languages
-    let listed = |r: &&Record| r.listed && r.translation.is_empty() && !r.unlisted;
-    let mut posts: Vec<&Record> = records.iter().copied().filter(listed).collect();
+    let mut posts: Vec<&Record> = records.iter().copied().filter(|r| post(r)).collect();
     let undated = posts.len();
     posts.retain(|r| year(&r.date).is_some());
     if posts.len() < undated {
