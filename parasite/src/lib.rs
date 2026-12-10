@@ -40,7 +40,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use panir::{Inline, MetaValue};
+use panir::{Block, Inline, MetaValue};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -280,6 +280,9 @@ pub struct Site {
     profiles: BTreeMap<String, Profile>,
     /// The filters pages may name (`filters`), those this build runs.
     named: BTreeMap<String, Filter>,
+    /// The pandoc templates that show listings, by the `template` they
+    /// name (`[listing-templates]`), those this build reads.
+    listing_templates: BTreeMap<String, PathBuf>,
     /// What opening left out, and why: the first warnings of each build.
     left_out: Vec<String>,
     /// Directories in the site that hold no sources (the output, the theme).
@@ -520,6 +523,21 @@ impl Site {
             inputs.push(f.into_bytes());
             inputs.push(fs::read(&path).map_err(io(&path))?);
         }
+        // the listings' templates, the site's code: read inside the site
+        // when untrusted (pandoc then reads them, and the partials they
+        // name, in its sandbox, as the site's theme); site inputs, as the
+        // theme's files are
+        let mut listing_templates = BTreeMap::new();
+        for (name, t) in &config.listing_templates {
+            match confined(&root, &root.join(t), trust) {
+                Ok(real) => {
+                    inputs.push(name.clone().into_bytes());
+                    inputs.push(fs::read(&real).map_err(io(&real))?);
+                    listing_templates.insert(name.clone(), real);
+                }
+                Err(e) => left_out.push(format!("listing-templates.\"{name}\": {e}: left out")),
+            }
+        }
         let inputs = key(&inputs);
 
         let index = fs::read(cache.join("index.json"))
@@ -540,6 +558,7 @@ impl Site {
             references: BTreeMap::new(),
             profiles,
             named,
+            listing_templates,
             left_out,
             builtin,
             config,
@@ -554,16 +573,18 @@ impl Site {
             index,
             warnings: Vec::new(),
         };
-        if site.config.graph.is_some() && site.citeproc[0].is_some() {
-            site.references = site.references()?;
+        if site.config.graph.is_some()
+            && let Some(b) = site.citeproc[0].clone()
+        {
+            site.references = site.references(vec![b])?;
         }
         (site.nav, site.navs) = site.resolve_nav();
         Ok(site)
     }
 
-    /// Every entry of the bibliography, by key, with the URLs it names:
-    /// citeproc's own list, all cited (`nocite: '@*'`), in one call.
-    fn references(&self) -> Result<BTreeMap<String, Vec<String>>> {
+    /// Every entry of the bibliography `files`, by key, with the URLs it
+    /// names: citeproc's own list, all cited (`nocite: '@*'`), in one call.
+    fn references(&self, files: Vec<PathBuf>) -> Result<BTreeMap<String, Vec<String>>> {
         let doc = (self.engine).read(b"---\nnocite: '@*'\n---\n", &Reader::plain(FROM), self.trust)?;
         let writer = Writer {
             format: "json".into(),
@@ -572,7 +593,7 @@ impl Site {
             page_filters: vec![],
             filters: vec![],
             toc: None,
-            bibliography: self.citeproc[0].clone(),
+            bibliography: files,
             csl: self.citeproc[1].clone(),
             email_obfuscation: Default::default(),
             number_sections: false,
@@ -927,6 +948,19 @@ impl Site {
             };
             self.warnings.push(format!("{n} pages {what} `{f}`: {why}"));
         }
+        // listings naming a template the site does not give
+        let mut lists: BTreeMap<String, usize> = BTreeMap::new();
+        for s in self.index.sources.values() {
+            let named = s.record.listings.iter().map(|l| &l.template);
+            for t in named.filter(|t| !t.is_empty() && !self.listing_templates.contains_key(*t)) {
+                *lists.entry(t.clone()).or_default() += 1;
+            }
+        }
+        for (t, n) in lists {
+            let why = "which this build has not: shown as lists";
+            self.warnings
+                .push(format!("{n} listings name the template `{t}`, {why}"));
+        }
 
         // render, copy and write nodes: each page and the files it names,
         // the derived ones, the static files
@@ -937,17 +971,50 @@ impl Site {
         self.warnings.extend(warnings);
         let sources = &self.index.sources;
         if let Some(g) = &self.config.graph {
-            let mut pages = Vec::new();
             let primary = |s: &(&String, &Source)| !s.1.record.draft && s.1.record.translation.is_empty();
+            // the entries of the pages' own bibliographies: one citeproc
+            // call for each a page names, each build
+            let mut own = BTreeMap::new();
+            for (path, s) in sources.iter().filter(primary) {
+                let field = s.record.meta.get("bibliography");
+                let Ok(files) = self.bibliographies(path, field) else {
+                    continue;
+                };
+                if !files.is_empty() && !own.contains_key(&files) {
+                    match self.references(files.clone()) {
+                        Ok(r) => drop(own.insert(files, r)),
+                        Err(e) => errors.push(format!("{path}: bibliography: {e}")),
+                    }
+                }
+            }
+            let mut pages = Vec::new();
             for (path, s) in sources.iter().filter(primary) {
                 let outputs = self.outputs(&s.record);
                 let outs: Vec<_> = outputs.iter().map(|o| s.record.output(o.0, &o.1.file)).collect();
+                let field = s.record.meta.get("bibliography");
+                let files = self.bibliographies(path, field).unwrap_or_default();
+                let references = own.get(&files).unwrap_or(&self.references);
+                // what its listings link to: the pages they show (by their
+                // sources) and their YAML items' `path`s
+                let pages_listed = self.listed_sources(path, &s.record).into_iter().flatten();
+                let mut listed: Vec<String> = pages_listed.map(|i| i.0.to_string()).collect();
+                let items = s.record.listings.iter().flat_map(|l| &l.items);
+                listed.extend(items.filter_map(|i| match i {
+                    MetaValue::MetaMap(m) => m.get("path").map(panir::stringify),
+                    _ => None,
+                }));
                 if !outs.is_empty() {
                     let record = &s.record;
-                    pages.push(graph::Page { path, record, outs });
+                    pages.push(graph::Page {
+                        path,
+                        record,
+                        outs,
+                        references,
+                        listed,
+                    });
                 }
             }
-            let json = graph::graph(&pages, g, &self.config.site.url, &self.references);
+            let json = graph::graph(&pages, g, &self.config.site.url);
             derived.push(("graph.json".into(), Derived::Bytes(json)));
             for (name, text) in VIEWER {
                 derived.push((name.into(), Derived::Bytes(text.into())));
@@ -1233,6 +1300,27 @@ impl Site {
         // its folders' metadata, there or not (one made later is a change)
         let folders = self.folders(path);
         includes.extend(folders.iter().map(|f| stat(&f.to_string_lossy())));
+        // its own bibliography (citeproc's, at the render), as an
+        // included file
+        for b in self.bibliographies(path, doc.meta.get("bibliography"))? {
+            includes.push(stat(&b.to_string_lossy()));
+        }
+        // the items of the YAML files its listings name, read with it (as
+        // every read), the files as included files
+        let mut listings = listing::listings(doc.meta.get("listing"));
+        for l in &mut listings {
+            let files: Vec<String> = l.yaml().map(String::from).collect();
+            for f in files {
+                let at = match f.strip_prefix('/') {
+                    Some(f) => self.root.join(f),
+                    None => self.root.join(path).with_file_name(&f),
+                };
+                let real = confined(&self.root, &at, self.trust)?;
+                let text = fs::read_to_string(&real).map_err(io(&real))?;
+                includes.push(stat(&real.to_string_lossy()));
+                l.items.extend(self.yaml_items(&text)?);
+            }
+        }
         let read = read_key(&format, &includes);
         // the files it puts beside its page: kept with its document
         let dir = self.own_dir(&read);
@@ -1307,6 +1395,7 @@ impl Site {
         // (where the page is: its URL is set again each build, from the
         // records; a file named from there is found from where it is now)
         let mut record = record(path, &doc);
+        record.listings = listings;
         let stems = |p: &str| self.stem_html(p);
         place(&mut record, path, self.collection(path), stems);
         let page = page_dir(&record.url).to_string();
@@ -1324,6 +1413,89 @@ impl Site {
             },
             Some(doc),
         ))
+    }
+
+    /// The items of a listing's YAML file (Quarto's: a list of maps, or a
+    /// map), read by pandoc as front matter is.
+    fn yaml_items(&self, text: &str) -> Result<Vec<MetaValue>> {
+        let lines: Vec<String> = text.lines().map(|l| format!("  {l}")).collect();
+        let text = format!("---\nitems:\n{}\n---\n", lines.join("\n"));
+        let doc = (self.engine).read(text.as_bytes(), &Reader::plain(FROM), self.trust)?;
+        Ok(match doc.meta.get("items") {
+            Some(MetaValue::MetaList(l)) => l
+                .iter()
+                .filter(|i| matches!(i, MetaValue::MetaMap(_)))
+                .cloned()
+                .collect(),
+            Some(m @ MetaValue::MetaMap(_)) => vec![m.clone()],
+            _ => vec![],
+        })
+    }
+
+    /// A listing shown by its template (HTML), given its `items`: its
+    /// pages' front matter (as text, `path` their URL from `from`, the
+    /// title and description a list shows when they have none) and its
+    /// YAML files' items, in its order. Raw HTML in its div.
+    fn template_listing(&self, l: &Listing, template: &Path, from: &str, pages: &[&Record]) -> Result<Block> {
+        let page = |r: &&Record| {
+            let mut m = r.meta.clone();
+            m.insert("path".into(), meta(&relative(from, &r.url)));
+            for f in ["title", "description"] {
+                if !m.contains_key(f) {
+                    m.insert(f.into(), meta(&listing::value(r, f)));
+                }
+            }
+            MetaValue::MetaMap(m.into_iter().map(|(k, v)| (k.into(), v)).collect())
+        };
+        let mut items: Vec<MetaValue> = pages.iter().map(page).chain(l.items.iter().cloned()).collect();
+        l.sort_items(&mut items);
+        let mut doc = Document::default();
+        doc.meta.insert("items".into(), MetaValue::MetaList(items));
+        let writer = Writer {
+            format: "html5".into(),
+            template: Some(template.into()),
+            variables: BTreeMap::from([("pagetitle".into(), "listing".into())]),
+            page_filters: vec![],
+            filters: vec![],
+            toc: None,
+            bibliography: vec![],
+            csl: None,
+            email_obfuscation: Default::default(),
+            number_sections: false,
+            top_level_division: None,
+            slide_level: None,
+            dir: None,
+            post: None,
+        };
+        let html = self.engine.write(&doc, &writer, self.trust)?;
+        let html = String::from_utf8(html).map_err(|e| Error(e.to_string()))?;
+        Ok(Block::Div(Box::new(panir::Div {
+            attr: panir::Attr {
+                identifier: l.id.as_str().into(),
+                classes: vec!["listing".into()],
+                ..Default::default()
+            },
+            content: vec![Block::RawBlock(Box::new(panir::RawBlock {
+                format: "html".into(),
+                text: html.into(),
+            }))],
+        })))
+    }
+
+    /// The source `path`'s own `bibliography` (Quarto's: a file or a list,
+    /// from its directory), read inside the site when untrusted.
+    fn bibliographies(&self, path: &str, field: Option<&MetaValue>) -> Result<Vec<PathBuf>> {
+        let names = match field {
+            Some(MetaValue::MetaList(l)) => l.iter().map(panir::stringify).collect(),
+            Some(v) => vec![panir::stringify(v)],
+            None => vec![],
+        };
+        let source = self.root.join(path);
+        let dir = source.parent().unwrap_or(&self.root);
+        names
+            .iter()
+            .map(|n| confined(&self.root, &dir.join(n), self.trust))
+            .collect()
     }
 
     /// The metadata files of the folders holding the source `path`, from
@@ -1559,7 +1731,10 @@ impl Site {
         // is not the template's, which says a derived page is a listing)
         doc.meta.remove("listing");
         for (l, items) in record.listings.iter().zip(self.listed(path, record)) {
-            let block = l.block(&from, &items, self.config.site.date_format.as_deref());
+            let block = match self.listing_templates.get(&l.template) {
+                Some(t) if !l.template.is_empty() => self.template_listing(l, t, &from, &items)?,
+                _ => l.block(&from, &items, self.config.site.date_format.as_deref()),
+            };
             listing::place(&mut doc.blocks, &l.id, block);
         }
         // a post's tags, linking to their pages
@@ -1636,7 +1811,13 @@ impl Site {
         doc.meta
             .insert("para-input-file".into(), meta(&source.to_string_lossy()));
         let dir = source.parent().map(Path::to_path_buf);
-        let page = Page { toc, filters, dir };
+        let bibliography = self.bibliographies(path, doc.meta.get("bibliography"))?;
+        let page = Page {
+            toc,
+            filters,
+            dir,
+            bibliography,
+        };
         self.render(doc, &from, path, &years, profile, Some(page), lang, convert)
     }
 
@@ -1661,6 +1842,14 @@ impl Site {
     /// drafts and written versions. From the records (no read): O(N) a
     /// listing, in memory.
     fn listed(&self, path: &str, record: &Record) -> Vec<Vec<&Record>> {
+        let listed = self.listed_sources(path, record).into_iter();
+        listed
+            .map(|items| items.into_iter().map(|i| i.1).collect())
+            .collect()
+    }
+
+    /// [`Site::listed`], each page with its source.
+    fn listed_sources(&self, path: &str, record: &Record) -> Vec<Vec<(&str, &Record)>> {
         let dir = path.rsplit_once('/').map_or("", |d| d.0);
         let each = |l: &Listing| {
             let mut items: Vec<(&str, &Record)> = (self.index.sources.iter())
@@ -1669,7 +1858,7 @@ impl Site {
                 .map(|(p, s)| (p.as_str(), &s.record))
                 .collect();
             l.sort(dir, &mut items);
-            items.into_iter().map(|i| i.1).collect()
+            items
         };
         record.listings.iter().map(each).collect()
     }
@@ -1802,7 +1991,15 @@ impl Site {
         if pdf.is_some() {
             variables.clear();
         }
-        let (toc, page_filters, dir) = page.map_or((None, vec![], None), |p| (p.toc, p.filters, p.dir));
+        let (toc, page_filters, dir, own) = page.map_or((None, vec![], None, vec![]), |p| {
+            (p.toc, p.filters, p.dir, p.bibliography)
+        });
+        // a source's page: citeproc, with its own bibliography or the
+        // site's (a derived page cites nothing)
+        let bibliography = match own.is_empty() {
+            true => dir.as_ref().and(self.citeproc[0].clone()).into_iter().collect(),
+            false => own,
+        };
         let division = doc.meta.get("top-level-division").map(panir::stringify);
         let writer = Writer {
             format,
@@ -1811,8 +2008,7 @@ impl Site {
             page_filters,
             filters: profile.filters.clone(),
             toc,
-            // a source's page: citeproc (a derived page cites nothing)
-            bibliography: dir.as_ref().and(self.citeproc[0].clone()),
+            bibliography,
             csl: dir.as_ref().and(self.citeproc[1].clone()),
             email_obfuscation: profile.email_obfuscation,
             number_sections: flag(&doc.meta, "number-sections"),
@@ -1948,6 +2144,9 @@ struct Page {
     toc: Option<u8>,
     filters: Vec<Filter>,
     dir: Option<PathBuf>,
+    /// Its own `bibliography` (Quarto's, from its directory), in place of
+    /// the site's.
+    bibliography: Vec<PathBuf>,
 }
 
 /// The `para` theme's transforms of a page, after its filters (as

@@ -14,6 +14,12 @@ listing:
     type: table
     fields: [date, title, description]
   - contents: "posts/*.md"
+  - id: a-map
+    template: _map.ejs.md
+    contents: ["posts/*.md", "parts/web.yml"]
+    sort: [kind, title]
+bibliography: parts/refs.yaml
+nocite: "@k"
 ---
 
 A paragraph with `inline code`, [a link](more/other.md), [a link with
@@ -103,6 +109,18 @@ The posts as a table here, and as a list after the content:
 
 ::: {#a-table}
 :::
+
+A listing by the site's template (site-15's map), its posts and an
+item of a YAML file:
+
+::: {#a-map}
+:::
+
+## An equation with `code`
+
+$$ e^{i\pi} + 1 = 0 $$ {#eq-euler}
+
+@eq-euler and ([-@eq-euler]), as Quarto's references.
 
 ## Included
 

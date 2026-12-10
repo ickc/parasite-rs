@@ -188,7 +188,9 @@ a, a:hover { color: #117a65; }
 code { color: #c2185b; }
 .navbar-light .navbar-nav .nav-link { color: #595959; }
 .byline, .metadata, caption, #footer { color: #666666 !important; }
-#footer a, #content :is(p, li, td, th, dd, h2, h3, h4, h5, h6) a:not(.tag) { text-decoration: underline; }
+#footer a, #content :is(p, li, td, th, dd, h2, h3, h4, h5, h6, .csl-entry) a:not(.tag) { text-decoration: underline; }
+/* a fold's summary is a target: room before the next one (WCAG's 24px) */
+#content details { margin-bottom: 0.5rem; }
 code span.kw, code span.cf, code span.im { color: #7a2899; }
 code span.dt, code span.dv, code span.bn, code span.fl, code span.cn, code span.pp,
 code span.sc, code span.ss, code span.bu, code span.ex { color: #8a4b00; }

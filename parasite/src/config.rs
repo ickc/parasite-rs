@@ -63,6 +63,12 @@ pub struct Config {
     /// the order it names them (DESIGN, "Filters").
     #[serde(default)]
     pub filters: BTreeMap<String, Filter>,
+    /// The pandoc templates (HTML) that show a listing naming a `template`
+    /// (Quarto's EJS file, as its page writes it), from the site's root
+    /// (outside it, trusted only): given the listing's `items`, each a map
+    /// of a page's front matter and its `path` (DESIGN, "Listings").
+    #[serde(default)]
+    pub listing_templates: BTreeMap<String, PathBuf>,
 }
 
 /// The repository a site's pages are from: links to each page's source
@@ -124,6 +130,13 @@ pub struct Graph {
     /// Tags never coloured (they say what form a post takes).
     #[serde(default)]
     pub uncoloured: Vec<String>,
+    /// Every page a node, coloured by its `categories` (Quarto's), as
+    /// paragraphic's quarto preset made them.
+    #[serde(default)]
+    pub categories: bool,
+    /// Pages never nodes, by their file in the output (`404.html`).
+    #[serde(default)]
+    pub exclude: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]

@@ -1,0 +1,22 @@
+<div class="list resource-map">
+$for(items)$
+<div class="resource">
+<p><span class="listing-title">$if(it.path)$<a href="$it.path$">$it.title$</a>$else$$it.title$$endif$</span>$if(it.author)$ — <span class="listing-author">$for(it.author)$$it$$sep$, $endfor$</span>$endif$</p>
+$if(it.description)$
+<p><span class="listing-description">$it.description$</span></p>
+$endif$
+<div class="resource-facts">
+<p>$if(it.kind)$<span class="listing-kind">$it.kind$</span>$endif$$if(it.medium)$ · <span class="listing-medium">$it.medium$</span>$if(it.length)$, <span class="listing-length">$it.length$</span>$endif$$endif$$if(it.programming-language)$ · <span class="listing-programming-language">$it.programming-language$</span>$endif$$if(it.recommended-by)$ · by <span class="listing-recommended-by">$it.recommended-by$</span>$endif$$if(it.source)$ · <span class="listing-source">$it.source$</span>$endif$$if(it.status)$ · <span class="listing-status">$it.status$</span>$endif$</p>
+$if(it.categories)$
+<p class="listing-categories">$for(it.categories)$<span class="listing-category">$it$</span>$sep$ $endfor$</p>
+$endif$
+</div>
+$if(it.provenance)$
+<details class="resource-provenance">
+<summary>provenance</summary>
+<p>$it.provenance$</p>
+</details>
+$endif$
+</div>
+$endfor$
+</div>

@@ -15,7 +15,8 @@ navigation, not Quarto's look. No framework. Embedded in the binary.
   A page's listings (`listing` in its front matter) are not the
   template's: they are blocks in its body, a `div.listing` holding a
   list (titles, `.date`, subtitles, descriptions) or a table, styled
-  here (`src/listing.rs`).
+  here (`src/listing.rs`); one naming a `template` is the site's own
+  markup (`[listing-templates]`), unstyled here.
   `[site] announcement`, raw HTML, is a band above the bar on every
   page, in the warning's colours.
 - `revealjs.html`: a deck (a profile whose writer is `revealjs`), pandoc

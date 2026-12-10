@@ -2,6 +2,9 @@
 
 para.site in Rust: a static site generator on libpandoc. See `DESIGN.md`.
 
+M3i (site-15 on `para`: a listing by a site's pandoc template,
+from YAML items too; a page's own bibliography; Quarto's equation
+references; the post graph by categories) adds to
 M3h (site-14 on `para`: a profile's own `output-file`, Quarto's
 includes from the root and as its textual ones, Quarto's Lua filters
 anywhere, a project's metadata file, a PDF by Typst, a page's abstract

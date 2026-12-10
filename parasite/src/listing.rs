@@ -33,6 +33,14 @@ pub struct Listing {
     pub unsorted: bool,
     /// A table's columns (default: the title, the date, the description).
     pub fields: Vec<String>,
+    /// Its `template` as written (Quarto's, an EJS file): the site's
+    /// `[listing-templates]` names the pandoc template that shows it.
+    #[serde(default)]
+    pub template: String,
+    /// The items of the YAML files its `contents` name (each a map, its
+    /// `path` a link as written), read with its page: a template's only.
+    #[serde(default)]
+    pub items: Vec<MetaValue>,
 }
 
 /// The listings `meta` (a page's `listing`) asks for: `default`, `table`,
@@ -54,6 +62,8 @@ pub(crate) fn listings(meta: Option<&MetaValue>) -> Vec<Listing> {
                 sort,
                 unsorted: matches!(m.get("sort"), Some(MetaValue::MetaBool(false))),
                 fields: words(m.get("fields")),
+                template: field("template"),
+                items: vec![],
             }
         }
         v => Listing {
@@ -94,26 +104,39 @@ fn sort_key(s: &str) -> (String, bool) {
 
 impl Listing {
     /// Whether it lists the source `path`, on the page whose source is in
-    /// the directory `dir` (`""`: the root).
+    /// the directory `dir` (`""`: the root): a glob of `contents` names it
+    /// and none starting with `!` does.
     pub fn names(&self, dir: &str, path: &str) -> bool {
         let rel = match dir {
-            "" => path,
-            d => match path.strip_prefix(d).and_then(|r| r.strip_prefix('/')) {
-                Some(r) => r,
-                None => return false,
-            },
+            "" => Some(path),
+            d => path.strip_prefix(d).and_then(|r| r.strip_prefix('/')),
         };
-        let rel: Vec<&str> = rel.split('/').collect();
-        let one = |c: &String| {
+        let one = |c: &&str| {
+            // from the site's root
+            if let Some(c) = c.strip_prefix('/') {
+                let pattern: Vec<&str> = c.split('/').collect();
+                return glob(&pattern, &path.split('/').collect::<Vec<_>>());
+            }
+            let Some(rel) = rel else { return false };
             let mut pattern: Vec<&str> = c.trim_start_matches("./").split('/').collect();
             // a name alone, on a page below the root, is at any depth
             // below it (as in a .gitignore: the Python build's rule)
             if pattern.len() == 1 && !dir.is_empty() {
                 pattern.insert(0, "**");
             }
-            glob(&pattern, &rel)
+            glob(&pattern, &rel.split('/').collect::<Vec<_>>())
         };
-        self.contents.is_empty() || self.contents.iter().any(one)
+        let (out, named): (Vec<&str>, Vec<&str>) = (self.contents.iter())
+            .map(String::as_str)
+            .partition(|c| c.starts_with('!'));
+        let out: Vec<&str> = out.iter().map(|c| &c[1..]).collect();
+        (named.is_empty() && rel.is_some() || named.iter().any(one)) && !out.iter().any(one)
+    }
+
+    /// The YAML files its `contents` name, as written.
+    pub(crate) fn yaml(&self) -> impl Iterator<Item = &str> {
+        let yaml = |c: &&String| c.ends_with(".yml") || c.ends_with(".yaml");
+        self.contents.iter().filter(yaml).map(String::as_str)
     }
 
     /// Its pages (by source, in the directory `dir`) in its order.
@@ -138,10 +161,33 @@ impl Listing {
             &self.sort
         };
         items.sort_by(|(_, a), (_, b)| {
-            let order = keys.iter().map(|(field, desc)| {
-                let (a, b) = (value(a, field).to_lowercase(), value(b, field).to_lowercase());
-                if *desc { b.cmp(&a) } else { a.cmp(&b) }
-            });
+            let order = keys
+                .iter()
+                .map(|(f, desc)| order(&value(a, f), &value(b, f), *desc));
+            order.fold(std::cmp::Ordering::Equal, std::cmp::Ordering::then)
+        });
+    }
+
+    /// A template's items (maps), sorted as [`Listing::sort`] sorts pages
+    /// (`sort: false`: as they are).
+    pub(crate) fn sort_items(&self, items: &mut [MetaValue]) {
+        if self.unsorted {
+            return;
+        }
+        let value = |i: &MetaValue, f: &str| match i {
+            MetaValue::MetaMap(m) => m.get(f).map(panir::stringify).unwrap_or_default(),
+            _ => String::new(),
+        };
+        let default = [("date".to_string(), true), ("title".to_string(), false)];
+        let keys = if self.sort.is_empty() {
+            &default[..]
+        } else {
+            &self.sort
+        };
+        items.sort_by(|a, b| {
+            let order = keys
+                .iter()
+                .map(|(f, desc)| order(&value(a, f), &value(b, f), *desc));
             order.fold(std::cmp::Ordering::Equal, std::cmp::Ordering::then)
         });
     }
@@ -278,18 +324,33 @@ pub(crate) fn place(blocks: &mut Vec<Block>, id: &str, block: Block) {
     blocks.extend(block);
 }
 
-/// What a listing shows of a page, whatever its fields: a key of the
-/// listing's page.
+/// Two values of a field in a listing's order, as Quarto's (lodash's
+/// `orderBy`): by their characters, case and all; an item without the
+/// field after the others (before them when descending).
+fn order(a: &str, b: &str, desc: bool) -> std::cmp::Ordering {
+    use std::cmp::Ordering::{Equal, Greater, Less};
+    match (a.is_empty(), b.is_empty(), desc) {
+        (true, true, _) => Equal,
+        (true, false, false) | (false, true, true) => Greater,
+        (true, false, true) | (false, true, false) => Less,
+        (false, false, false) => a.cmp(b),
+        (false, false, true) => b.cmp(a),
+    }
+}
+
+/// What a listing shows of a page, whatever its fields (a template, any
+/// of its front matter's text): a key of the listing's page.
 pub(crate) fn shown(r: &Record) -> String {
     let fields = ["title", "subtitle", "date", "author", "description", "categories"];
     let values = fields.map(|f| value(r, f));
-    format!("{}\0{}", r.url, values.join("\0"))
+    let meta = serde_json::to_string(&r.meta).unwrap_or_default();
+    format!("{}\0{}\0{meta}", r.url, values.join("\0"))
 }
 
 /// What a page's record says of `field`, for a listing: the title is its
 /// title or first heading, the description its own or else its first
 /// paragraph's beginning.
-fn value<'a>(r: &'a Record, field: &str) -> Cow<'a, str> {
+pub(crate) fn value<'a>(r: &'a Record, field: &str) -> Cow<'a, str> {
     Cow::Borrowed(match field {
         "title" if r.title.is_empty() => &r.heading,
         "title" => &r.title,
@@ -308,6 +369,18 @@ fn class(c: &str) -> Attr {
         classes: vec![c.into()],
         ..Attr::default()
     }
+}
+
+/// Whether a collection's `exclude` glob (`_*`, `materials/exercise-*.md`)
+/// leaves out `rel` (from the collection's directory): it names the file
+/// or a directory holding it; a name alone, at any depth (Quarto's `_*`).
+pub(crate) fn excludes(pattern: &str, rel: &str) -> bool {
+    let mut pattern: Vec<&str> = pattern.split('/').collect();
+    if pattern.len() == 1 {
+        pattern.insert(0, "**");
+    }
+    let names: Vec<&str> = rel.split('/').collect();
+    (1..=names.len()).any(|n| glob(&pattern, &names[..n]))
 }
 
 /// Whether the path's names match the glob's: `*` any characters within
@@ -391,6 +464,20 @@ mod tests {
         let mut items = [("a/index.md", &r), ("b/index.md", &r)];
         l.sort("", &mut items);
         assert_eq!(items.map(|i| i.0), ["b/index.md", "a/index.md"]);
+    }
+
+    #[test]
+    fn exclude_globs() {
+        assert!(excludes("_*", "_toc.md"));
+        assert!(excludes("_*", "books/x/_text.md"));
+        assert!(excludes("_*", "_templates/map.md"));
+        assert!(!excludes("_*", "books/x_y.md"));
+        assert!(excludes(
+            "materials/exercise-*.md",
+            "materials/exercise-lessons.md"
+        ));
+        assert!(!excludes("materials/exercise-*.md", "materials/README.md"));
+        assert!(!excludes("materials/exercise-*.md", "x/materials/exercise-a.md"));
     }
 
     /// `*/*.md` as pandoc reads it (emphasis), its stars put back.

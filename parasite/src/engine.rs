@@ -175,8 +175,9 @@ pub struct Writer {
     pub filters: Vec<Filter>,
     /// A table of contents, this deep (pandoc's `--toc-depth`).
     pub toc: Option<u8>,
-    /// citeproc runs after the filters, with this bibliography and style.
-    pub bibliography: Option<PathBuf>,
+    /// citeproc runs after the filters, with these bibliographies and
+    /// this style.
+    pub bibliography: Vec<PathBuf>,
     pub csl: Option<PathBuf>,
     pub email_obfuscation: EmailObfuscation,
     /// pandoc's `--number-sections` and `--top-level-division`.
@@ -437,8 +438,8 @@ impl Engine for Libpandoc {
         if let Some(l) = to.slide_level {
             options["slide-level"] = json!(l);
         }
-        if let Some(b) = &to.bibliography {
-            options["bibliography"] = json!([b]);
+        if !to.bibliography.is_empty() {
+            options["bibliography"] = json!(to.bibliography);
         }
         if let Some(c) = &to.csl {
             options["csl"] = json!(c);

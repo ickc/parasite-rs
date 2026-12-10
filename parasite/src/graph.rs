@@ -13,12 +13,18 @@ use crate::config::Graph;
 use crate::media::{decode, local};
 use crate::record::{local_page, page_dir};
 
-/// A page as the graph sees it: its source, its record, and its outputs'
-/// files (the first is its node's id).
+/// A page as the graph sees it: its source, its record, its outputs'
+/// files (the first is its node's id), and the entries of the
+/// bibliography it cites from (its own, else the site's) with the URLs
+/// each names.
 pub(crate) struct Page<'a> {
     pub path: &'a str,
     pub record: &'a Record,
     pub outs: Vec<String>,
+    pub references: &'a BTreeMap<String, Vec<String>>,
+    /// What its listings link to (paragraphic counted a listing's links
+    /// as the page's): pages by their sources, and URLs.
+    pub listed: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -48,22 +54,19 @@ struct Link<'a> {
     count: usize,
 }
 
-/// `graph.json` of the posts among `pages`; `site` is the site's URL (a
-/// link to it is a link into the site); `references` the bibliography's
-/// entries and the URLs each names (an external link to one is the work).
-pub(crate) fn graph(
-    pages: &[Page],
-    config: &Graph,
-    site: &str,
-    references: &BTreeMap<String, Vec<String>>,
-) -> Vec<u8> {
+/// `graph.json` of the posts among `pages` (or every page); `site` is the
+/// site's URL (a link to it is a link into the site); an external link to
+/// a URL a bibliography's entry names is that work.
+pub(crate) fn graph(pages: &[Page], config: &Graph, site: &str) -> Vec<u8> {
     let site = match site {
         "" => String::new(),
         s => format!("{}/", s.trim_end_matches('/')),
     };
-    // the posts, or with `directories` every page
-    let all = config.directories > 0;
-    let mut nodes: Vec<&Page> = pages.iter().filter(|p| all || p.record.listed).collect();
+    // the posts, or with `directories` or `categories` every page; never
+    // one `exclude` names
+    let all = config.directories > 0 || config.categories;
+    let shown = |p: &&Page| (all || p.record.listed) && !config.exclude.contains(&p.outs[0]);
+    let mut nodes: Vec<&Page> = pages.iter().filter(shown).collect();
     nodes.sort_by(|a, b| a.outs[0].cmp(&b.outs[0]));
     // every output of a node stands for it; so does its source
     let mut alias: BTreeMap<&str, &str> = BTreeMap::new();
@@ -74,7 +77,7 @@ pub(crate) fn graph(
         }
     }
     let mut work: BTreeMap<String, &str> = BTreeMap::new();
-    for (k, urls) in references {
+    for (k, urls) in nodes.iter().flat_map(|n| n.references) {
         for u in urls.iter().filter_map(|u| external(u, &site)) {
             work.entry(u).or_insert(k);
         }
@@ -91,6 +94,11 @@ pub(crate) fn graph(
     for n in &nodes {
         let id = n.outs[0].as_str();
         let r = n.record;
+        // a listed page, by its source
+        let sources = n.listed.iter().filter_map(|s| alias.get(s.as_str()));
+        for &q in sources.filter(|q| **q != id) {
+            *counts.entry((id, q)).or_default() += 1;
+        }
         for url in &r.urls {
             let target = match local_page(n.path, url) {
                 Some((source, _)) => Some(source),
@@ -102,10 +110,11 @@ pub(crate) fn graph(
                 *counts.entry((id, q)).or_default() += 1;
             }
         }
-        // its tags, or its directory `directories` deep
-        let categories = match all {
-            false => r.tags.clone(),
-            true => {
+        // its tags, its categories, or its directory `directories` deep
+        let categories = match (all, config.categories) {
+            (false, _) => r.tags.clone(),
+            (true, true) => r.categories.clone(),
+            (true, false) => {
                 let dirs: Vec<&str> = page_dir(id).split('/').filter(|d| !d.is_empty()).collect();
                 let dir = dirs[..dirs.len().min(config.directories)].join("/");
                 if dir.is_empty() { vec![] } else { vec![dir] }
@@ -114,10 +123,11 @@ pub(crate) fn graph(
         for t in categories.iter().filter(|t| !config.uncoloured.contains(t)) {
             *groups.entry(t.clone()).or_default() += 1;
         }
-        let external: BTreeSet<String> = r.urls.iter().filter_map(|u| external(u, &site)).collect();
+        let urls = r.urls.iter().chain(&n.listed);
+        let external: BTreeSet<String> = urls.filter_map(|u| external(u, &site)).collect();
         // what the bibliography has of what it cites: what citeproc lists
         let all = r.cites.iter().any(|c| c == "*");
-        let cited: Vec<String> = (references.keys())
+        let cited: Vec<String> = (n.references.keys())
             .filter(|k| all || r.cites.binary_search(k).is_ok())
             .cloned()
             .collect();
@@ -206,6 +216,48 @@ fn external(url: &str, site: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With `categories`, every page a node coloured by its categories,
+    /// but those `exclude` names; a listing's pages are its links, its
+    /// items' URLs its external links; a page's own bibliography its
+    /// citations.
+    #[test]
+    fn categories_and_listings() {
+        let config: Graph = toml::from_str("categories = true\nexclude = [\"404.html\"]").unwrap();
+        let record = |categories: &[&str]| Record {
+            categories: categories.iter().map(|c| c.to_string()).collect(),
+            cites: vec!["k".into()],
+            ..Record::default()
+        };
+        let (a, b, gone) = (record(&["x"]), record(&["x", "y"]), record(&[]));
+        let refs = BTreeMap::from([("k".to_string(), vec![])]);
+        let none = BTreeMap::new();
+        let page = |path, record, out: &str, references, listed: &[&str]| Page {
+            path,
+            record,
+            outs: vec![out.into()],
+            references,
+            listed: listed.iter().map(|l| l.to_string()).collect(),
+        };
+        let pages = [
+            page("a.md", &a, "a.html", &none, &["b.md", "https://w.org/"]),
+            page("b.md", &b, "b.html", &refs, &[]),
+            page("404.md", &gone, "404.html", &none, &[]),
+        ];
+        let json: serde_json::Value = serde_json::from_slice(&graph(&pages, &config, "")).unwrap();
+        assert_eq!(json["groups"], serde_json::json!(["x", "y"]));
+        assert_eq!(json["nodes"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            json["links"],
+            serde_json::json!([{"source": "a.html", "target": "b.html", "count": 1}])
+        );
+        assert_eq!(
+            json["nodes"][0]["external"],
+            serde_json::json!(["https://w.org/"])
+        );
+        assert_eq!(json["nodes"][1]["citations"], serde_json::json!(["k"]));
+        assert_eq!(json["nodes"][0]["citations"], serde_json::json!([]));
+    }
 
     #[test]
     fn links() {

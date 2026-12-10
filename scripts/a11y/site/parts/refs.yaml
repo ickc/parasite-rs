@@ -1,0 +1,6 @@
+- id: k
+  type: book
+  title: A book
+  author: [{family: Author, given: An}]
+  issued: {date-parts: [[2026]]}
+  URL: https://example.org/book

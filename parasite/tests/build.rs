@@ -1156,11 +1156,12 @@ contents = [{ href = "other/p0.md" }, { href = "other/p1.md" }]
         let build = || f.open(Trust::Untrusted).unwrap().build().unwrap();
         build();
         let notes = f.out("notes/index.html");
-        // the page's own title block, then a table in the titles' order
+        // the page's own title block, then a table in the titles' order,
+        // case and all (the Python build's, Quarto's)
         assert!(notes.contains(r#"<header class="title-block">"#), "{notes}");
         let (a, b) = (notes.find(">alpha</a>"), notes.find(">Beta</a>"));
         let d = notes.find(">Deep</a>");
-        assert!(a.is_some() && a < b && b < d, "{notes}");
+        assert!(b.is_some() && b < d && d < a, "{notes}");
         assert!(
             notes.contains(r#"<td><a href="../notes/a/">alpha</a></td>"#),
             "{notes}"
@@ -1219,6 +1220,96 @@ contents = [{ href = "other/p0.md" }, { href = "other/p1.md" }]
         assert!(old.contains(r#"<a href="../other/here/">"#), "{old}");
         // (not where a page is)
         assert!(!f.out("notes/a/index.html").contains("location.replace"));
+    }
+}
+
+/// A listing shown by the site's pandoc template (`[listing-templates]`,
+/// read in the sandbox when untrusted), given its pages' front matter and
+/// its YAML file's items, in Quarto's order (case and all); and a page's
+/// own bibliography. A listed page's new front matter text, or one more
+/// listed page: 1 read, 2 renders, 2 writes (1 write when the page itself
+/// does not show it); a change to the YAML file or
+/// to the bibliography reads the page naming it again: 1, 1, 1; in a site
+/// of 10 and of 1,000.
+#[test]
+fn a_template_listing_and_a_page_bibliography() {
+    for n in [10, 1000] {
+        let tmp = tempfile::tempdir().unwrap();
+        let f = Fixture { tmp };
+        let site = f.site();
+        for d in ["t", "notes", "other"] {
+            fs::create_dir_all(site.join(d)).unwrap();
+        }
+        let config = "[site]\ntheme = \"para\"\n\n[[collections]]\ndir = \"\"\nexclude = [\"t\"]\n\n[listing-templates]\n\"_t/map.ejs.md\" = \"t/map.html\"\n";
+        fs::write(site.join("parasite.toml"), config).unwrap();
+        let template = "<div class=\"map\">\n$for(items)$\n<p class=\"item\"><a href=\"$it.path$\">$it.title$</a> <span>$it.kind$</span>$if(it.provenance)$ <span>$it.provenance$</span>$endif$</p>\n$endfor$\n</div>\n";
+        fs::write(site.join("t/map.html"), template).unwrap();
+        fs::write(
+            site.join("list.md"),
+            "---\ntitle: Map\nlisting:\n  id: map\n  template: _t/map.ejs.md\n  contents: [\"notes/*.md\", \"!notes/skip.md\", web.yml]\n  sort: [kind, title]\n---\n\n::: {#map}\n:::\n",
+        )
+        .unwrap();
+        let note = |name: &str, title: &str, kind: &str| {
+            let text = format!(
+                "---\ntitle: {title}\nkind: {kind}\nprovenance: \"*from* [x](https://x.org/)\"\n---\n\nText.\n"
+            );
+            fs::write(site.join(format!("notes/{name}.md")), text).unwrap();
+        };
+        note("a", "Alpha", "note");
+        note("b", "Beta", "Book");
+        note("skip", "Skipped", "note");
+        fs::write(
+            site.join("web.yml"),
+            "- title: Web\n  path: https://w.org/\n  kind: web\n",
+        )
+        .unwrap();
+        fs::write(
+            site.join("other/book.md"),
+            "---\ntitle: A book\nbibliography: ../refs.yaml\nnocite: \"@k\"\n---\n\nText.\n",
+        )
+        .unwrap();
+        let refs = |title: &str| {
+            format!(
+                "- id: k\n  type: book\n  title: {title}\n  author: [{{family: Knuth, given: Donald}}]\n  issued: {{date-parts: [[1968]]}}\n"
+            )
+        };
+        fs::write(site.join("refs.yaml"), refs("The art")).unwrap();
+        for i in 0..n {
+            fs::write(site.join(format!("other/p{i}.md")), format!("# P{i}\n")).unwrap();
+        }
+        let build = || f.open(Trust::Untrusted).unwrap().build().unwrap();
+        build();
+        let map = f.out("list/index.html");
+        let at = |s: &str| map.find(s).unwrap_or_else(|| panic!("{s}: {map}"));
+        // the template's markup in the listing's div, "Book" before "note"
+        assert!(at(r#"<div id="map" class="listing">"#) < at(r#"<div class="map">"#));
+        assert!(at(">Beta</a> <span>Book</span>") < at(">Alpha</a> <span>note</span>"));
+        assert!(at(">Alpha</a>") < at(r#"<a href="https://w.org/">Web</a> <span>web</span>"#));
+        assert!(map.contains(r#"href="../notes/a/""#), "{map}");
+        assert!(
+            map.contains(r#"<em>from</em> <a href="https://x.org/">x</a>"#),
+            "{map}"
+        );
+        assert!(!map.contains("Skipped"), "{map}");
+        let book = f.out("other/book/index.html");
+        assert!(book.contains("Knuth, Donald. 1968. <em>The Art</em>"), "{book}");
+        // a listed page's front matter the template shows (not its own
+        // page: its bytes are the same), one more listed page
+        note("a", "Alpha", "Note");
+        assert_eq!(build(), stats(1, 2, 1));
+        note("c", "Gamma", "note");
+        assert_eq!(build(), stats(1, 2, 2));
+        // the YAML file, the bibliography: the page naming it
+        fs::write(
+            site.join("web.yml"),
+            "- title: Web 2\n  path: https://w.org/\n  kind: web\n",
+        )
+        .unwrap();
+        assert_eq!(build(), stats(1, 1, 1));
+        assert!(f.out("list/index.html").contains(">Web 2</a>"));
+        fs::write(site.join("refs.yaml"), refs("The art, again")).unwrap();
+        assert_eq!(build(), stats(1, 1, 1));
+        assert!(f.out("other/book/index.html").contains("<em>The Art, Again</em>"));
     }
 }
 
