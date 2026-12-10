@@ -371,6 +371,9 @@ for the trait; nothing is built for them yet.
   above the bar on every page of the `para` theme, a site input), `newest`,
   `grid`, `feed` (and `feed-file`, `rss.xml` unless named: where a moved
   site's readers subscribe, as a feed reader follows no page's redirect;
+  every page of both themes links it, none while no post makes one:
+  whether it is written is a derived value in each render's key, as the
+  years are;
   `feed_file`), `sitemap`, `copyright` (`{years}`), `logo`, `nojekyll`,
   `open-graph`, `toc`, `date-format`, `repo` (links to view, edit and
   report an issue on each page's source), `page-navigation`.

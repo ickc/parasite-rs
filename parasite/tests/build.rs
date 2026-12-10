@@ -846,6 +846,34 @@ fn feed_file() {
     assert!(!f.site().join("output/rss.xml").exists());
     let post = f.out("c/p1/index.html");
     assert!(post.contains(r#"href="../../index.xml""#), "{post}");
+    // in both themes, and never to a feed not written (a site of no posts)
+    for theme in ["bootblog4", "para"] {
+        let f = Fixture::blog(2);
+        let config = fs::read_to_string(f.site().join("parasite.toml")).unwrap();
+        let named = format!("feed = true\nfeed-file = \"index.xml\"\ntheme = \"{theme}\"");
+        fs::write(
+            f.site().join("parasite.toml"),
+            config.replace("feed = true", &named),
+        )
+        .unwrap();
+        f.open(Trust::Untrusted).unwrap().build().unwrap();
+        let post = f.out("c/p1/index.html");
+        assert!(post.contains(r#"href="../../index.xml""#), "{theme}: {post}");
+        assert!(!post.contains("rss.xml"), "{theme}: {post}");
+        let empty = Fixture::blog(0);
+        let config = fs::read_to_string(empty.site().join("parasite.toml")).unwrap();
+        let config = config.replace("feed = true", &format!("feed = true\ntheme = \"{theme}\""));
+        fs::write(empty.site().join("parasite.toml"), config).unwrap();
+        empty.open(Trust::Untrusted).unwrap().build().unwrap();
+        assert!(!empty.site().join("output/rss.xml").exists());
+        let about = empty.out("about/index.html");
+        assert!(!about.contains("application/rss+xml"), "{theme}: {about}");
+        // the first post writes the feed, and the page links to it
+        empty.post(0);
+        empty.open(Trust::Untrusted).unwrap().build().unwrap();
+        let about = empty.out("about/index.html");
+        assert!(about.contains(r#"href="../rss.xml""#), "{theme}: {about}");
+    }
 }
 
 /// A profile's metadata file: its keys under a page's own, in that

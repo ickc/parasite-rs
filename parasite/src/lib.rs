@@ -348,6 +348,9 @@ pub struct Site {
     /// a derived value, so what shows it renders again only when it
     /// changes.
     years: String,
+    /// Whether the feed is written (the site has a post): a derived value
+    /// too, so the pages link to it only then.
+    fed: bool,
     engine: Box<dyn Engine>,
     index: Index,
     warnings: Vec<String>,
@@ -661,6 +664,7 @@ impl Site {
             settings,
             inputs,
             years: String::new(),
+            fed: false,
             engine: Box::new(engine),
             index,
             warnings: Vec::new(),
@@ -1122,6 +1126,8 @@ impl Site {
         let mut warnings = Vec::new();
         let mut derived = derive(records, &self.config.site, &self.years, &mut warnings);
         self.warnings.extend(warnings);
+        let feed = &self.config.site.feed_file;
+        self.fed = self.config.site.feed && derived.iter().any(|d| &d.0 == feed);
         let sources = &self.index.sources;
         if let Some(g) = &self.config.graph {
             let primary = |s: &(&String, &Source)| {
@@ -1219,6 +1225,7 @@ impl Site {
         }
         // where every page's local graph links to the whole graph
         let graph_url = self.graph_url();
+        let fed = [u8::from(self.fed)];
         let mut jobs: Vec<(String, String, Job)> = Vec::new();
         for (p, s) in sources.iter().filter(|s| !s.1.record.draft) {
             for (out, src) in s.record.files.values().filter(|f| !f.1.is_empty()) {
@@ -1242,6 +1249,7 @@ impl Site {
                 s.read.as_bytes(),
                 s.record.url.as_bytes(),
                 years.as_bytes(),
+                &fed,
             ];
             k.extend(outputs.iter().map(|o| o.0.as_bytes()));
             for (l, url) in self.versions.get(p).into_iter().flatten() {
@@ -1278,6 +1286,7 @@ impl Site {
                         url.as_bytes(),
                         doc.as_bytes(),
                         self.years.as_bytes(),
+                        &fed,
                     ])
                 }
                 Derived::Bytes(b) => key(&[url.as_bytes(), b]),
@@ -2267,7 +2276,7 @@ impl Site {
         if !self.config.mathjax.is_empty() {
             variables.insert("mathjax-config".into(), MATHJAX.into());
         }
-        if site.feed {
+        if self.fed {
             variables.insert("feed".into(), site.feed_file.clone());
         }
         if site.open_graph {
