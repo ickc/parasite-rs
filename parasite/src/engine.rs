@@ -405,10 +405,10 @@ impl Engine for Libpandoc {
                 crate::quarto::includes(doc, dir, &roots[0]);
                 Ok(())
             }));
-            let roots = roots.iter().map(|r| r.to_string_lossy().into_owned());
-            first.push(libpandoc::Filter::panclude_roots(roots));
-            first.push(libpandoc::Filter::func(|doc, _| {
-                crate::quarto::unwrap(doc);
+            let names = roots.iter().map(|r| r.to_string_lossy().into_owned());
+            first.push(libpandoc::Filter::panclude_roots(names));
+            first.push(libpandoc::Filter::func(move |doc, _| {
+                crate::quarto::unwrap(doc, dir, &roots[0]);
                 Ok(())
             }));
         }

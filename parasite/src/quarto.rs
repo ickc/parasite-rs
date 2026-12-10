@@ -237,10 +237,30 @@ fn from(dir: &Path, root: &Path, file: &str) -> std::path::PathBuf {
 /// Quarto's textual include leaves them (a filter sees them among the
 /// page's own: site-14's `minutes.lua` drops a first heading), FILE
 /// kept in the metadata's [`INCLUDED`] for [`included`]. One that
-/// included nothing is left, to be written as it was.
-pub(crate) fn unwrap(doc: &mut Document) {
-    struct U(Vec<MetaValue>);
-    impl VisitMut for U {
+/// included nothing is left, to be written as it was. Its images' and
+/// links' paths are as FILE wrote them, as a textual include leaves them
+/// (the step made them absolute, from FILE's directory; `minutes.lua` looks
+/// for a minutes image from there). FILE is from `dir`, or `root` (as
+/// [`includes`]).
+pub(crate) fn unwrap(doc: &mut Document, dir: &Path, root: &Path) {
+    struct U<'a>(Vec<MetaValue>, &'a Path, &'a Path);
+    struct AsWritten<'a>(&'a Path);
+    impl VisitMut for AsWritten<'_> {
+        fn visit_inline(&mut self, x: &mut Inline) {
+            let target = match x {
+                Inline::Image(i) => &mut i.target,
+                Inline::Link(l) => &mut l.target,
+                _ => return panir::walk_inline(self, x),
+            };
+            if let Ok(rest) = Path::new(&*target.url).strip_prefix(self.0)
+                && target.url.starts_with('/')
+            {
+                target.url = rest.to_string_lossy().into_owned().into();
+            }
+            panir::walk_inline(self, x);
+        }
+    }
+    impl VisitMut for U<'_> {
         fn visit_blocks(&mut self, xs: &mut Vec<Block>) {
             panir::walk_blocks(self, xs);
             let filled = |d: &Div| d.attr.classes.iter().any(|c| &**c == SHORTCODE) && !d.content.is_empty();
@@ -249,8 +269,11 @@ pub(crate) fn unwrap(doc: &mut Document) {
             }
             for b in std::mem::take(xs) {
                 match b {
-                    Block::Div(d) if filled(&d) => {
-                        let file = d.attr.get(INCLUDED).unwrap_or_default();
+                    Block::Div(mut d) if filled(&d) => {
+                        let file = d.attr.get(INCLUDED).unwrap_or_default().to_string();
+                        if let Some(base) = from(self.1, self.2, &file).parent() {
+                            AsWritten(base).visit_blocks(&mut d.content);
+                        }
                         self.0.push(MetaValue::MetaString(file.into()));
                         xs.extend(d.content);
                     }
@@ -259,7 +282,7 @@ pub(crate) fn unwrap(doc: &mut Document) {
             }
         }
     }
-    let mut u = U(Vec::new());
+    let mut u = U(Vec::new(), dir, root);
     u.visit_pandoc(doc);
     if !u.0.is_empty() {
         doc.meta.insert(INCLUDED.into(), MetaValue::MetaList(u.0));
@@ -410,6 +433,24 @@ mod tests {
         assert_eq!(raw(&doc.blocks[2]), (Some("/s/d/s.html".into()), html));
         assert!(!doc.meta.contains_key("include-after-body"));
         assert!(included(&mut doc, Path::new("/s/d"), Path::new("/s")).contains(&"/s/m/C.md".into()));
+        // a shortcode's div, filled: its blocks in its place, its image's
+        // path as the file wrote it, the file kept for `included`
+        let mut doc: Document = panir::from_str(
+            r#"{"pandoc-api-version":[1,23,1],"meta":{},"blocks":[{"t":"Div","c":[["",["para-shortcode"],[["para-included","m/C.md"]]],[
+            {"t":"Header","c":[1,["",[],[]],[{"t":"Str","c":"H"}]]},
+            {"t":"Para","c":[{"t":"Image","c":[["",[],[]],[],["/s/d/m/i/x.png",""]]}]}]]}]}"#,
+        )
+        .unwrap();
+        unwrap(&mut doc, Path::new("/s/d"), Path::new("/s"));
+        let [Block::Header(_), Block::Para(p)] = &doc.blocks[..] else {
+            panic!()
+        };
+        let [Inline::Image(i)] = &p[..] else { panic!() };
+        assert_eq!(&*i.target.url, "i/x.png");
+        assert_eq!(
+            included(&mut doc, Path::new("/s/d"), Path::new("/s")),
+            ["/s/d/m/C.md"]
+        );
         // an included file's image, made absolute by the step: relative again
         let mut doc: Document = panir::from_str(
             r#"{"pandoc-api-version":[1,23,1],"meta":{},"blocks":[{"t":"Para","c":[
