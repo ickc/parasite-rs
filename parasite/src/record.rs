@@ -78,6 +78,12 @@ pub struct Record {
     /// The keys it cites, in its text and its `nocite` (`*`: all), whether
     /// or not the bibliography has them (pandoc-crossref's `fig:x` too).
     pub cites: Vec<String>,
+    /// The works its bibliography lists, by key: citeproc's entries
+    /// (`ref-KEY`) in its document (site-03's references, resolved
+    /// before), what the post graph's citations are of when the site
+    /// has no bibliography of its own.
+    #[serde(default)]
+    pub entries: Vec<String>,
     /// `draft: true`: not built, in no listing.
     pub draft: bool,
     /// Its language, as its front matter (`lang`) or its file's name says.
@@ -100,7 +106,7 @@ pub struct Record {
 /// What a page tells others from its document: its title, date, author,
 /// description, tags, and the sources it links to.
 pub(crate) fn record(path: &str, doc: &Document) -> Record {
-    struct Links<'a>(&'a str, BTreeSet<String>, Vec<String>, BTreeSet<String>);
+    struct Links<'a>(&'a str, BTreeSet<String>, Vec<String>, BTreeSet<String>, Vec<String>);
     impl panir::Visit for Links<'_> {
         fn visit_inline(&mut self, x: &Inline) {
             match x {
@@ -115,8 +121,17 @@ pub(crate) fn record(path: &str, doc: &Document) -> Record {
             }
             panir::walk_inline_ref(self, x);
         }
+        fn visit_block(&mut self, x: &panir::Block) {
+            if let panir::Block::Div(d) = x
+                && d.attr.classes.iter().any(|c| c == "csl-entry")
+                && let Some(key) = d.attr.identifier.strip_prefix("ref-")
+            {
+                self.4.push(key.into());
+            }
+            panir::walk_block_ref(self, x);
+        }
     }
-    let mut links = Links(path, BTreeSet::new(), Vec::new(), BTreeSet::new());
+    let mut links = Links(path, BTreeSet::new(), Vec::new(), BTreeSet::new(), Vec::new());
     panir::Visit::visit_pandoc(&mut links, doc);
     let field = |k: &str| doc.meta.get(k).map(panir::stringify).unwrap_or_default();
     let list = |k: &str| match doc.meta.get(k) {
@@ -153,7 +168,7 @@ pub(crate) fn record(path: &str, doc: &Document) -> Record {
     // the Python build saw its page (its render's links: every profile's)
     let mut shown = doc.clone();
     crate::profile::for_profile(&mut shown, formats.first().map_or(crate::HTML, |f| f.as_str()));
-    let mut seen = Links(path, BTreeSet::new(), Vec::new(), BTreeSet::new());
+    let mut seen = Links(path, BTreeSet::new(), Vec::new(), BTreeSet::new(), Vec::new());
     panir::Visit::visit_pandoc(&mut seen, &shown);
     let text = |v: &MetaValue| !matches!(v, MetaValue::MetaMap(_) | MetaValue::MetaList(_));
     let meta = (doc.meta.iter())
@@ -189,6 +204,7 @@ pub(crate) fn record(path: &str, doc: &Document) -> Record {
         links: links.1.into_iter().collect(),
         urls: seen.2,
         cites: seen.3.into_iter().collect(),
+        entries: seen.4,
         draft: flag(&doc.meta, "draft"),
         lang: field("lang"),
         ..Record::default()

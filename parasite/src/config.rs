@@ -131,10 +131,14 @@ pub struct Graph {
     /// Tags never coloured (they say what form a post takes).
     #[serde(default)]
     pub uncoloured: Vec<String>,
-    /// Every page a node, coloured by its `categories` (Quarto's), as
-    /// paragraphic's quarto preset made them.
-    #[serde(default)]
-    pub categories: bool,
+    /// Every page a node, coloured by the front matter's list of that
+    /// name: `"categories"` (Quarto's, as paragraphic's quarto preset made
+    /// them), `"keywords"` (pandoc's, site-03's topics).
+    pub categories: Option<String>,
+    /// The front matter's field a node is called by (`"pagetitle"`:
+    /// site-03's titles, their maths as Unicode, as its paragraphic's
+    /// selector read them); default its title.
+    pub title: Option<String>,
     /// Pages never nodes, by their file in the output (`404.html`).
     #[serde(default)]
     pub exclude: Vec<String>,

@@ -130,6 +130,11 @@
         // the reader on its link keeps the focus, on its page's entry
         var focused = old.contains(document.activeElement);
         old.replaceWith(document.importNode(nav, true));
+        // its maths (site-03's titles), by the page's MathJax if any
+        var mj = window.MathJax;
+        if (mj && mj.startup && mj.startup.promise) {
+          mj.startup.promise.then(function () { return mj.typesetPromise([side]); }).catch(function () {});
+        }
         if (focused) {
           var to = side.querySelector("[aria-current]") || side.querySelector("nav a");
           if (to) to.focus();
