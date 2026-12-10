@@ -217,6 +217,48 @@ fn external(url: &str, site: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    /// With `categories`, every page a node coloured by its categories,
+    /// but those `exclude` names; a listing's pages are its links, its
+    /// items' URLs its external links; a page's own bibliography its
+    /// citations.
+    #[test]
+    fn categories_and_listings() {
+        let config: Graph = toml::from_str("categories = true\nexclude = [\"404.html\"]").unwrap();
+        let record = |categories: &[&str]| Record {
+            categories: categories.iter().map(|c| c.to_string()).collect(),
+            cites: vec!["k".into()],
+            ..Record::default()
+        };
+        let (a, b, gone) = (record(&["x"]), record(&["x", "y"]), record(&[]));
+        let refs = BTreeMap::from([("k".to_string(), vec![])]);
+        let none = BTreeMap::new();
+        let page = |path, record, out: &str, references, listed: &[&str]| Page {
+            path,
+            record,
+            outs: vec![out.into()],
+            references,
+            listed: listed.iter().map(|l| l.to_string()).collect(),
+        };
+        let pages = [
+            page("a.md", &a, "a.html", &none, &["b.md", "https://w.org/"]),
+            page("b.md", &b, "b.html", &refs, &[]),
+            page("404.md", &gone, "404.html", &none, &[]),
+        ];
+        let json: serde_json::Value = serde_json::from_slice(&graph(&pages, &config, "")).unwrap();
+        assert_eq!(json["groups"], serde_json::json!(["x", "y"]));
+        assert_eq!(json["nodes"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            json["links"],
+            serde_json::json!([{"source": "a.html", "target": "b.html", "count": 1}])
+        );
+        assert_eq!(
+            json["nodes"][0]["external"],
+            serde_json::json!(["https://w.org/"])
+        );
+        assert_eq!(json["nodes"][1]["citations"], serde_json::json!(["k"]));
+        assert_eq!(json["nodes"][0]["citations"], serde_json::json!([]));
+    }
+
     #[test]
     fn links() {
         let site = "https://x.org/blog/";

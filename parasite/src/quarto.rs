@@ -142,7 +142,9 @@ fn equations(doc: &mut Document) {
                     };
                     if let Some(id) = id.map(|id| format!("eq-{id}")) {
                         self.0.push(id.clone());
-                        let Inline::Math(mut m) = inlines.remove(i) else { unreachable!() };
+                        let Inline::Math(mut m) = inlines.remove(i) else {
+                            unreachable!()
+                        };
                         inlines.drain(i..i + 2);
                         m.text = format!("{} \\tag{{{}}}", m.text, self.0.len()).into();
                         let span = panir::Span {
@@ -447,8 +449,16 @@ mod tests {
         .unwrap();
         equations(&mut doc);
         let html = panir::to_string(&doc);
-        assert!(html.contains(r#"{"t":"Span","c":[["eq-a",[],[]],[{"t":"Math","c":[{"t":"DisplayMath"},"x \\tag{1}"]}]]}"#), "{html}");
-        assert!(html.contains("\"#eq-a\"") && html.contains("Equation\u{a0}1"), "{html}");
+        assert!(
+            html.contains(
+                r#"{"t":"Span","c":[["eq-a",[],[]],[{"t":"Math","c":[{"t":"DisplayMath"},"x \\tag{1}"]}]]}"#
+            ),
+            "{html}"
+        );
+        assert!(
+            html.contains("\"#eq-a\"") && html.contains("Equation\u{a0}1"),
+            "{html}"
+        );
         assert!(html.contains("\"citationId\":\"knuth\""), "{html}");
     }
 

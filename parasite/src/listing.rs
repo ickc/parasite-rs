@@ -161,7 +161,9 @@ impl Listing {
             &self.sort
         };
         items.sort_by(|(_, a), (_, b)| {
-            let order = keys.iter().map(|(f, desc)| order(&value(a, f), &value(b, f), *desc));
+            let order = keys
+                .iter()
+                .map(|(f, desc)| order(&value(a, f), &value(b, f), *desc));
             order.fold(std::cmp::Ordering::Equal, std::cmp::Ordering::then)
         });
     }
@@ -183,7 +185,9 @@ impl Listing {
             &self.sort
         };
         items.sort_by(|a, b| {
-            let order = keys.iter().map(|(f, desc)| order(&value(a, f), &value(b, f), *desc));
+            let order = keys
+                .iter()
+                .map(|(f, desc)| order(&value(a, f), &value(b, f), *desc));
             order.fold(std::cmp::Ordering::Equal, std::cmp::Ordering::then)
         });
     }
@@ -468,7 +472,10 @@ mod tests {
         assert!(excludes("_*", "books/x/_text.md"));
         assert!(excludes("_*", "_templates/map.md"));
         assert!(!excludes("_*", "books/x_y.md"));
-        assert!(excludes("materials/exercise-*.md", "materials/exercise-lessons.md"));
+        assert!(excludes(
+            "materials/exercise-*.md",
+            "materials/exercise-lessons.md"
+        ));
         assert!(!excludes("materials/exercise-*.md", "materials/README.md"));
         assert!(!excludes("materials/exercise-*.md", "x/materials/exercise-a.md"));
     }

@@ -958,7 +958,8 @@ impl Site {
         }
         for (t, n) in lists {
             let why = "which this build has not: shown as lists";
-            self.warnings.push(format!("{n} listings name the template `{t}`, {why}"));
+            self.warnings
+                .push(format!("{n} listings name the template `{t}`, {why}"));
         }
 
         // render, copy and write nodes: each page and the files it names,
@@ -976,7 +977,9 @@ impl Site {
             let mut own = BTreeMap::new();
             for (path, s) in sources.iter().filter(primary) {
                 let field = s.record.meta.get("bibliography");
-                let Ok(files) = self.bibliographies(path, field) else { continue };
+                let Ok(files) = self.bibliographies(path, field) else {
+                    continue;
+                };
                 if !files.is_empty() && !own.contains_key(&files) {
                     match self.references(files.clone()) {
                         Ok(r) => drop(own.insert(files, r)),
@@ -1002,7 +1005,13 @@ impl Site {
                 }));
                 if !outs.is_empty() {
                     let record = &s.record;
-                    pages.push(graph::Page { path, record, outs, references, listed });
+                    pages.push(graph::Page {
+                        path,
+                        record,
+                        outs,
+                        references,
+                        listed,
+                    });
                 }
             }
             let json = graph::graph(&pages, g, &self.config.site.url);
@@ -1413,7 +1422,11 @@ impl Site {
         let text = format!("---\nitems:\n{}\n---\n", lines.join("\n"));
         let doc = (self.engine).read(text.as_bytes(), &Reader::plain(FROM), self.trust)?;
         Ok(match doc.meta.get("items") {
-            Some(MetaValue::MetaList(l)) => l.iter().filter(|i| matches!(i, MetaValue::MetaMap(_))).cloned().collect(),
+            Some(MetaValue::MetaList(l)) => l
+                .iter()
+                .filter(|i| matches!(i, MetaValue::MetaMap(_)))
+                .cloned()
+                .collect(),
             Some(m @ MetaValue::MetaMap(_)) => vec![m.clone()],
             _ => vec![],
         })
@@ -1479,7 +1492,10 @@ impl Site {
         };
         let source = self.root.join(path);
         let dir = source.parent().unwrap_or(&self.root);
-        names.iter().map(|n| confined(&self.root, &dir.join(n), self.trust)).collect()
+        names
+            .iter()
+            .map(|n| confined(&self.root, &dir.join(n), self.trust))
+            .collect()
     }
 
     /// The metadata files of the folders holding the source `path`, from
@@ -1827,7 +1843,9 @@ impl Site {
     /// listing, in memory.
     fn listed(&self, path: &str, record: &Record) -> Vec<Vec<&Record>> {
         let listed = self.listed_sources(path, record).into_iter();
-        listed.map(|items| items.into_iter().map(|i| i.1).collect()).collect()
+        listed
+            .map(|items| items.into_iter().map(|i| i.1).collect())
+            .collect()
     }
 
     /// [`Site::listed`], each page with its source.
@@ -1973,8 +1991,9 @@ impl Site {
         if pdf.is_some() {
             variables.clear();
         }
-        let (toc, page_filters, dir, own) =
-            page.map_or((None, vec![], None, vec![]), |p| (p.toc, p.filters, p.dir, p.bibliography));
+        let (toc, page_filters, dir, own) = page.map_or((None, vec![], None, vec![]), |p| {
+            (p.toc, p.filters, p.dir, p.bibliography)
+        });
         // a source's page: citeproc, with its own bibliography or the
         // site's (a derived page cites nothing)
         let bibliography = match own.is_empty() {
