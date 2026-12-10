@@ -4,6 +4,8 @@ date: 2026-12-01
 description: Its description, with [a link](../home.md).
 image: img/card.svg
 tags: [one]
+kind: note
+provenance: "Written here, with `code` and [a link](https://example.org/)"
 ---
 
 A post shown as a card on bootblog4's front page.

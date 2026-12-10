@@ -2,7 +2,8 @@
 # can go wrong, in the bar, the sidebar, the contents, the repository's
 # links, the footer, the announcement above the bar and the page (a mermaid block's container, an included
 # block, a tabset, a notebook's coloured output, a page's listings: a
-# table and a list), and the front page's
+# table, a list and one by a template; a page's own bibliography, an
+# equation's reference), and the front page's
 # listing (bootblog4's cards, and a post's preview on its page); a sidebar
 # with a section in a section and a section that is a page.
 # scripts/a11y/run builds it once with each built-in theme.
@@ -45,6 +46,10 @@ listed = true
 
 [media]
 img = "img"
+
+# a listing by the site's own template (site-15's map)
+[listing-templates]
+"_map.ejs.md" = "parts/map.html"
 
 [read]
 from = "markdown+mark"

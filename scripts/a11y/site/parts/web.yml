@@ -1,0 +1,13 @@
+# a listing's items from a file (Quarto's): links only
+- title: "A link with `code`"
+  path: https://example.org/
+  author: An Author
+  kind: web
+  medium: a page
+  programming-language: any
+  recommended-by: Someone
+  source: a list
+  status: unread
+  categories: [one, two]
+  provenance: Found with `code` and [a link](https://example.org/).
+  description: An item's description with `code` and *emphasis*.
