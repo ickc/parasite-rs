@@ -1793,6 +1793,53 @@ fn an_included_file_is_a_dependency() {
     assert_eq!(site.check().unwrap(), vec![]);
 }
 
+/// A file included as raw content is a dependency of its page as every
+/// included file is, in each form: the step's raw form (a code block with
+/// `raw`), an include inside a raw block, and the page's
+/// `include-after-body`. The step makes each a raw block, which carries no
+/// mark: the paths are recorded before it. A change to one reads its page
+/// again and nothing else: 1, 1, 1.
+#[test]
+fn a_file_included_raw_is_a_dependency() {
+    let f = Fixture::new();
+    let site = f.site();
+    fs::write(
+        site.join("parasite.toml"),
+        "[[collections]]\ndir = \"\"\nexclude = [\"parts\"]\n\n[read]\ninclude-roots = []\n",
+    )
+    .unwrap();
+    fs::create_dir(site.join("parts")).unwrap();
+    let parts = ["code", "block", "after"];
+    for p in parts {
+        fs::write(site.join(format!("parts/{p}.html")), format!("<p>{p} one</p>\n")).unwrap();
+    }
+    fs::write(
+        site.join("sub/raw.md"),
+        "---\ninclude-after-body: ../parts/after.html\n---\n\n# Raw\n\n```{include=\"../parts/code.html\" raw=\"html\"}\n```\n\n```{=html}\n{{< include ../parts/block.html >}}\n```\n",
+    )
+    .unwrap();
+    let mut site = f.open(Trust::Untrusted).unwrap();
+    site.build().unwrap();
+    let raw = f.out("sub/raw/index.html");
+    for p in parts {
+        assert!(raw.contains(&format!("<p>{p} one</p>")), "{raw}");
+    }
+    for p in parts {
+        fs::write(
+            f.site().join(format!("parts/{p}.html")),
+            format!("<p>{p} two</p>\n"),
+        )
+        .unwrap();
+        assert_eq!(
+            f.open(Trust::Untrusted).unwrap().build().unwrap(),
+            stats(1, 1, 1),
+            "{p}"
+        );
+        let raw = f.out("sub/raw/index.html");
+        assert!(raw.contains(&format!("<p>{p} two</p>")), "{p}: {raw}");
+    }
+}
+
 /// A multilingual blog (kcic.github.io's): a post's version written by
 /// hand (`x.en.md`), a page in English alone (`us.en.md`), and the
 /// Simplified Chinese made by OpenCC from the Traditional pages, each

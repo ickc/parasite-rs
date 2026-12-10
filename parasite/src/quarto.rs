@@ -234,9 +234,11 @@ pub(crate) fn shift(doc: &mut Document, by: i64) {
 /// made absolute, from `dir`, the source's directory, or from `root`, the
 /// site's, if it starts with `/` (Quarto's; the step reads a relative path
 /// from the working directory: the input is given), as written kept in
-/// [`INCLUDED`].
+/// [`INCLUDED`], on the element and in the metadata's list of that name:
+/// the step makes a raw include a raw block, which keeps no attribute, so
+/// [`included`] finds those in the list alone.
 pub(crate) fn includes(doc: &mut Document, dir: &Path, root: &Path) {
-    struct I<'a>(&'a Path, &'a Path);
+    struct I<'a>(&'a Path, &'a Path, Vec<MetaValue>);
     impl VisitMut for I<'_> {
         fn visit_block(&mut self, x: &mut Block) {
             if let Block::Para(p) | Block::Plain(p) = x
@@ -282,7 +284,8 @@ pub(crate) fn includes(doc: &mut Document, dir: &Path, root: &Path) {
                 let path = from(self.0, self.1, &file).to_string_lossy().to_string();
                 attr.attributes.retain(|a| a.0 != "include");
                 attr.attributes.push(("include".into(), path.into()));
-                attr.attributes.push((INCLUDED.into(), file.into()));
+                attr.attributes.push((INCLUDED.into(), file.as_str().into()));
+                self.2.push(MetaValue::MetaString(file.into()));
             }
             panir::walk_block(self, x);
         }
@@ -296,7 +299,11 @@ pub(crate) fn includes(doc: &mut Document, dir: &Path, root: &Path) {
     for file in after.iter().filter(|f| !matches!(f, MetaValue::MetaMap(_))) {
         doc.blocks.push(raw_include(&panir::stringify(file), "html"));
     }
-    I(dir, root).visit_pandoc(doc);
+    let mut i = I(dir, root, Vec::new());
+    i.visit_pandoc(doc);
+    if !i.2.is_empty() {
+        doc.meta.insert(INCLUDED.into(), MetaValue::MetaList(i.2));
+    }
 }
 
 /// An included `file`, from `dir`, or from `root` if it starts with `/`.
@@ -310,15 +317,15 @@ fn from(dir: &Path, root: &Path, file: &str) -> std::path::PathBuf {
 /// After the include step, before the read's filters: the div a paragraph
 /// `{{< include FILE >}}` was made replaced by the blocks it included, as
 /// Quarto's textual include leaves them (a filter sees them among the
-/// page's own: a site's filter may drop a first heading), FILE
-/// kept in the metadata's [`INCLUDED`] for [`included`]. One that
+/// page's own: a site's filter may drop a first heading); FILE is in the
+/// metadata's [`INCLUDED`], as [`includes`] keeps every one. One that
 /// included nothing is left, to be written as it was. Its images' and
 /// links' paths are as FILE wrote them, as a textual include leaves them
 /// (the step made them absolute, from FILE's directory; a site's filter
 /// may look for an image from there). FILE is from `dir`, or `root` (as
 /// [`includes`]).
 pub(crate) fn unwrap(doc: &mut Document, dir: &Path, root: &Path) {
-    struct U<'a>(Vec<MetaValue>, &'a Path, &'a Path);
+    struct U<'a>(&'a Path, &'a Path);
     struct AsWritten<'a>(&'a Path);
     impl VisitMut for AsWritten<'_> {
         fn visit_inline(&mut self, x: &mut Inline) {
@@ -346,10 +353,9 @@ pub(crate) fn unwrap(doc: &mut Document, dir: &Path, root: &Path) {
                 match b {
                     Block::Div(mut d) if filled(&d) => {
                         let file = d.attr.get(INCLUDED).unwrap_or_default().to_string();
-                        if let Some(base) = from(self.1, self.2, &file).parent() {
+                        if let Some(base) = from(self.0, self.1, &file).parent() {
                             AsWritten(base).visit_blocks(&mut d.content);
                         }
-                        self.0.push(MetaValue::MetaString(file.into()));
                         xs.extend(d.content);
                     }
                     b => xs.push(b),
@@ -357,11 +363,7 @@ pub(crate) fn unwrap(doc: &mut Document, dir: &Path, root: &Path) {
             }
         }
     }
-    let mut u = U(Vec::new(), dir, root);
-    u.visit_pandoc(doc);
-    if !u.0.is_empty() {
-        doc.meta.insert(INCLUDED.into(), MetaValue::MetaList(u.0));
-    }
+    U(dir, root).visit_pandoc(doc);
 }
 
 /// `{{< include FILE >}}`'s FILE, if `text` is that alone.
@@ -381,14 +383,14 @@ fn raw_include(file: &str, format: &str) -> Block {
     }))
 }
 
-/// After the read: the files `doc`'s elements included, from `dir` (or
-/// `root`, as [`includes`]);
-/// [`INCLUDED`] taken off them, and an `include` that failed as written
-/// again. An image's or link's path inside the site that the step made
+/// After the read: the files [`includes`] kept in the metadata's
+/// [`INCLUDED`], from `dir` (or `root`), the list taken out; the mark
+/// taken off the elements that still carry it, and an `include` that
+/// failed as written again. An image's or link's path inside the site that the step made
 /// absolute (an included file's own, from its directory) is made
 /// relative to `dir` again: no path of the builder's disk is written.
 pub(crate) fn included(doc: &mut Document, dir: &Path, root: &Path) -> Vec<String> {
-    struct I<'a>(&'a Path, &'a Path, Vec<String>);
+    struct I<'a>(&'a Path, &'a Path);
     impl VisitMut for I<'_> {
         fn visit_inline(&mut self, x: &mut Inline) {
             let target = match x {
@@ -411,7 +413,6 @@ pub(crate) fn included(doc: &mut Document, dir: &Path, root: &Path) -> Vec<Strin
                 _ => return panir::walk_block(self, x),
             };
             if let Some(file) = attr.get(INCLUDED).map(String::from) {
-                self.2.push(from(self.0, self.1, &file).to_string_lossy().into());
                 attr.attributes.retain(|a| a.0 != INCLUDED);
                 attr.classes.retain(|c| &**c != SHORTCODE);
                 for a in attr.attributes.iter_mut().filter(|a| a.0 == "include") {
@@ -421,16 +422,20 @@ pub(crate) fn included(doc: &mut Document, dir: &Path, root: &Path) -> Vec<Strin
             panir::walk_block(self, x);
         }
     }
-    let mut i = I(dir, root, Vec::new());
-    // those [`unwrap`] took out of their divs
-    if let Some(MetaValue::MetaList(files)) = doc.meta.remove(INCLUDED) {
-        let all = files.iter().map(|f| from(dir, root, &panir::stringify(f)));
-        i.2.extend(all.map(|f| f.to_string_lossy().into_owned()));
-    }
-    i.visit_pandoc(doc);
-    i.2.sort();
-    i.2.dedup();
-    i.2
+    let mut files: Vec<String> = match doc.meta.remove(INCLUDED) {
+        Some(MetaValue::MetaList(l)) => (l.iter())
+            .map(|f| {
+                from(dir, root, &panir::stringify(f))
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect(),
+        _ => vec![],
+    };
+    I(dir, root).visit_pandoc(doc);
+    files.sort();
+    files.dedup();
+    files
 }
 
 #[cfg(test)]
@@ -535,7 +540,7 @@ mod tests {
         // a shortcode's div, filled: its blocks in its place, its image's
         // path as the file wrote it, the file kept for `included`
         let mut doc: Document = panir::from_str(
-            r#"{"pandoc-api-version":[1,23,1],"meta":{},"blocks":[{"t":"Div","c":[["",["para-shortcode"],[["para-included","m/C.md"]]],[
+            r#"{"pandoc-api-version":[1,23,1],"meta":{"para-included":{"t":"MetaList","c":[{"t":"MetaString","c":"m/C.md"}]}},"blocks":[{"t":"Div","c":[["",["para-shortcode"],[["para-included","m/C.md"]]],[
             {"t":"Header","c":[1,["",[],[]],[{"t":"Str","c":"H"}]]},
             {"t":"Para","c":[{"t":"Image","c":[["",[],[]],[],["/s/d/m/i/x.png",""]]}]}]]}]}"#,
         )

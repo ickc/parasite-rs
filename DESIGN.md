@@ -608,7 +608,11 @@ the site is kept for a trusted site only, else left out with a warning,
 and its includes stay empty divs. An included file is a dependency of its
 page: its bytes in the page's read key, its size and time in the cache
 entry, so a change to it reads that page again and nothing else
-(`an_included_file_is_a_dependency`). A file included by an included file
+(`an_included_file_is_a_dependency`). That holds in every form, raw ones
+too (a code block with `raw`, an include inside a raw block, a page's
+`include-after-body`): the step leaves a raw include a raw block with no
+attribute, so the paths are recorded in the document's metadata before
+the step runs (`a_file_included_raw_is_a_dependency`). A file included by an included file
 is not tracked, nor the image form. Every path the step made absolute is
 made relative to the page again, so no path of the builder's disk is
 written.
