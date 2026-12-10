@@ -106,6 +106,7 @@ const PARA: Theme = Theme {
         ("page.html", include_str!("theme/para/page.html")),
         ("item.html", include_str!("theme/para/item.html")),
         ("item2.html", include_str!("theme/para/item2.html")),
+        ("sidebar.html", include_str!("theme/para/sidebar.html")),
         ("revealjs.html", include_str!("theme/para/revealjs.html")),
         SLIDY,
     ],
@@ -283,6 +284,8 @@ pub struct Site {
     /// The pandoc templates that show listings, by the `template` they
     /// name (`[listing-templates]`), those this build reads.
     listing_templates: BTreeMap<String, PathBuf>,
+    /// The theme's template of a sidebar's file (`sidebar.html`), if any.
+    sidebar_template: Option<PathBuf>,
     /// What opening left out, and why: the first warnings of each build.
     left_out: Vec<String>,
     /// Directories in the site that hold no sources (the output, the theme).
@@ -546,8 +549,11 @@ impl Site {
             .unwrap_or_default();
         let mut skip = vec![output.clone(), theme.clone()];
         skip.extend(config.files.keys().map(|d| root.join(d)));
+        // the theme's template of a sidebar's file, if it has one (`para`)
+        let sidebar_template = Some(theme.join("sidebar.html")).filter(|t| t.is_file());
         let mut site = Site {
             includes,
+            sidebar_template,
             nav: nav::Nav::default(),
             navs: BTreeMap::new(),
             converters,
@@ -747,10 +753,11 @@ impl Site {
             .map(|(p, s)| (p.as_str(), (s.record.url.as_str(), title(&s.record))))
             .collect();
         let (side, sides) = (&self.config.sidebar, &self.config.sidebars);
-        let mut nav = nav::Nav::new(&self.config.nav, side, sides, &pages);
+        let near = self.config.site.page_navigation;
+        let mut nav = nav::Nav::new(&self.config.nav, side, sides, near, &pages);
         let mut navs = BTreeMap::new();
         for (l, t) in self.config.translations.iter().filter(|t| !t.1.nav.is_empty()) {
-            let n = nav::Nav::new(&t.nav, side, sides, &pages);
+            let n = nav::Nav::new(&t.nav, side, sides, near, &pages);
             nav.key = key(&[&nav.key, &n.key]);
             navs.insert(l.clone(), n);
         }
@@ -1057,9 +1064,13 @@ impl Site {
             // a render a profile: its output links to the others
             let outputs = self.outputs(&s.record);
             let years = self.years_of(&s.record);
+            // the bar, and its sidebar and neighbours (not the sidebar's
+            // entries: it is a file of its own)
+            let near = self.nav.key_of(&self.links_from(&s.record.url));
             let mut k = vec![
                 self.inputs.as_bytes(),
                 self.nav.key.as_bytes(),
+                near.as_bytes(),
                 s.read.as_bytes(),
                 s.record.url.as_bytes(),
                 years.as_bytes(),
@@ -1094,6 +1105,7 @@ impl Site {
                     key(&[
                         self.inputs.as_bytes(),
                         self.nav.key.as_bytes(),
+                        self.nav.key_of(&url).as_bytes(),
                         url.as_bytes(),
                         doc.as_bytes(),
                         self.years.as_bytes(),
@@ -1102,6 +1114,18 @@ impl Site {
                 Derived::Bytes(b) => key(&[url.as_bytes(), b]),
             };
             jobs.push((out_file(&url, "index.html"), k, Job::Derived(url, d)));
+        }
+        // each sidebar, a file its pages fetch: keyed by its entries, so
+        // a page added to one writes it and not every page showing it
+        if let Some(template) = &self.sidebar_template {
+            for (out, items) in self.nav.sidebars() {
+                let k = key(&[
+                    self.inputs.as_bytes(),
+                    out.as_bytes(),
+                    format!("{items:?}").as_bytes(),
+                ]);
+                jobs.push((out, k, Job::Sidebar(template, items)));
+            }
         }
         if !self.config.mathjax.is_empty() {
             let json =
@@ -1170,6 +1194,7 @@ impl Site {
                         self.render(doc.clone(), url, url, &self.years, html, None, lang, None)
                     }
                     Job::Derived(_, Derived::Bytes(b)) => Ok(b.clone()),
+                    Job::Sidebar(template, items) => self.sidebar(template, items),
                     Job::Copy(src) => {
                         let copied = self
                             .below_output(out)
@@ -1480,6 +1505,34 @@ impl Site {
                 text: html.into(),
             }))],
         })))
+    }
+
+    /// A sidebar's file (`assets/sidebar.html`): its entries by the
+    /// theme's `sidebar.html`, a small page of its own that the pages
+    /// showing the sidebar fetch, and link to for a reader without script.
+    fn sidebar(&self, template: &Path, items: &MetaValue) -> Result<Vec<u8>> {
+        let site = &self.config.site;
+        let mut doc = Document::default();
+        doc.meta.insert("sidebar".into(), items.clone());
+        doc.meta.insert("site-title".into(), meta(&site.title));
+        doc.meta.insert("lang".into(), meta(&site.lang));
+        let writer = Writer {
+            format: "html5".into(),
+            template: Some(template.into()),
+            variables: BTreeMap::from([("pagetitle".into(), "Pages".into())]),
+            page_filters: vec![],
+            filters: vec![],
+            toc: None,
+            bibliography: vec![],
+            csl: None,
+            email_obfuscation: Default::default(),
+            number_sections: false,
+            top_level_division: None,
+            slide_level: None,
+            dir: None,
+            post: None,
+        };
+        self.engine.write(&doc, &writer, self.trust)
     }
 
     /// The source `path`'s own `bibliography` (Quarto's: a file or a list,
@@ -2218,6 +2271,8 @@ enum Job<'a> {
     Page(&'a str, &'a str, Option<&'a str>),
     /// A derived output, at its URL.
     Derived(String, Derived),
+    /// A sidebar's file, by the theme's template, from its entries.
+    Sidebar(&'a Path, MetaValue),
     /// A static file, from there.
     Copy(PathBuf),
 }

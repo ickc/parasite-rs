@@ -20,8 +20,9 @@ pub struct Config {
     #[serde(default)]
     pub nav: Vec<NavItem>,
     /// The sidebar, a tree (a section is an entry with a `menu`), on every
-    /// page of the `para` theme; its pages in order give each named page
-    /// its previous and next.
+    /// page of the `para` theme, written once (`assets/sidebar.html`) and
+    /// fetched by the page; its pages in order give each named page its
+    /// previous and next (`[site] page-navigation`).
     #[serde(default)]
     pub sidebar: Vec<NavItem>,
     /// Sidebars each shown on the pages it names (Quarto's several, by
@@ -341,6 +342,10 @@ pub struct SiteConfig {
     pub date_format: Option<String>,
     /// Links to each page's source in its repository.
     pub repo: Option<Repo>,
+    /// Previous and next links on each page a sidebar names, in its order
+    /// (Quarto's `page-navigation`; off: none, nor `rel="prev"`).
+    #[serde(default)]
+    pub page_navigation: bool,
 }
 
 impl Default for SiteConfig {

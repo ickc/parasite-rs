@@ -145,9 +145,9 @@ main { max-width: var(--measure); margin: 0 auto; min-width: 0; }
     grid-template-areas: "side main aside";
   }
   main { grid-area: main; margin: 0; }
-  .side { grid-area: side; }
+  .page > .side { grid-area: side; }
   .aside { grid-area: aside; }
-  .side, .aside { position: sticky; top: 0; max-height: 100vh; overflow-y: auto; padding: 1rem 0; margin: 0; }
+  .page > .side, .aside { position: sticky; top: 0; max-height: 100vh; overflow-y: auto; padding: 1rem 0; margin: 0; }
   #margin { display: block; }
 }
 

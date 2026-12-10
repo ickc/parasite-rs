@@ -1008,13 +1008,15 @@ fn both_themes_build_the_a11y_fixture() {
                 "{home}"
             );
             assert!(home.contains(r#"<li class="sep"><hr /></li>"#), "{home}");
-            // a section in a section, a section that is a page; a mermaid
-            // block for the browser; an included block
+            // the sidebar's file: a section in a section, a section that is
+            // a page; a mermaid block for the browser; an included block
+            let side = f.out("assets/sidebar.html");
             assert!(
-                home.contains(r#"<summary>A section in a section</summary><ul>"#)
-                    && home.contains(r#"<li><a href="../more/">A section that is a page</a><ul>"#),
-                "{home}"
+                side.contains(r#"<summary>A section in a section</summary><ul>"#)
+                    && side.contains(r#"<li><a href="../more/">A section that is a page</a><ul>"#),
+                "{side}"
             );
+            assert!(home.contains(r#"data-src="../assets/sidebar.html""#), "{home}");
             assert!(home.contains(r#"<pre class="mermaid">flowchart LR"#), "{home}");
             assert!(home.contains("An included paragraph with"), "{home}");
             assert!(
@@ -1053,51 +1055,89 @@ fn both_themes_build_the_a11y_fixture() {
     }
 }
 
-/// The sidebar (the `para` theme's) is a site input: every page shows it.
-/// A page it does not name costs the constant (1 read, 1 render, 1
-/// write) in a site of 10 pages and of 1,000; a change to it (a page added
-/// to it), or to the title of a page it names by its title, renders and
-/// writes every page.
+/// The sidebar (the `para` theme's) is a file of its own,
+/// `assets/sidebar.html`, that each page showing it names (and its script
+/// fetches): a page added to an `auto` sidebar costs itself and the file,
+/// 1 read, 2 renders, 2 writes, in a site of 10 and of 1,000, as does a new
+/// title of a page it names by its title; a page it does not name, or a
+/// change to a page's text, 1, 1, 1. With `page-navigation`, a page added
+/// or retitled costs its previous and next pages too (their links): 1, 4,
+/// 4. The config is a site input: a change to it renders every page.
 #[test]
-fn a_sidebar_is_a_site_input() {
-    const SIDEBAR: &str =
-        "sidebar = [{ href = \"p0.md\" }, { text = \"S\", menu = [{ href = \"p1.md\", text = \"One\" }] }";
-    let config = |more: &str| format!("{SIDEBAR}{more}]\n[site]\ntheme = \"para\"\n");
+fn a_sidebar_is_a_file_of_its_own() {
+    const SIDEBAR: &str = "sidebar = [{ href = \"p0.md\" }, { text = \"S\", menu = [{ href = \"p1.md\", text = \"One\" }] }, { text = \"Notes\", menu = [{ auto = \"notes\" }] }";
+    let config = |near: bool| format!("{SIDEBAR}]\n[site]\ntheme = \"para\"\npage-navigation = {near}\n");
     for n in [10, 1000] {
         let tmp = tempfile::tempdir().unwrap();
         let f = Fixture { tmp };
-        fs::create_dir_all(f.site()).unwrap();
-        fs::write(f.site().join("parasite.toml"), config("")).unwrap();
-        let page = |i: usize, title: &str| {
-            fs::write(
-                f.site().join(format!("p{i}.md")),
-                format!("---\ntitle: {title}\n---\n\nText {i}.\n"),
-            )
-            .unwrap();
+        fs::create_dir_all(f.site().join("notes")).unwrap();
+        fs::write(f.site().join("parasite.toml"), config(false)).unwrap();
+        let page = |path: &str, title: &str| {
+            let text = format!("---\ntitle: {title}\n---\n\nText of {path}.\n");
+            fs::write(f.site().join(path), text).unwrap();
         };
+        page("p0.md", "Page 0");
+        page("p1.md", "Page 1");
+        // the notes, every other number (one goes between two later)
         for i in 0..n {
-            page(i, &format!("Page {i}"));
+            page(&format!("notes/n{:04}.md", 2 * i), &format!("Note {}", 2 * i));
         }
         let build = || f.open(Trust::Untrusted).unwrap().build().unwrap();
         build();
+        assert_eq!(f.open(Trust::Untrusted).unwrap().check().unwrap(), vec![]);
         let one = f.out("p1/index.html");
-        assert!(one.contains(r#"<link rel="prev" href="../p0/" />"#), "{one}");
         assert!(
-            one.contains(r#"<a href="../p1/" aria-current="page">One</a>"#),
+            one.contains(
+                r#"<details class="side" data-src="../assets/sidebar.html"><summary>Pages</summary>"#
+            ) && one.contains(r#"<a href="../assets/sidebar.html">All pages</a>"#),
             "{one}"
         );
-        // a page the sidebar does not name, or its text changed: itself
-        page(n, "New");
+        assert!(
+            !one.contains("rel=\"prev\"") && !one.contains("class=\"pager\""),
+            "{one}"
+        );
+        let side = f.out("assets/sidebar.html");
+        assert!(side.contains(r#"<li><a href="../p1/">One</a></li>"#), "{side}");
+        assert!(side.contains(r#"<a href="../notes/n0002/">Note 2</a>"#), "{side}");
+        assert!(!side.contains("aria-current"), "{side}");
+        // a page the sidebar does not name, or a page's text: itself
+        page("q.md", "Q");
         assert_eq!(build(), stats(1, 1, 1));
-        page(5, "Page 5, again");
+        page("p1.md", "Page 1\n---\n\nMore text.");
         assert_eq!(build(), stats(1, 1, 1));
-        // the title of a page it names by its title: every page
-        page(0, "Page zero");
-        assert_eq!(build(), stats(1, n + 1, n + 1));
-        assert!(f.out("p3/index.html").contains(">Page zero</a>"));
-        // a page added to it: every page, nothing read
-        fs::write(f.site().join("parasite.toml"), config(", { href = \"p2.md\" }")).unwrap();
-        assert_eq!(build(), stats(0, n + 1, n + 1));
+        // a page added to the sidebar (`auto`): itself and the file
+        page("notes/n0005.md", "Note 5");
+        assert_eq!(build(), stats(1, 2, 2));
+        assert!(f.out("assets/sidebar.html").contains(">Note 5</a>"));
+        // the title of a page it names by its title: it and the file
+        page("p0.md", "Page zero");
+        assert_eq!(build(), stats(1, 2, 2));
+        assert!(f.out("assets/sidebar.html").contains(">Page zero</a>"));
+        // previous and next turned on: a change to the config, every page
+        // and the file (written but the file and `q`, which it names not)
+        fs::write(f.site().join("parasite.toml"), config(true)).unwrap();
+        let all = n + 4;
+        assert_eq!(build(), stats(0, all + 1, all - 1));
+        let five = f.out("notes/n0005/index.html");
+        assert!(
+            five.contains(r#"<link rel="prev" href="../../notes/n0004/" />"#)
+                && five.contains(r#"<link rel="next" href="../../notes/n0006/" />"#),
+            "{five}"
+        );
+        // a page added: itself, the file, its previous and next
+        page("notes/n0003.md", "Note 3");
+        assert_eq!(build(), stats(1, 4, 4));
+        assert!(
+            f.out("notes/n0004/index.html")
+                .contains(r#"rel="prev">← Note 3</a>"#)
+        );
+        assert!(
+            f.out("notes/n0002/index.html")
+                .contains(r#"rel="next">Note 3 →</a>"#)
+        );
+        // retitled: the same four
+        page("notes/n0003.md", "Note three");
+        assert_eq!(build(), stats(1, 4, 4));
     }
 }
 
@@ -1107,11 +1147,13 @@ fn a_sidebar_is_a_site_input() {
 /// lists costs one render and write more (1 read, 2 renders, 2 writes) in a
 /// site of 10 and of 1,000 pages, and so does a new title of one; a change
 /// to a listed page's text past what the listing shows, 1, 1, 1. Several
-/// sidebars: a page shows the one naming it, none if none does.
+/// sidebars: a page shows the one naming it (each a file of its own), none
+/// if none does.
 #[test]
 fn listings_and_sidebars() {
     const CONFIG: &str = r#"[site]
 theme = "para"
+page-navigation = true
 
 [[sidebars]]
 contents = [{ href = "rooms/index.md", menu = [{ href = "rooms/chat-1.md" }] }]
@@ -1183,7 +1225,15 @@ contents = [{ href = "other/p0.md" }, { href = "other/p1.md" }]
         // the sidebars: each on the pages it names, with their previous
         // and next; none elsewhere
         let chat = f.out("rooms/chat-1/index.html");
-        assert!(chat.contains(r#"aria-current="page">Chat 1</a>"#), "{chat}");
+        assert!(
+            chat.contains(r#"data-src="../../assets/sidebar-1.html""#),
+            "{chat}"
+        );
+        let side = f.out("assets/sidebar-1.html");
+        assert!(
+            side.contains(r#"<a href="../rooms/chat-1/">Chat 1</a>"#),
+            "{side}"
+        );
         assert!(
             chat.contains(r#"<link rel="prev" href="../../rooms/" />"#),
             "{chat}"
@@ -1193,7 +1243,8 @@ contents = [{ href = "other/p0.md" }, { href = "other/p1.md" }]
             p1.contains(r#"<link rel="prev" href="../../other/p0/" />"#),
             "{p1}"
         );
-        assert!(!p1.contains("Chat 1"), "{p1}");
+        assert!(p1.contains(r#"data-src="../../assets/sidebar-2.html""#), "{p1}");
+        assert!(!f.site().join("output/assets/sidebar.html").exists());
         assert!(!f.out("notes/a/index.html").contains(r#"class="side""#));
         // one more page listed: itself and the listing's page
         note("c", "Gamma", "First words of gamma.");

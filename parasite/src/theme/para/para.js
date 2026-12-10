@@ -1,5 +1,5 @@
-// para.site's `para` theme: the colour mode, copy buttons on code, and the
-// folds (menus, the sidebar, the contents). Loaded in the head, so the mode
+// para.site's `para` theme: the colour mode, copy buttons on code, the
+// folds (menus, the contents) and the sidebar, fetched. Loaded in the head, so the mode
 // is set before the page is drawn; the rest waits for the document.
 (function () {
   "use strict";
@@ -100,9 +100,41 @@
       select(0);
     });
 
-    // on a narrow screen the sidebar and the contents start folded
+    // on a narrow screen the contents start folded (the sidebar always
+    // does)
     if (!matchMedia("(min-width: 64rem)").matches) {
-      document.querySelectorAll("details.side, details.toc").forEach(function (d) { d.open = false; });
+      document.querySelectorAll("details.toc").forEach(function (d) { d.open = false; });
+    }
+
+    // the sidebar: a file of its own, the same for every page showing it,
+    // fetched now and put in place of its link; its links made from here,
+    // this page's marked current. Without script, or if the fetch fails
+    // (a page opened from a file), the link to it stays.
+    var side = document.querySelector("details.side[data-src]");
+    if (side && window.fetch) {
+      var src = new URL(side.dataset.src, location.href);
+      var bare = function (u) { return u.split(/[?#]/)[0].replace(/\/index\.html$/, "/").replace(/\.html$/, ""); };
+      var here = bare(location.href);
+      fetch(src).then(function (r) {
+        if (!r.ok) throw new Error(r.status);
+        return r.text();
+      }).then(function (text) {
+        var nav = new DOMParser().parseFromString(text, "text/html").querySelector("main nav");
+        var old = side.querySelector("nav");
+        if (!nav || !old) return;
+        nav.querySelectorAll("a[href]").forEach(function (a) {
+          var url = new URL(a.getAttribute("href"), src);
+          a.href = url.href;
+          if (!url.hash && bare(url.href) === here) a.setAttribute("aria-current", "page");
+        });
+        // the reader on its link keeps the focus, on its page's entry
+        var focused = old.contains(document.activeElement);
+        old.replaceWith(document.importNode(nav, true));
+        if (focused) {
+          var to = side.querySelector("[aria-current]") || side.querySelector("nav a");
+          if (to) to.focus();
+        }
+      }).catch(function () {});
     }
 
     // a menu of the bar closes on a click elsewhere and on Escape
