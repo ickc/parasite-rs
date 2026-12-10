@@ -974,7 +974,8 @@ fn a_profile_metadata_file() {
 
 /// Open Graph's image: the page's `image`, or else its first that is a
 /// file of the site, with its alt text; its description: `description`,
-/// else `abstract`'s text, else none (the site's only on the front page);
+/// else `abstract`'s opening sentences, else none (the site's only on the
+/// front page);
 /// a deck's the same tags as the page's, in both themes.
 #[test]
 fn open_graph_image() {
@@ -1011,14 +1012,22 @@ fn open_graph(theme: &str) {
         fs::write(f.site().join(format!("posts/c/{name}.md")), text).unwrap();
     };
     post("first", "");
+    // an author's description is whole, however long
+    let own = "Its own, ".to_string() + &"written by its author at length. ".repeat(8);
+    let own = own.trim_end();
     post(
         "chosen",
-        "image: ../../static/img/b.png\ndescription: Its own\ntags: [t]\n",
+        &format!("image: ../../static/img/b.png\ndescription: {own}\ntags: [t]\n"),
     );
-    // a first image that is no file of the site (a figure a filter fills)
-    let text = "---\ntitle: later\ndate: 2000-01-01\nabstract: |\n  An *abstract*, \"quoted\".\n\n  Two.\nformat: [html, slides, deck]\n---\n\n![Fig](#fig-x)\n\n![B](../../static/img/b.png)\n";
+    // a first image that is no file of the site (a figure a filter fills);
+    // an abstract of two paragraphs, the first over 200 characters
+    let second = "The second sentence says a little more about the post, enough to make the preview long.";
+    let third = "The third sentence goes on further still and pushes the text past the bound of two hundred characters.";
+    let text = format!(
+        "---\ntitle: later\ndate: 2000-01-01\nabstract: |\n  An *abstract*, \"quoted\". {second}\n  {third}\n\n  Two.\nformat: [html, slides, deck]\n---\n\n![Fig](#fig-x)\n\n![B](../../static/img/b.png)\n"
+    );
     let text = match theme {
-        "para" => text.to_string(),
+        "para" => text,
         _ => text.replace(", deck]", "]"),
     };
     fs::write(f.site().join("posts/c/later.md"), text).unwrap();
@@ -1049,9 +1058,14 @@ fn open_graph(theme: &str) {
     // its description, both tags: its own, its abstract's, else none;
     // the site's on the front page only (not a term's, the archive's)
     let name = |page: &str| tag(page, "og:description") + "|" + &tag(page, "description");
-    let abstract_ = "An abstract, “quoted”. Two.";
-    assert_eq!(name("c/chosen/index.html"), "Its own|Its own");
+    // the abstract's opening sentences within 200 characters
+    let abstract_ = format!("An abstract, “quoted”. {second}");
+    assert_eq!(name("c/chosen/index.html"), format!("{own}|{own}"));
     assert_eq!(name("c/later/index.html"), format!("{abstract_}|{abstract_}"));
+    // the page's abstract (shown by `para`) is whole
+    let later = f.out("c/later/index.html");
+    let whole = later.contains("pushes") && later.contains("Two.");
+    assert!(whole || theme != "para", "{theme}: {later}");
     assert_eq!(name("index.html"), "The site|The site");
     for page in ["c/first/index.html", "tags/t/index.html", "archive/index.html"] {
         let page = f.out(page);
@@ -1063,7 +1077,10 @@ fn open_graph(theme: &str) {
     let feed = f.out("rss.xml");
     assert_eq!(feed.matches("<description>").count(), 2, "{feed}");
     assert!(feed.contains("<description>The site</description>"), "{feed}");
-    assert!(feed.contains("<description>Its own</description>"), "{feed}");
+    assert!(
+        feed.contains(&format!("<description>{own}</description>")),
+        "{feed}"
+    );
     // the decks: the page's tags
     for deck in decks {
         assert_eq!(tag(deck, "og:image"), "https://example.org/blog/img/b.png");

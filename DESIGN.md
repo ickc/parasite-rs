@@ -447,7 +447,19 @@ themes (a partial, `og.html`) has Open Graph's `og:title`,
 else its first image that is a file of the site or a URL: not a figure
 a filter fills; `open_graph_image`). A page's description (`og:description`
 and `<meta name="description">`, Open Graph or not) is its `description`,
-else its `abstract`'s text, else none: no tag. Only the front page (the
+whole, else its `abstract`'s opening sentences, else none: no tag. The
+abstract's plain text is cut (`listing::opening`): its first paragraph
+only; whole sentences from the start while they stay within 200
+characters (counted as characters, not bytes), at least the first; a
+first sentence over 200 cut at a space with "…" (at a character, if it
+has no space). A sentence ends at `.`, `?` or `!`, with any closing quotes
+or brackets after it, before a space or the end, or at `。`, `？` or `！`
+with no space; a single capital's dot ("J. Smith", "U.S.") is no end,
+and a dot inside a number ("3.5") has no space after it. Other
+abbreviations ("e.g.", "Dr.") are taken as a sentence's end. 200 is what
+previews show: X cuts a card's description at 200, Facebook's and
+LinkedIn's cards show about two lines of it, search results about 160.
+Only the front page (the
 root, `index.html`, a source's or the derived listing's) falls back to the
 site's `description`; a page made of the site's lists (the archive, a
 year, a category or tag and their overviews, the search page) has none.
@@ -1086,6 +1098,11 @@ Not built, or built one way, by decision; each a rule with its reason.
 - **A page without a description of its own has none**, not the site's
   (only the front page has the site's): "I'd rather it have no
   description than to use the site's as the page's."
+- **A preview's description from an abstract is its opening sentence or
+  two**, within 200 characters (see "Open Graph"), as the previous
+  generator showed: a whole abstract of several paragraphs is more than
+  any preview shows. A `description` the author wrote is used whole, and
+  the abstract on the page and in listings is untouched.
 - **Decks are each page's choice of pandoc's writers**: slidy as pandoc
   gives it; reveal.js as pandoc's own writer, a pinned copy, one small
   style sheet following the theme, none of Quarto's layer unless a deck
