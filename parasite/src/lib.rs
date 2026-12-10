@@ -511,6 +511,7 @@ impl Site {
             format: "json".into(),
             template: self.profiles[HTML].template.clone(),
             variables: BTreeMap::new(),
+            page_filters: vec![],
             filters: vec![],
             toc: None,
             bibliography: self.citeproc[0].clone(),
@@ -1669,14 +1670,14 @@ impl Site {
         if pdf.is_some() {
             variables.clear();
         }
-        let (toc, mut filters, dir) = page.map_or((None, vec![], None), |p| (p.toc, p.filters, p.dir));
-        filters.extend(profile.filters.iter().cloned());
+        let (toc, page_filters, dir) = page.map_or((None, vec![], None), |p| (p.toc, p.filters, p.dir));
         let division = doc.meta.get("top-level-division").map(panir::stringify);
         let writer = Writer {
             format,
             template: profile.template.clone(),
             variables,
-            filters,
+            page_filters,
+            filters: profile.filters.clone(),
             toc,
             // a source's page: citeproc (a derived page cites nothing)
             bibliography: dir.as_ref().and(self.citeproc[0].clone()),

@@ -692,10 +692,14 @@ fn profiles_and_filters() {
 filters = [{{ wasm = "f/q.wasm" }}, {{ lua = "f/l.lua" }}, {{ external = "f/ext.sh" }}]
 bibliography = "refs.yaml"
 
+[filters]
+"here.sh" = {{ external = "f/ext.sh" }}
+
 [profiles.html]
 label = "Report"
 css = ["https://example.org/x.css"]
 email-obfuscation = "javascript"
+filters = [{{ external = "f/ext.sh" }}]
 
 [profiles.slides.filters]
 
@@ -715,7 +719,12 @@ tex.packages = ["physics"]
         "function Str(s) if s.text == 'lua' then return pandoc.Str('LUA') end end\n",
     )
     .unwrap();
-    fs::write(site.join("f/ext.sh"), "#!/bin/sh\nexec sed s/extmark/EXTMARK/g\n").unwrap();
+    // (each run marks the first mark left with the directory it runs in)
+    fs::write(
+        site.join("f/ext.sh"),
+        "#!/bin/sh\nexec sed \"s/extmark/EXT-$(basename \"$PWD\")/\"\n",
+    )
+    .unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -728,7 +737,7 @@ tex.packages = ["physics"]
     .unwrap();
     fs::write(
         site.join("posts/c/two.md"),
-        "---\ntitle: Two\ndate: 2001-01-01\nformat:\n  html: default\n  slides:\n    metadata:\n      author: Slide Author\nnocite: |\n  @*\n---\n\n# One\n\nquiet lua extmark $x^2$ <me@example.org>\n\n::: {.content-visible when-format=\"html\"}\nonly-html\n:::\n\n::: {.content-hidden when-format=\"html\"}\nonly-slides\n:::\n",
+        "---\ntitle: Two\ndate: 2001-01-01\nformat:\n  html: default\n  slides:\n    metadata:\n      author: Slide Author\nnocite: |\n  @*\nfilters: [here.sh]\n---\n\n# One\n\nquiet lua extmark extmark extmark $x^2$ <me@example.org>\n\n::: {.content-visible when-format=\"html\"}\nonly-html\n:::\n\n::: {.content-hidden when-format=\"html\"}\nonly-slides\n:::\n",
     )
     .unwrap();
 
@@ -744,6 +753,8 @@ tex.packages = ["physics"]
     assert_eq!(
         warnings,
         [
+            format!("filters.\"here.sh\": filter `f/ext.sh`: {programs}: skipped"),
+            format!("profile `html`: filter `f/ext.sh`: {programs}: skipped"),
             format!("profile `pdf`: PDF: {programs}: skipped"),
             format!("read: filter `f/ext.sh`: {programs}: skipped"),
             "read: filter `f/l.lua`: an untrusted site's Lua filters are not run: skipped".into(),
@@ -756,7 +767,7 @@ tex.packages = ["physics"]
         (&slides, "only-slides", "only-html"),
     ] {
         assert!(out.contains(mine) && !out.contains(other), "{out}");
-        assert!(out.contains("Quiet lua extmark"), "{out}");
+        assert!(out.contains("Quiet lua extmark extmark extmark"), "{out}");
         assert!(out.contains(r#"\(x^2\)"#), "{out}");
         assert!(
             out.contains(r#"<script src="../../assets/js/mathjax-config.js"></script>"#),
@@ -795,7 +806,17 @@ tex.packages = ["physics"]
     let page = f.out("c/two/index.html");
     assert!(page.contains("Quiet LUA"), "{page}");
     if cfg!(all(unix, feature = "subprocess")) {
-        assert!(page.contains("EXTMARK"), "{page}");
+        // the read's and the profile's in the site's directory (the
+        // Python generator's), the page's own in its (Quarto's)
+        let here = site
+            .output()
+            .parent()
+            .unwrap()
+            .file_name()
+            .unwrap()
+            .to_string_lossy();
+        let marks = format!("EXT-{here} EXT-c EXT-{here}");
+        assert!(page.contains(&marks), "{page}");
         // (the PDF profile is made: no page asks for it)
         assert!(warned(&site).is_empty(), "{:?}", warned(&site));
     }
