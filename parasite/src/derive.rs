@@ -72,8 +72,7 @@ pub(crate) fn derive<'a>(
             ));
         }
         for (kind, title, groups) in [("categories", "Categories", categories), ("tags", "Tags", tags)] {
-            let links = groups.keys().map(|g| (format!("{g}/"), g.to_string()));
-            out.push(article(&format!("{kind}/"), title, vec![list(links)]));
+            out.push(overview(&format!("{kind}/"), title, &groups));
             for (g, posts) in groups {
                 out.extend(listing(&format!("{kind}/{g}/"), g, &posts, site));
             }
@@ -303,10 +302,43 @@ fn year_page(url: &str, title: &str, posts: &[&Record]) -> (String, Derived) {
             blocks.extend(month_list(url, month, std::mem::take(&mut items)));
         }
         month = m;
-        let title = if p.title.is_empty() { &p.url } else { &p.title };
-        items.push((p.url.clone(), format!("{} — {title}", p.date)));
+        items.push(entry(p));
     }
     blocks.extend(month_list(url, month, items));
+    article(url, title, blocks)
+}
+
+/// A post as a list shows it: `(url, "date — title")`.
+fn entry(p: &Record) -> (String, String) {
+    let title = if p.title.is_empty() { &p.url } else { &p.title };
+    (p.url.clone(), format!("{} — {title}", p.date))
+}
+
+/// A taxonomy's overview (`categories/`, `tags/`): each term, a heading
+/// linked to its page, and under it all its posts, newest first, as a
+/// year's page lists them; a reader reaches every post from this one page.
+/// It is keyed by its document as every derived page: a post added to a
+/// term, or retitled, renders it again (one render, at any site size; its
+/// bytes grow with the site, as the feed's).
+fn overview(url: &str, title: &str, groups: &BTreeMap<&str, Vec<&Record>>) -> (String, Derived) {
+    let mut blocks = Vec::new();
+    for (g, posts) in groups {
+        let link = Link {
+            attr: Attr::default(),
+            content: vec![Inline::Str((*g).into())],
+            target: Target {
+                url: format!("{g}/").into(),
+                title: "".into(),
+            },
+        };
+        blocks.push(Block::Header(Box::new(Header {
+            level: 2,
+            attr: Attr::default(),
+            content: vec![Inline::Link(Box::new(link))],
+        })));
+        let items = posts.iter().map(|p| entry(p));
+        blocks.push(list(items.map(|(to, text)| (relative(url, &to), text))));
+    }
     article(url, title, blocks)
 }
 

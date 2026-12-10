@@ -24,7 +24,8 @@ site. It succeeds the Python generator
 - **Many outputs from one source**: HTML pages, slidy and reveal.js decks,
   PDFs by LaTeX or Typst (trusted sites), per page or per collection.
 - **Blogs and documentation**: collections, listings by year, tags and
-  categories, an RSS feed, sitemaps; listings inside a page (a list, a
+  categories (an overview of each listing every term's posts), an RSS
+  feed, sitemaps; listings inside a page (a list, a
   table, or a pandoc template of the site's); a bar and sidebars, filled
   from a directory and fetched once rather than written into every page;
   previous and next links; aliases; folder metadata; translations, written

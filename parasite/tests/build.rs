@@ -310,16 +310,20 @@ fn the_graph_page_is_a_page_of_the_site() {
 /// DESIGN's test: one more post in a blog of 10 and of 1,000 runs the
 /// same nodes: it is read, rendered and written, and so are the front
 /// page, the archive's year, its tag's page and year, its category's page
-/// and year, the feed, the sitemap's piece of the year and `graph.json`:
-/// 1 read, 10 renders, 10 writes. (The newest 5 are shown, so both blogs
-/// have a page a year for the tag and the category.) A post in two
-/// profiles (page and slides) is one read and one more render and write:
-/// 1, 11, 11. Apart from the nodes, the search step indexes the site again
+/// and year, the overviews of the tags and of the categories (which list
+/// every term's posts), the feed, the sitemap's piece of the year and
+/// `graph.json`: 1 read, 12 renders, 12 writes. (The newest 5 are shown,
+/// so both blogs have a page a year for the tag and the category.) A post
+/// in two profiles (page and slides) is one read and one more render and
+/// write: 1, 13, 13. An older post retitled (not among the newest): itself,
+/// the three year pages listing it, the two overviews and `graph.json`: 1,
+/// 7, 7. Apart from the nodes, the search step indexes the site again
 /// (Pagefind sees the whole site) and writes the few files that changed.
 #[test]
 fn one_more_post_costs_the_same() {
     let mut counts = Vec::new();
     let mut two = Vec::new();
+    let mut retitled = Vec::new();
     for n in [10, 1000] {
         let f = Fixture::blog(n);
         let mut site = f.open(Trust::Untrusted).unwrap();
@@ -338,11 +342,25 @@ fn one_more_post_costs_the_same() {
         let text = text.replacen("tags:", "format: [html, slides]\ntags:", 1);
         fs::write(f.site().join(format!("posts/c/p{}.md", n + 2)), text).unwrap();
         two.push(f.open(Trust::Untrusted).unwrap().build().unwrap());
+        let p2 = f.site().join("posts/c/p2.md");
+        let text = fs::read_to_string(&p2).unwrap();
+        fs::write(&p2, text.replace("title: Post 2", "title: Post two")).unwrap();
+        retitled.push(f.open(Trust::Untrusted).unwrap().build().unwrap());
+        let overview = f.out("tags/index.html");
+        assert!(
+            overview.contains(r#"<h2><a href="t/">t</a></h2>"#)
+                && overview.contains(r#"<a href="../c/p2/">2000-01-03 — Post two</a>"#),
+            "{overview}"
+        );
     }
-    eprintln!("one more post: {counts:?}; in two profiles: {two:?}");
+    eprintln!("one more post: {counts:?}; in two profiles: {two:?}; retitled: {retitled:?}");
     let nodes = |s: &Stats| Stats { search: 0, ..*s };
-    assert!(counts.iter().all(|c| nodes(c) == stats(1, 10, 10)), "{counts:?}");
-    assert!(two.iter().all(|c| nodes(c) == stats(1, 11, 11)), "{two:?}");
+    assert!(counts.iter().all(|c| nodes(c) == stats(1, 12, 12)), "{counts:?}");
+    assert!(two.iter().all(|c| nodes(c) == stats(1, 13, 13)), "{two:?}");
+    assert!(
+        retitled.iter().all(|c| nodes(c) == stats(1, 7, 7)),
+        "{retitled:?}"
+    );
     // the search step: a few of Pagefind's files (the new page's fragment,
     // an index chunk or two, its meta and entry, the filters)
     let search = if cfg!(feature = "search") { 1..=8 } else { 0..=0 };
@@ -406,8 +424,8 @@ fn the_site_years_are_one_value() {
 }
 
 /// A post naming a file of the media directory: the file is copied, a
-/// node of its own (a write), and nothing else runs for it: 1 read, 10
-/// renders and 11 writes in a blog of 10 and of 1,000 (the image is new
+/// node of its own (a write), and nothing else runs for it: 1 read, 12
+/// renders and 13 writes in a blog of 10 and of 1,000 (the image is new
 /// with the post).
 #[test]
 fn one_more_post_naming_an_image_costs_the_same() {
@@ -436,7 +454,7 @@ fn one_more_post_naming_an_image_costs_the_same() {
     assert!(
         counts
             .iter()
-            .all(|c| Stats { search: 0, ..*c } == stats(1, 10, 11)),
+            .all(|c| Stats { search: 0, ..*c } == stats(1, 12, 13)),
         "{counts:?}"
     );
 }
@@ -1210,6 +1228,13 @@ fn both_themes_build_the_a11y_fixture() {
             assert!(missing.contains(&format!(r#"href="/{href}""#)), "{missing}");
         }
         assert!(!missing.contains(r#"href="content/""#), "{missing}");
+        // the tags' overview: each tag linked to its page, its posts under it
+        let tags = f.out("tags/index.html");
+        assert!(
+            tags.contains(r#"<h2><a href="two/">two</a></h2>"#)
+                && tags.contains(r#"<li><a href="../second/">2026-12-02 — A second post</a></li>"#),
+            "{tags}"
+        );
         if theme == "para" {
             assert!(
                 home.contains(r#"<details class="callout callout-caution"><summary"#),
@@ -1791,6 +1816,53 @@ fn an_included_file_is_a_dependency() {
     );
     assert!(inc.contains(r#"<div data-include="../../shared.md">"#), "{inc}");
     assert_eq!(site.check().unwrap(), vec![]);
+}
+
+/// A file included as raw content is a dependency of its page as every
+/// included file is, in each form: the step's raw form (a code block with
+/// `raw`), an include inside a raw block, and the page's
+/// `include-after-body`. The step makes each a raw block, which carries no
+/// mark: the paths are recorded before it. A change to one reads its page
+/// again and nothing else: 1, 1, 1.
+#[test]
+fn a_file_included_raw_is_a_dependency() {
+    let f = Fixture::new();
+    let site = f.site();
+    fs::write(
+        site.join("parasite.toml"),
+        "[[collections]]\ndir = \"\"\nexclude = [\"parts\"]\n\n[read]\ninclude-roots = []\n",
+    )
+    .unwrap();
+    fs::create_dir(site.join("parts")).unwrap();
+    let parts = ["code", "block", "after"];
+    for p in parts {
+        fs::write(site.join(format!("parts/{p}.html")), format!("<p>{p} one</p>\n")).unwrap();
+    }
+    fs::write(
+        site.join("sub/raw.md"),
+        "---\ninclude-after-body: ../parts/after.html\n---\n\n# Raw\n\n```{include=\"../parts/code.html\" raw=\"html\"}\n```\n\n```{=html}\n{{< include ../parts/block.html >}}\n```\n",
+    )
+    .unwrap();
+    let mut site = f.open(Trust::Untrusted).unwrap();
+    site.build().unwrap();
+    let raw = f.out("sub/raw/index.html");
+    for p in parts {
+        assert!(raw.contains(&format!("<p>{p} one</p>")), "{raw}");
+    }
+    for p in parts {
+        fs::write(
+            f.site().join(format!("parts/{p}.html")),
+            format!("<p>{p} two</p>\n"),
+        )
+        .unwrap();
+        assert_eq!(
+            f.open(Trust::Untrusted).unwrap().build().unwrap(),
+            stats(1, 1, 1),
+            "{p}"
+        );
+        let raw = f.out("sub/raw/index.html");
+        assert!(raw.contains(&format!("<p>{p} two</p>")), "{p}: {raw}");
+    }
 }
 
 /// A multilingual blog (kcic.github.io's): a post's version written by
