@@ -86,6 +86,40 @@ struct Theme {
 const SLIDY: (&str, &str) = ("slidy.html", include_str!("theme/bootblog4/slidy.html"));
 /// Open Graph's tags, a partial of every page and deck of both themes.
 const OG: (&str, &str) = ("og.html", include_str!("theme/para/og.html"));
+/// How deep the `para` theme's navigation may go (a bar's, a menu's, a
+/// sidebar's sections in sections): one partial a level, as pandoc's
+/// templates expand a partial when the template is compiled, at every
+/// call, and a partial naming itself would be expanded to their limit, 50
+/// levels, each read and parsed again (most of a small page's time). A
+/// deeper navigation is an error, not cut.
+const NAV_DEPTH: usize = 8;
+
+/// The `para` theme's entry partials, `item.html` (level 1), `item2.html`,
+/// ... `item{NAV_DEPTH}.html`: the theme's `item.html` for the odd levels
+/// (its sections under `menu`), its `item2.html` for the even ones (under
+/// `items`), each naming the next level's, the last none (it has no
+/// sections: `Nav::depth`).
+fn nav_levels() -> Vec<(String, String)> {
+    let name = |k: usize| match k {
+        1 => "item".to_string(),
+        k => format!("item{k}"),
+    };
+    (1..=NAV_DEPTH)
+        .map(|k| {
+            let (text, key, next) = match k % 2 {
+                1 => (include_str!("theme/para/item.html"), "menu", "item2"),
+                _ => (include_str!("theme/para/item2.html"), "items", "item"),
+            };
+            let call = format!("${{ it.{key}:{next}() }}");
+            let to = match k {
+                NAV_DEPTH => String::new(),
+                k => format!("${{ it.{key}:{}() }}", name(k + 1)),
+            };
+            (format!("{}.html", name(k)), text.replace(&call, &to))
+        })
+        .collect()
+}
+
 /// bootblog4, the default: its style sheets in one file.
 const BOOTBLOG4: Theme = Theme {
     name: "bootblog4",
@@ -112,8 +146,6 @@ const PARA: Theme = Theme {
     name: "para",
     templates: &[
         ("page.html", include_str!("theme/para/page.html")),
-        ("item.html", include_str!("theme/para/item.html")),
-        ("item2.html", include_str!("theme/para/item2.html")),
         ("sidebar.html", include_str!("theme/para/sidebar.html")),
         ("revealjs.html", include_str!("theme/para/revealjs.html")),
         SLIDY,
@@ -462,6 +494,11 @@ impl Site {
                 for (name, text) in t.templates {
                     write_file(&theme.join(name), text.as_bytes())?;
                 }
+                if t.name == PARA.name {
+                    for (name, text) in nav_levels() {
+                        write_file(&theme.join(name), text.as_bytes())?;
+                    }
+                }
                 theme
             }
             (None, t) => confined(&root, &root.join(t.as_ref().expect("a theme")), trust)?,
@@ -706,7 +743,7 @@ impl Site {
         // page shows of the whole site (its years, the feed), for a
         // preview: a build sets them again
         site.place_all();
-        (site.nav, site.navs) = site.resolve_nav();
+        (site.nav, site.navs) = site.resolve_nav()?;
         let records = site.index.sources.values().map(|s| &s.record);
         let records = records.filter(|r| !r.draft);
         site.years = years(records.clone().map(|r| r.date.as_str()));
@@ -1072,7 +1109,8 @@ impl Site {
     /// The navigation bar and the sidebar, from the config and the pages'
     /// records as they are placed now; and the bars of the languages with
     /// their own (their keys in the first's: a site input).
-    fn resolve_nav(&self) -> (nav::Nav, BTreeMap<String, nav::Nav>) {
+    /// With the `para` theme, deeper than [`NAV_DEPTH`] is an error.
+    fn resolve_nav(&self) -> Result<(nav::Nav, BTreeMap<String, nav::Nav>)> {
         let pages: nav::Pages = (self.index.sources.iter())
             .filter(|s| !s.1.record.draft)
             .map(|(p, s)| (p.as_str(), (s.record.url.as_str(), title(&s.record))))
@@ -1095,7 +1133,19 @@ impl Site {
             nav.key = key(&[&nav.key, &n.key]);
             navs.insert(l.clone(), n);
         }
-        (nav, navs)
+        let depth = navs
+            .values()
+            .chain([&nav])
+            .map(nav::Nav::depth)
+            .max()
+            .unwrap_or(0);
+        if self.para() && depth > NAV_DEPTH {
+            return Err(Error(format!(
+                "the navigation is {depth} levels deep: the para theme shows {NAV_DEPTH} at most \
+                 (sections in sections in the bar, a menu or a sidebar)"
+            )));
+        }
+        Ok((nav, navs))
     }
 
     /// The site's language of `lang` (`translations`) that `lang` is, or
@@ -1276,7 +1326,7 @@ impl Site {
         }
 
         self.place_all();
-        (self.nav, self.navs) = self.resolve_nav();
+        (self.nav, self.navs) = self.resolve_nav()?;
         self.warnings = self.left_out.clone();
         let records = || {
             self.index
