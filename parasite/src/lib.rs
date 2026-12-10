@@ -830,7 +830,14 @@ impl Site {
         let langs = &self.config.translations;
         let stem_html = |p: &str| self.stem_html(p);
         place_source(&mut record, &rel, self.collection(&rel), langs, stem_html, has);
-        self.page(&rel, &record, doc, HTML, None)
+        // the pages it links to that no build has placed, there now
+        let new = (record.links.iter()).filter(|l| !self.index.sources.contains_key(*l));
+        let there =
+            |l: &&String| confined(&self.root, &self.root.join(l), self.trust).is_ok_and(|f| f.is_file());
+        let placed = new
+            .filter(there)
+            .filter_map(|l| Some((l.clone(), self.page_url(Path::new(l))?)));
+        self.page(&rel, &record, doc, HTML, None, &placed.collect())
     }
 
     /// What `url` of the site is without a build, for a preview's frame:
@@ -2056,7 +2063,14 @@ impl Site {
         doc: Option<&Document>,
     ) -> Result<Vec<u8>> {
         let record = &self.index.sources[path].record;
-        self.page(path, record, self.document(path, doc)?, name, version)
+        self.page(
+            path,
+            record,
+            self.document(path, doc)?,
+            name,
+            version,
+            &BTreeMap::new(),
+        )
     }
 
     /// A source's document: `doc` if just read, else the cache's.
@@ -2132,7 +2146,9 @@ impl Site {
     /// its links to other sources made links to their pages and its images
     /// and links to files to where they are in the output, links to its
     /// other outputs and its versions; its version in `version` if given
-    /// (made by conversion).
+    /// (made by conversion). The pages it links to are found in the
+    /// records, else in `placed` (a preview's: those no build has placed).
+    #[allow(clippy::too_many_arguments)]
     fn page(
         &self,
         path: &str,
@@ -2140,6 +2156,7 @@ impl Site {
         mut doc: Document,
         name: &str,
         version: Option<&str>,
+        placed: &BTreeMap<String, String>,
     ) -> Result<Vec<u8>> {
         profile::for_profile(&mut doc, name);
         // its profile's metadata file, under its own
@@ -2249,6 +2266,7 @@ impl Site {
             &'a Record,
             &'a str,
             Option<Vec<(PathBuf, String)>>,
+            &'a BTreeMap<String, String>,
         );
         impl panir::VisitMut for Links<'_> {
             fn visit_inline(&mut self, x: &mut Inline) {
@@ -2259,9 +2277,10 @@ impl Site {
                 };
                 let here = self.3;
                 if let Some((target, fragment)) = local_page(self.1, url)
-                    && let Some(t) = self.0.index.sources.get(&target)
+                    && let Some(to) = (self.0.index.sources.get(&target).map(|t| &t.record.url))
+                        .or_else(|| self.5.get(&target))
                 {
-                    *url = format!("{}{fragment}", relative(here, &t.record.url)).into();
+                    *url = format!("{}{fragment}", relative(here, to)).into();
                 } else if let (true, Some(pictures)) = (image, &mut self.4)
                     && let Some((out, src)) = self.2.files.get(url.as_str())
                     && !src.is_empty()
@@ -2278,7 +2297,7 @@ impl Site {
                 panir::walk_inline(self, x);
             }
         }
-        let mut links = Links(self, path, record, &from, pdf.then(Vec::new));
+        let mut links = Links(self, path, record, &from, pdf.then(Vec::new), placed);
         panir::VisitMut::visit_pandoc(&mut links, &mut doc);
         let pictures = links.4.unwrap_or_default();
         // its listings, in their divs or after its content (its `listing`
