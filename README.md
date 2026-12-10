@@ -65,7 +65,10 @@ stops it at once.
 The tarball holds `bin/para` (a launcher), `libexec/para` (the binary,
 default features), libpandoc's shared library in `lib/`,
 `share/libpandoc/libpandoc.wasm` (for untrusted sites), and
-`share/doc/para/` (the licences, libpandoc's notices, and `BUILDINFO`: the
+`share/doc/para/` (`LICENSE`, `THIRD-PARTY-NOTICES.txt`: the Rust crates
+linked in and the web assets compiled in, each with its licence text;
+libpandoc's `libpandoc-COPYING.md` and notices, with the pointer to its
+source; and `BUILDINFO`: the
 commit, the run that built it, and the libpandoc files it holds by
 checksum). The programs a site may start (`pixi.toml`) are not in it.
 
@@ -202,3 +205,9 @@ The built-in themes' templates derive from pandoc's (BSD-3-Clause), and
 bootblog4's style sheets from Bootstrap, Nikola (MIT) and docutils
 (BSD-2-Clause): see each theme's README. A binary linked with libpandoc
 (GPL-2.0-or-later, as pandoc is) is distributed under the GPL.
+
+The release's `share/doc/para/THIRD-PARTY-NOTICES.txt` lists the crates the
+binary links and the assets above, each with its licence: it is made by
+`scripts/notices` (`cargo-about`; `about.toml` lists the licences accepted,
+and a new one fails the build until it is read and added; `scripts/ci-local`
+checks it when `cargo-about` is installed).

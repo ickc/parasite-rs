@@ -50,9 +50,10 @@ jobs:
   # para-PLATFORM.tar.gz: bin/para (a launcher pointing at libpandoc.wasm),
   # libexec/para (the binary, default features, finding libpandoc by the
   # relative rpath $ORIGIN/../lib), lib/ (libpandoc's shared library),
-  # share/libpandoc/libpandoc.wasm, share/doc/para/ (licences, notices,
-  # BUILDINFO); and its checksum, made here. No build cache: a release is
-  # built from the commit alone. Linux on Ubuntu 22.04, so that the binary
+  # share/libpandoc/libpandoc.wasm, share/doc/para/ (licences, notices:
+  # para's own THIRD-PARTY-NOTICES.txt and libpandoc's, BUILDINFO); and its
+  # checksum, made here. No build cache: a release is built from the commit
+  # alone. Linux on Ubuntu 22.04, so that the binary
   # needs glibc 2.35 at most.
   package:
     strategy:
@@ -96,6 +97,24 @@ jobs:
           LIBPANDOC_RPATH: $ORIGIN/../lib
           PARA_COMMIT: ${{ github.sha }}
         run: cargo build --release --locked -p para
+      # cargo-about's release binary, by checksum (seconds; `cargo install`
+      # would build it, about 2 minutes, on each platform)
+      - name: cargo-about
+        run: |
+          v=0.8.4
+          case "$PLATFORM" in
+            linux-64) t=x86_64-unknown-linux-musl; sum=c7381aa0cdc41fc0ee662cec8daa260da7817ad8ddea04cd4ddad425460adf14 ;;
+            osx-arm64) t=aarch64-apple-darwin; sum=d5255ead3ac861a11c785bf19d4f70f16e59ac8b9519c312da61213d3d57351d ;;
+          esac
+          f="cargo-about-$v-$t.tar.gz"
+          mkdir -p "$RUNNER_TEMP/about"
+          cd "$RUNNER_TEMP/about"
+          curl -fsSL --proto '=https' --tlsv1.2 -o "$f" "https://github.com/EmbarkStudios/cargo-about/releases/download/$v/$f"
+          echo "$sum  $f" > "$f.sha256"
+          if command -v sha256sum > /dev/null; then sha256sum -c "$f.sha256"
+          else shasum -a 256 -c "$f.sha256"; fi
+          tar -xzf "$f" --strip-components=1 "cargo-about-$v-$t/cargo-about"
+          echo "$RUNNER_TEMP/about" >> "$GITHUB_PATH"
       - name: Package
         run: |
           lp="$RUNNER_TEMP/libpandoc" pkg="$RUNNER_TEMP/pkg" out="$RUNNER_TEMP/out"
@@ -118,6 +137,8 @@ jobs:
           chmod 755 "$pkg/bin/para"
           doc="$pkg/share/doc/para"
           cp LICENSE README.md "$doc/"
+          # the Rust crates linked in and the web assets compiled in
+          scripts/notices "$doc/THIRD-PARTY-NOTICES.txt"
           cp "$lp/prefix/COPYING.md" "$doc/libpandoc-COPYING.md"
           cp "$lp/prefix/THIRD-PARTY-NOTICES" "$doc/libpandoc-THIRD-PARTY-NOTICES"
           cp "$lp/libpandoc-wasm-THIRD-PARTY-NOTICES.txt" "$doc/"

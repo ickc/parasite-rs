@@ -64,6 +64,7 @@ main() {
     fi
     say "installed $("$dir/bin/para" --version) in $dir"
     say "the command: $dir/bin/para"
+    say "licences and notices: $dir/share/doc/para/"
 }
 
 # A download, tried again twice, 5 then 10 s later, after a failure that

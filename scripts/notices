@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# THIRD-PARTY-NOTICES.txt: the licences of the work of others in a release
+# of para (README, "Licence"):
+#
+#   scripts/notices [OUTPUT]       OUTPUT defaults to target/THIRD-PARTY-NOTICES.txt
+#
+# 1. the Rust crates `para` links, by cargo-about (about.toml: the accepted
+#    licences, the targets; about.hbs: the text). A crate whose licence is
+#    not accepted fails the run: read it, then add it to about.toml.
+# 2. the web assets compiled into the binary, from their LICENSE files in
+#    parasite/src/theme/.
+# libpandoc's own notices come with its release (CI, "package").
+#
+# Needs cargo-about (`cargo install --locked cargo-about@0.8.4`; CI's
+# pin, or its release binary). It reads each crate's licence files from the sources
+# cargo has fetched (--offline: no clearlydefined.io, the same text every run),
+# so build or `cargo fetch` first.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+out=${1:-target/THIRD-PARTY-NOTICES.txt}
+mkdir -p "$(dirname "$out")"
+tmp=$(mktemp "${TMPDIR:-/tmp}/notices.XXXXXX")
+trap 'rm -f "$tmp"' EXIT
+
+cargo about generate --locked --offline --fail -m para/Cargo.toml -o "$tmp" about.hbs
+
+# name, licence and files of each vendored asset: the theme's directory, its
+# LICENSE (the one in the directory, kept with the files)
+asset() {
+    printf '\n\n########################################################################\n'
+    printf '%s\n' "$1"
+    printf '########################################################################\n\n'
+    cat "parasite/src/theme/$2/LICENSE"
+}
+{
+    cat "$tmp"
+    printf '\n\nWeb assets compiled into para\n=============================\n\n'
+    printf 'Copies of other projects (parasite/src/theme/*/README.md say which\n'
+    printf 'version, from where), written into the sites that use them.\n'
+    asset "reveal.js (MIT), a reveal.js deck's scripts and style sheets" revealjs
+    asset "PhotoSwipe (MIT), a gallery's lightbox" photoswipe
+    asset "paragraphic's viewer (AGPL-3.0-or-later), the post graph's" paragraphic
+    asset "the bootblog4 theme's style sheets (MIT; BSD-2-Clause)" bootblog4
+} > "$out"
+echo "notices: $out" >&2
