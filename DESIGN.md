@@ -936,20 +936,68 @@ matter is in the listing page's render key
 ```rust
 let mut site = Site::open(dir, Trust::Untrusted, options)?;
 site.build()?;                    // everything out of date
-site.update(&[changed_path])?;    // an editor, after a save
+site.update(&[changed_path])?;    // after a save
 site.preview(path, text)?;        // one page's HTML from unsaved text
+site.page_url(path);              // where that page is, from the output's root
+site.resource(url);               // what a URL the page names is, with no build
 ```
 
 `open` reads the config and the theme: after a change to either, open the
 site again. The config is the site's `parasite.toml`, or a file the
 builder names (`--config`, `Options::config`), read wherever it is, as
-`-o` is written wherever it is: the builder's choice. `preview` renders
-one page with the site inputs already in memory and skips derive and
-write: an editor's preview builds only the page on screen, with what it
-depends on (the site inputs, the records of the pages it links to). The
-whole-site steps (listings, search, the post graph) are seen after a
-build: a known limitation, accepted for latency. `update` pays the search
-step after each save.
+`-o` is written wherever it is: the builder's choice. Opening makes no
+output directory (a build does). `update` pays the search step after
+each save.
+
+**An editor's preview** builds nothing and writes nothing into the site
+or its output: it opens the site once (`Site` is `Send + Sync`: one site,
+previews from any thread; `a_site_is_send_and_sync`) and asks for the
+page on screen. `para preview PAGE` is the same call from the command
+line.
+
+- **`preview(path, text)`** reads `text` as a build reads the source
+  `path` (one function: includes, folder metadata, galleries, notebooks,
+  the files it names) and renders it in the profile `html` with the site
+  inputs in memory, the other pages as the last build's records in the
+  cache recorded them (links, listings, the navigation, the years, the
+  feed's link), and a page linked that no build has placed by its path.
+  What only a whole build makes (listings' and tags' pages, search, the
+  post graph's data, a sidebar's file) is not made: a listing in the page
+  shows the last build's records, the rest is missing (latency over
+  freshness). Untrusted, it runs what a build runs
+  (wasm filters, the tool pdf2svg), nothing more
+  (`an_untrusted_preview_runs_nothing`). It writes only into the cache:
+  the images it puts beside its page, by their hash, in `preview/`
+  (written under a name of their own, then renamed: previews at once share
+  it; `previews_at_once`), where a build keeps them with the document.
+  A path that is no source is an error; so is a notebook's text that is
+  not its JSON (an editor holding a notebook in another form, Jupytext's
+  Markdown, previews the file as saved). On the accessibility fixture's
+  page (4 KB: citations, listings, an include, a tabset), a preview takes
+  about 60 ms trusted and 240 ms untrusted (pandoc in wasm), the first
+  one twice that.
+- **`page_url(source)`** is the URL of its page from the output's root
+  (`a/b/`, `a/b.html`, `""`), as the last build placed it, else by its
+  path: a preview's frame shows the page there, so that its relative links
+  resolve. A link from the site's root (`/x`) needs the frame at its
+  origin's root.
+- **`resource(url)`** answers what the page then asks for, a path from the
+  output's root: a page of the site is its source
+  (`Resource::Page`, for the editor to open); a built-in theme's asset
+  (reveal.js and the lightbox included) and the MathJax config are bytes;
+  a static file and a `[media]` file (any in the folder, not only those
+  a page names) are the site's file
+  (`Resource::File`), found by the build's own rules (`files::walked_file`
+  is `walk`'s rule for one path; a link leading out of an untrusted site
+  is not followed); an image a preview put beside its page is the cache's.
+  Everything else is none: the front page's and the tags' listings, the
+  feed, the sitemap, `graph.json`, search's files, a sidebar's and a
+  menu's file, other profiles' outputs, aliases. A page degrades without
+  them as it does opened from a file: the sidebar's fold keeps its link,
+  the local graph is not drawn, the search form finds nothing; the
+  browser logs each missing file as a failed request, and the scripts
+  catch each failed fetch (`what_a_preview_asks_for`). A few microseconds
+  a URL.
 
 ## Distribution
 
@@ -1075,6 +1123,12 @@ What is not built yet, one line each, with why it waits.
 - Hooks (a program a site runs before or after a build) are not run: see "Decisions".
 - A gallery's thumbnails made at the build (smaller files, a `srcset`): wants an image library; the pictures sized by the style sheet serve so far.
 - A gallery's captions from a file in its folder: no site has one; the file's name is the `alt`.
+- A preview's images in the cache (`preview/`) are never pruned: one file per distinct image previewed; deleting the cache is safe.
+- A preview's sidebar and fetched menus: none (`resource` gives no `assets/sidebar.html`); one render each from the last build's records would make them, when an editor wants them.
+- A preview is the profile `html` alone: a deck or another profile of the page is seen after a build.
+- A notebook previewed from Jupytext's Markdown: needs that conversion in Rust; until then an editor previews the saved notebook.
+- `resource` finds a page in another language (`x/index.fr.html`) only once a build placed it.
+- `open` writes a built-in theme's templates to the cache again: an editor opening a site while `para build` uses the same cache may fail that build once (an editor may give its own cache, `Options::cache`, at the cost of the last build's records).
 - A gallery's picture replaced under the same name keeps the size the page read until the page is read again (the folder's listing did not change); a JPEG's EXIF orientation is not read, so a rotated photograph opens in the lightbox at the wrong shape.
 
 ## Decisions

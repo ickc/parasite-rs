@@ -10,6 +10,7 @@ use parasite::{Checked, Options, Site, Trust};
 const USAGE: &str = "\
 usage: para build [DIR] [--sandbox] [-o OUTPUT] [--config FILE]
        para check [DIR] [--all] [--sandbox] [-o OUTPUT] [--config FILE]
+       para preview PAGE [DIR] [--sandbox] [-o FILE] [--config FILE]
        para trust [DIR]
        para untrust [DIR]
        para --version
@@ -19,7 +20,9 @@ untrusted unless `para trust` recorded it; --sandbox builds it untrusted
 whatever the record says. -o writes the pages there instead of the config's
 output; --config reads that file instead of the site's parasite.toml. check reads
 the HTML files the last build wrote (build first); --all, every HTML file
-in the output but the site's static files.";
+in the output but the site's static files. preview writes the HTML page of
+the source PAGE, as a build would make it, to standard output (-o: to FILE),
+building nothing.";
 
 fn main() -> ExitCode {
     match run(std::env::args().skip(1).collect()) {
@@ -35,7 +38,7 @@ fn run(args: Vec<String>) -> Result<ExitCode, String> {
     let mut args = args.into_iter();
     let command = args.next().unwrap_or_default();
     let (mut dir, mut sandbox, mut output, mut config) = (None, false, None, None);
-    let mut all = false;
+    let (mut all, mut page) = (false, None);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--sandbox" => sandbox = true,
@@ -45,6 +48,9 @@ fn run(args: Vec<String>) -> Result<ExitCode, String> {
             "-h" | "--help" => {
                 println!("{USAGE}");
                 return Ok(ExitCode::SUCCESS);
+            }
+            _ if command == "preview" && page.is_none() && !a.starts_with('-') => {
+                page = Some(PathBuf::from(a))
             }
             _ if a.starts_with('-') || dir.is_some() => return Err(format!("{a}: unexpected\n{USAGE}")),
             _ => dir = Some(PathBuf::from(a)),
@@ -57,7 +63,8 @@ fn run(args: Vec<String>) -> Result<ExitCode, String> {
             false => Trust::Untrusted,
         };
         let options = Options {
-            output: output.clone(),
+            // (a preview's -o is its page's file)
+            output: output.clone().filter(|_| command != "preview"),
             cache: None,
             config: config.clone(),
         };
@@ -91,6 +98,20 @@ fn run(args: Vec<String>) -> Result<ExitCode, String> {
             eprintln!("{}", checked_line(&checked));
             if !checked.faults.is_empty() {
                 return Ok(ExitCode::FAILURE);
+            }
+        }
+        "preview" => {
+            let page = page.ok_or(format!("preview: no page given\n{USAGE}"))?;
+            let text = fs::read_to_string(&page).map_err(|e| format!("{}: {e}", page.display()))?;
+            let html = open()?
+                .0
+                .preview(&real(&page)?, &text)
+                .map_err(|e| e.to_string())?;
+            match &output {
+                Some(f) => fs::write(f, html).map_err(|e| format!("{}: {e}", f.display()))?,
+                None => {
+                    std::io::Write::write_all(&mut std::io::stdout(), &html).map_err(|e| e.to_string())?
+                }
             }
         }
         "trust" | "untrust" => record(&record_path()?, &dir, command == "trust")?,
