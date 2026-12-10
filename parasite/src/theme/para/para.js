@@ -50,6 +50,12 @@
       box.append(button);
     });
 
+    // a block that scrolls sideways can be focused, to scroll it by keys
+    // (before the tabsets hide their panels)
+    document.querySelectorAll("pre, table").forEach(function (e) {
+      if (e.scrollWidth > e.clientWidth) e.tabIndex = 0;
+    });
+
     // a tabset: its headings (the first's level) become tabs, each over
     // what follows it, chosen by click or arrow keys
     document.querySelectorAll(".panel-tabset").forEach(function (set, n) {
