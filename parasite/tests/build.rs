@@ -432,7 +432,7 @@ fn notebooks_media_and_drafts() {
     );
 }
 
-/// A profile whose pages are files, `{stem}.html` (site-05).
+/// A profile whose pages are files, `{stem}.html` (a site of talks, each a file).
 #[test]
 fn pages_at_stem_html() {
     let f = Fixture::blog(2);
@@ -451,7 +451,7 @@ fn pages_at_stem_html() {
     assert!(f.out("index.html").contains(r#"href="c/p1.html""#));
 }
 
-/// A reveal.js deck beside its article (site-09's talks): its
+/// A reveal.js deck beside its article (a site's talks): its
 /// file `{stem}-slides.html`, pandoc's writer with the page's options
 /// (Quarto's names), reveal.js copied in once; valid XHTML. One more talk
 /// costs its read and its two outputs.
@@ -506,7 +506,7 @@ file = "{stem}-slides.html"
     assert!(site.join("output/assets/revealjs/dist/plugin/notes.js").is_file());
     talk("b");
     assert_eq!(f.open(Trust::Untrusted).unwrap().build().unwrap(), stats(1, 2, 2));
-    // a profile's own `output-file` (site-14's note): the article
+    // a profile's own `output-file` (a note with a deck): the article
     // there, and linked there; the deck at the source's name
     let text = "---\ntitle: D\nformat:\n  revealjs:\n    min-scale: 0.1\n  html:\n    output-file: d-article.html\n---\n\n# S\n";
     fs::write(site.join("talks/d.md"), text).unwrap();
@@ -981,11 +981,11 @@ fn both_themes_build_the_a11y_fixture() {
         let config = fs::read_to_string(f.site().join("parasite.toml")).unwrap();
         let config = config.replace("theme = \"para\"", &format!("theme = \"{theme}\""));
         fs::write(f.site().join("parasite.toml"), config).unwrap();
-        fs::write(f.site().join("404.md"), "# Not here\n\nTry [home](home.md).\n").unwrap();
+        fs::write(f.site().join("404.md"), "# Not here\n\nTry [home](content.md).\n").unwrap();
         let mut site = f.open(Trust::Untrusted).unwrap();
         site.build().unwrap();
         assert_eq!(site.check().unwrap(), vec![]);
-        let home = f.out("home/index.html");
+        let home = f.out("content/index.html");
         let index = f.out("index.html");
         // the front page's two posts, as cards in bootblog4, the preview
         // copied by reference
@@ -998,10 +998,10 @@ fn both_themes_build_the_a11y_fixture() {
         } else {
             "assets/css/all-nocdn.css"
         };
-        for href in [css, "home/"] {
+        for href in [css, "content/"] {
             assert!(missing.contains(&format!(r#"href="/{href}""#)), "{missing}");
         }
-        assert!(!missing.contains(r#"href="home/""#), "{missing}");
+        assert!(!missing.contains(r#"href="content/""#), "{missing}");
         if theme == "para" {
             assert!(
                 home.contains(r#"<details class="callout callout-caution"><summary"#),
@@ -1021,10 +1021,10 @@ fn both_themes_build_the_a11y_fixture() {
             assert!(home.contains("An included paragraph with"), "{home}");
             assert!(
                 f.out("more/other/index.html")
-                    .contains(r#"rel="prev" href="../../home/""#)
+                    .contains(r#"rel="prev" href="../../content/""#)
             );
             assert!(f.site().join("output/assets/para.js").is_file());
-            // Kolen's fonts, from font.kolen.dev, named as his sites name them
+            // the theme's fonts, from font.kolen.dev
             assert!(
                 home.contains(r#"<link rel="stylesheet" href="https://font.kolen.dev/assets/faces.css" />"#),
                 "{home}"
@@ -1142,7 +1142,7 @@ fn a_sidebar_is_a_file_of_its_own() {
 }
 
 /// A menu of the bar that a directory fills (an `auto` entry) is a file of
-/// its own, as a sidebar is (site-10's four): a page carries its label
+/// its own, as a sidebar is (a site's bar has four): a page carries its label
 /// and a link to the file; a menu written out by hand stays in the page. A
 /// page added under that directory costs itself and the files (the menu's,
 /// and here the sidebar's of the same directory), with `page-navigation`
@@ -1458,7 +1458,7 @@ fn a_template_listing_and_a_page_bibliography() {
     }
 }
 
-/// A book of pages resolved before (site-03's): the post graph's
+/// A book of pages resolved before (stubs a site's filter fills): the post graph's
 /// nodes coloured by a front matter list (`keywords`) and called by another
 /// field (`pagetitle`), and, with no bibliography of the site's, a page's
 /// citations those of the works a page's bibliography lists (citeproc's

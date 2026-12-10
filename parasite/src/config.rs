@@ -133,11 +133,11 @@ pub struct Graph {
     pub uncoloured: Vec<String>,
     /// Every page a node, coloured by the front matter's list of that
     /// name: `"categories"` (Quarto's, as paragraphic's quarto preset made
-    /// them), `"keywords"` (pandoc's, site-03's topics).
+    /// them), `"keywords"` (pandoc's: a book's topics).
     pub categories: Option<String>,
     /// The front matter's field a node is called by (`"pagetitle"`:
-    /// site-03's titles, their maths as Unicode, as its paragraphic's
-    /// selector read them); default its title.
+    /// titles holding maths, given again as Unicode, as paragraphic's
+    /// selector can read them); default its title.
     pub title: Option<String>,
     /// Pages never nodes, by their file in the output (`404.html`).
     #[serde(default)]

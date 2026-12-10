@@ -18,9 +18,9 @@
   --warning: light-dark(#8a5a00, #d7a33a);
   --important: light-dark(#6e3fc6, #b9a0f0);
   --caution: light-dark(#b3261e, #f08a80);
-  /* Kolen's families, declared by font.kolen.dev's faces.css (the page's
-     head links it), named as his sites' shared.scss names them, with its
-     fallbacks: they hold if font.kolen.dev is unreachable */
+  /* the families font.kolen.dev's faces.css declares (the page's head
+     links it), with fallbacks: they hold if font.kolen.dev is
+     unreachable */
   --font-body: "TeX Gyre Schola", Georgia, "Times New Roman", serif;
   --font-mono: "JetBrains Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
   --measure: 46rem;

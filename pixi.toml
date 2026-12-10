@@ -16,5 +16,5 @@ pdf2svg = "*"
 # only); its build for libpandoc's pandoc, 3.14
 pandoc-crossref = { version = "*", build = "pandoc3_14_*" }
 # a PDF profile's engine `typst` (a steered program: trusted sites only);
-# site-14's note, as its Python build had it from Typst 0.15
+# a note's PDF, made by Typst
 typst = "*"

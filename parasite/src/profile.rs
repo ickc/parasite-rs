@@ -96,7 +96,7 @@ pub(crate) fn header_includes(meta: &mut panir::Meta, raw: Option<&str>) {
 /// paragraph's lines, quotes straight again (`smart` made them `Quoted`),
 /// code in its backticks; what else Markdown made of the text is its
 /// plain text. Enough for raw code in a format pandoc does not read
-/// (site-14's Typst `#set` and `#show` rules).
+/// (a note's Typst `#set` and `#show` rules).
 fn plain(b: &Block) -> String {
     match b {
         Block::Para(i) | Block::Plain(i) => plain_inlines(i),

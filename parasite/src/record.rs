@@ -79,7 +79,7 @@ pub struct Record {
     /// or not the bibliography has them (pandoc-crossref's `fig:x` too).
     pub cites: Vec<String>,
     /// The works its bibliography lists, by key: citeproc's entries
-    /// (`ref-KEY`) in its document (site-03's references, resolved
+    /// (`ref-KEY`) in its document (a book's references, resolved
     /// before), what the post graph's citations are of when the site
     /// has no bibliography of its own.
     #[serde(default)]
