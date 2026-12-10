@@ -7,10 +7,17 @@
 // top) in each mode there. font.kolen.dev (the `para` theme's fonts) is
 // served from FONTS, where scripts/a11y/run fetched it (the container has
 // no network): each page says which families it loaded, and a page linking
-// font.kolen.dev that did not load its body face fails. Run by
-// scripts/a11y/run, in Playwright's container.
+// font.kolen.dev that did not load its body face fails. The pages are
+// served over localhost from /t (as a site is served: the `para` theme's
+// sidebar is a file each page fetches, which a page opened from a file
+// cannot), and a page with a sidebar has it opened, fetched late on
+// purpose with the focus on its link: the focus must move to the page's
+// own entry (else the first) when the list arrives, and the list is checked as the page.
+// Run by scripts/a11y/run, in Playwright's container.
 "use strict";
 const fs = require("fs");
+const http = require("http");
+const path = require("path");
 const { chromium } = require("playwright");
 
 const AXE = fs.readFileSync(require.resolve("axe-core/axe.min.js"), "utf8");
@@ -41,13 +48,59 @@ async function unseenFocus(page) {
   return unseen;
 }
 
+// /t over HTTP on localhost, read only
+const TYPES = { ".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2" };
+function serve() {
+  const server = http.createServer((req, res) => {
+    const file = path.normalize(decodeURIComponent(new URL(req.url, "http://x").pathname));
+    fs.readFile(file, (err, body) => {
+      if (err || !file.startsWith("/t/")) {
+        res.writeHead(404);
+        return res.end();
+      }
+      res.writeHead(200, { "content-type": TYPES[path.extname(file)] || "application/octet-stream" });
+      res.end(body);
+    });
+  });
+  return new Promise((ok) => server.listen(0, "127.0.0.1", () => ok(server)));
+}
+
+// a page's sidebar opened, its file held back a moment while the focus
+// is on its link: what is wrong, if anything
+async function sidebar(page, release) {
+  if (!(await page.$("details.side[data-src]"))) return null;
+  await page.click("details.side > summary");
+  await page.focus("details.side nav a");
+  release();
+  try {
+    await page.waitForSelector("details.side nav ul", { timeout: 5000 });
+  } catch (e) {
+    return "sidebar-not-fetched";
+  }
+  // on the page's entry, else the first
+  const kept = await page.evaluate(() => {
+    const nav = document.querySelector("details.side nav");
+    const to = nav.querySelector("[aria-current]") || nav.querySelector("a");
+    return document.activeElement === to;
+  });
+  return kept ? null : "sidebar-focus-lost";
+}
 (async () => {
+  const server = await serve();
+  const origin = `http://127.0.0.1:${server.address().port}`;
   const browser = await chromium.launch();
   let failed = 0;
   for (const arg of process.argv.slice(2)) {
     const file = arg;
     for (const colorScheme of ["light", "dark"]) {
       const page = await browser.newPage({ colorScheme, viewport: { width: 1280, height: 900 } });
+      let release;
+      const held = new Promise((ok) => { release = ok; });
+      await page.route(/\/assets\/sidebar(-\d+)?\.html$/, async (route) => {
+        if (route.request().resourceType() !== "fetch") return route.continue();
+        await held;
+        return route.continue();
+      });
       await page.route("https://font.kolen.dev/assets/*", (route) => {
         const name = new URL(route.request().url()).pathname.split("/").pop();
         const path = `${FONTS}/${name}`;
@@ -55,7 +108,8 @@ async function unseenFocus(page) {
         const type = name.endsWith(".css") ? "text/css" : "font/woff2";
         return route.fulfill({ path, contentType: type, headers: { "access-control-allow-origin": "*" } });
       });
-      await page.goto("file://" + file, { waitUntil: "load" });
+      await page.goto(origin + file, { waitUntil: "load" });
+      const side = await sidebar(page, release);
       const [linked, fonts] = await page.evaluate(async () => {
         await document.fonts.ready;
         const loaded = [...document.fonts].filter((f) => f.status === "loaded");
@@ -83,7 +137,8 @@ async function unseenFocus(page) {
       const note = review ? ` (contrast to review by eye: ${review.nodes.length})` : "";
       const unloaded = linked && !fonts.includes(BODY) ? 1 : 0;
       if (unloaded) lines.push(`  font-not-loaded 1: ${BODY}`);
-      const count = result.violations.reduce((n, v) => n + v.nodes.length, 0) + unseen.length + unloaded;
+      if (side) lines.push(`  ${side} 1: details.side`);
+      const count = result.violations.reduce((n, v) => n + v.nodes.length, 0) + unseen.length + unloaded + (side ? 1 : 0);
       console.log(`${file} ${colorScheme}: ${count} violations${note}; fonts: ${fonts || "none loaded"}`);
       if (review && process.env.A11Y_ALL) {
         lines.push(`  to review: ${review.nodes.map((n) => n.target.join(" ")).join("; ")}`);
@@ -94,5 +149,6 @@ async function unseenFocus(page) {
     }
   }
   await browser.close();
+  server.close();
   process.exit(failed);
 })();

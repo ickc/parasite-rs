@@ -12,11 +12,15 @@
 <header class="bar">
 <a class="brand" href="../">$if(site-title)$$site-title$$else$Home$endif$</a>
 </header>
-<main id="content" class="side">
+<div class="page">
+<main id="content">
 <h1>Pages</h1>
+<div class="side">
 <nav aria-label="Pages"><ul>
 ${ sidebar:item() }
 </ul></nav>
+</div>
 </main>
+</div>
 </body>
 </html>
