@@ -4,7 +4,11 @@
 // indicator. Prints the violations by rule, with their count and the first
 // elements; exits 1 if a page has one. With A11Y_ALL=1, every element, and those whose contrast
 // axe left to review; with A11Y_SHOTS=DIR, a screenshot of each page (its
-// top) in each mode there. Run by scripts/a11y/run, in Playwright's container.
+// top) in each mode there. font.kolen.dev (the `para` theme's fonts) is
+// served from FONTS, where scripts/a11y/run fetched it (the container has
+// no network): each page says which families it loaded, and a page linking
+// font.kolen.dev that did not load its body face fails. Run by
+// scripts/a11y/run, in Playwright's container.
 "use strict";
 const fs = require("fs");
 const { chromium } = require("playwright");
@@ -12,6 +16,8 @@ const { chromium } = require("playwright");
 const AXE = fs.readFileSync(require.resolve("axe-core/axe.min.js"), "utf8");
 const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 const SHOWN = process.env.A11Y_ALL ? Infinity : 3;
+const FONTS = "/t/a11y/fonts";
+const BODY = "TeX Gyre Schola";
 
 // the focus stops, by Tab from the top, whose indicator is neither an
 // outline nor a shadow
@@ -42,7 +48,20 @@ async function unseenFocus(page) {
     const file = arg;
     for (const colorScheme of ["light", "dark"]) {
       const page = await browser.newPage({ colorScheme, viewport: { width: 1280, height: 900 } });
+      await page.route("https://font.kolen.dev/assets/*", (route) => {
+        const name = new URL(route.request().url()).pathname.split("/").pop();
+        const path = `${FONTS}/${name}`;
+        if (!fs.existsSync(path)) return route.abort();
+        const type = name.endsWith(".css") ? "text/css" : "font/woff2";
+        return route.fulfill({ path, contentType: type, headers: { "access-control-allow-origin": "*" } });
+      });
       await page.goto("file://" + file, { waitUntil: "load" });
+      const [linked, fonts] = await page.evaluate(async () => {
+        await document.fonts.ready;
+        const loaded = [...document.fonts].filter((f) => f.status === "loaded");
+        const linked = !!document.querySelector('link[href^="https://font.kolen.dev/"]');
+        return [linked, [...new Set(loaded.map((f) => f.family.replace(/"/g, "")))].join(", ")];
+      });
       if (process.env.A11Y_SHOTS) {
         const name = file.replace(/^\/t\//, "").replace(/\//g, "_").replace(/\.html$/, "");
         await page.screenshot({ path: `${process.env.A11Y_SHOTS}/${name}-${colorScheme}.png`, fullPage: true, clip: { x: 0, y: 0, width: 1280, height: 2400 } });
@@ -62,8 +81,10 @@ async function unseenFocus(page) {
       }
       const review = result.incomplete.find((v) => v.id === "color-contrast");
       const note = review ? ` (contrast to review by eye: ${review.nodes.length})` : "";
-      const count = result.violations.reduce((n, v) => n + v.nodes.length, 0) + unseen.length;
-      console.log(`${file} ${colorScheme}: ${count} violations${note}`);
+      const unloaded = linked && !fonts.includes(BODY) ? 1 : 0;
+      if (unloaded) lines.push(`  font-not-loaded 1: ${BODY}`);
+      const count = result.violations.reduce((n, v) => n + v.nodes.length, 0) + unseen.length + unloaded;
+      console.log(`${file} ${colorScheme}: ${count} violations${note}; fonts: ${fonts || "none loaded"}`);
       if (review && process.env.A11Y_ALL) {
         lines.push(`  to review: ${review.nodes.map((n) => n.target.join(" ")).join("; ")}`);
       }

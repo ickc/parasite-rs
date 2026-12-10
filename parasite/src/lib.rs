@@ -123,6 +123,8 @@ const VIEWER: [(&str, &str); 3] = [
 ];
 /// Where the site's MathJax config is written.
 const MATHJAX: &str = "assets/js/mathjax-config.js";
+/// Where the sitemap is named for crawlers, unless the site has its own.
+const ROBOTS: &str = "robots.txt";
 /// The cache's layout and what a read keeps: a new one reads everything
 /// again.
 const CACHE: &str = "m3e";
@@ -203,6 +205,7 @@ struct Profile {
     filters: Vec<Filter>,
     include_after: String,
     email_obfuscation: config::EmailObfuscation,
+    show_image: bool,
 }
 
 pub struct Site {
@@ -361,6 +364,7 @@ impl Site {
                 filters: filters(&p.filters, &format!("profile `{name}`"))?,
                 include_after: p.include_after.clone(),
                 email_obfuscation: p.email_obfuscation,
+                show_image: p.show_image,
             };
             profiles.insert(name.clone(), profile);
         }
@@ -990,6 +994,11 @@ impl Site {
                 Err(e) => errors.push(format!("{dir}: {e}")),
             }
         }
+        // the site's own robots.txt, if it has one, in place of ours (the
+        // Python build's rule: kcic.github.io's `Disallow` lines)
+        if jobs.iter().any(|j| j.0 == ROBOTS && matches!(j.2, Job::Copy(_))) {
+            jobs.retain(|j| !(j.0 == ROBOTS && matches!(j.2, Job::Derived(..))));
+        }
         // a file named by two pages, or also in a directory copied whole,
         // is copied once
         jobs.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
@@ -1398,6 +1407,17 @@ impl Site {
         }
         if here != record.url || !record.translation.is_empty() {
             doc.meta.insert("self-href".into(), meta(&file(&here)));
+        }
+        // its preview at the top of its content, where it is in the output
+        if self.profiles[name].show_image {
+            let image = match record.files.get(&record.image) {
+                Some((out, _)) => relative(&record.url, out),
+                None if record.image.contains("://") => record.image.clone(),
+                None => String::new(),
+            };
+            if !image.is_empty() {
+                doc.meta.insert("show-image".into(), meta(&image));
+            }
         }
         // Open Graph's image: the first, at its URL in the output
         let base = self.config.site.url.trim_end_matches('/');

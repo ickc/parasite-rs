@@ -20,7 +20,10 @@ navigation, not Quarto's look. No framework. Embedded in the binary.
 - `para.css` (written to `assets/para.css`): the colours are custom
   properties, light and dark in one `light-dark()` each; a site's style
   sheet (`[profiles.html] css`) comes after it and may set them, and
-  `--font-body`, `--font-mono`, `--measure`.
+  `--font-body`, `--font-mono`, `--measure`. The type is Kolen's: serif,
+  the families font.kolen.dev's `faces.css` declares (the head links
+  it), named as his sites' `shared.scss` names them (TeX Gyre Schola,
+  JetBrains Mono, Gentium for Greek), with its fallbacks.
 - `para.js` (`assets/para.js`, loaded in the head): the mode (the system's,
   or the toggle's, remembered in `localStorage`), a copy button on each
   code block, a block scrolling sideways focusable, tabsets (a
@@ -32,4 +35,4 @@ Callouts get their title from a transform built in (`src/callout.rs`),
 run after a page's filters. A notebook's coloured output is `pre.ansi`
 with spans `ansi-red`… (`src/notebook.rs`), coloured here.
 Every colour pair is tested by `scripts/a11y/run` (WCAG 2 AA, light and
-dark).
+dark), in the real fonts (served to the test's browser from a copy).

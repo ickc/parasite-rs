@@ -8,8 +8,11 @@
 # screenshot of each page in each mode in target/a11y/shots.
 #
 # Needs podman and Playwright's image; the network only the first time,
-# for `npm ci` into target/a11y/npm (package-lock.json). The check runs
-# with no network, in one `podman run --rm`: nothing is left running.
+# for `npm ci` into target/a11y/npm (package-lock.json) and for the `para`
+# theme's fonts (font.kolen.dev's faces.css and the files it names) into
+# target/a11y/fonts, which the browser is served from in place of
+# font.kolen.dev (delete it to fetch them again). The check runs with no
+# network, in one `podman run --rm`: nothing is left running.
 # libpandoc as scripts/ci-local finds it (run that once first).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -42,6 +45,16 @@ if ! cmp -s scripts/a11y/package-lock.json "$OUT/npm/package-lock.json" || [ ! -
     cp scripts/a11y/package.json scripts/a11y/package-lock.json "$OUT/npm/"
     podman run --rm --security-opt label=disable -v "$PWD/$OUT/npm:/w" -w /w "$IMAGE" \
         npm ci --no-audit --no-fund
+fi
+# the fonts, fetched once
+FONTS="$OUT/fonts"
+if [ ! -f "$FONTS/faces.css" ]; then
+    mkdir -p "$FONTS.tmp"
+    curl -fsSL -o "$FONTS.tmp/faces.css" https://font.kolen.dev/assets/faces.css
+    for f in $(grep -o 'url("[^"/]*")' "$FONTS.tmp/faces.css" | sed 's/^url("//; s/")$//' | sort -u); do
+        curl -fsSL -o "$FONTS.tmp/$f" "https://font.kolen.dev/assets/$f"
+    done
+    mv "$FONTS.tmp" "$FONTS"
 fi
 shots=()
 if [ -n "${A11Y_SHOTS:-}" ]; then

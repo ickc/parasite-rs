@@ -31,8 +31,9 @@ fetches both when unset, and runs the format check, clippy and the tests.
 The accessibility test of the built-in themes (axe-core, WCAG 2 AA, light
 and dark, on `scripts/a11y/site` built with each) needs podman and
 Playwright's image (`mcr.microsoft.com/playwright:v1.65.1-noble`), and the
-network once for `npm ci` (`scripts/a11y/package-lock.json`); it is not
-part of `scripts/ci-local`:
+network once for `npm ci` (`scripts/a11y/package-lock.json`) and for the
+`para` theme's fonts from font.kolen.dev (kept in `target/a11y/fonts` and
+served to the browser from there); it is not part of `scripts/ci-local`:
 
 ```sh
 scripts/a11y/run                          # the fixture, both themes

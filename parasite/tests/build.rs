@@ -636,6 +636,11 @@ fn a_blog() {
     fs::write(f.site().join("static/img/x.png"), "PNG2").unwrap();
     assert_eq!(f.open(Trust::Untrusted).unwrap().build().unwrap(), stats(0, 0, 1));
     assert_eq!(f.out("img/x.png"), "PNG2");
+    // the site's own robots.txt is written in place of ours
+    let robots = "User-Agent: *\nDisallow: /x/\n";
+    fs::write(f.site().join("static/robots.txt"), robots).unwrap();
+    assert_eq!(f.open(Trust::Untrusted).unwrap().build().unwrap(), stats(0, 0, 1));
+    assert_eq!(f.out("robots.txt"), robots);
     // a tag that would leave the output: left out, with a warning
     fs::write(
         f.site().join("posts/c/p0.md"),
@@ -869,6 +874,16 @@ fn both_themes_build_the_a11y_fixture() {
                     .contains(r#"rel="prev" href="../../home/""#)
             );
             assert!(f.site().join("output/assets/para.js").is_file());
+            // Kolen's fonts, from font.kolen.dev, named as his sites name them
+            assert!(
+                home.contains(r#"<link rel="stylesheet" href="https://font.kolen.dev/assets/faces.css" />"#),
+                "{home}"
+            );
+            let css = f.out("assets/para.css");
+            assert!(
+                css.contains(r#"--font-body: "TeX Gyre Schola", Georgia"#),
+                "{css}"
+            );
             assert!(
                 index.contains(r#"<li><a href="second/">A second post</a>"#),
                 "{index}"
@@ -880,6 +895,12 @@ fn both_themes_build_the_a11y_fixture() {
                 "{index}"
             );
             assert!(!index.contains("postindex"), "{index}");
+            // and at the top of its own page (`show-image`)
+            let first = f.out("first/index.html");
+            assert!(
+                first.contains(r#"<img src="../img/card.svg" alt="A first post with code" />"#),
+                "{first}"
+            );
         }
     }
 }
@@ -1215,7 +1236,7 @@ fn folder_metadata_and_page_filters() {
     let site = f.site();
     fs::write(
         site.join("parasite.toml"),
-        "[[collections]]\ndir = \"\"\nexclude = [\"f\"]\n\n[filters]\n\"up.lua\" = { lua = \"f/up.lua\" }\n\n[profiles.html]\nfile = \"{stem}.html\"\n\n[profiles.pdf]\nwriter = \"pdf\"\nengine = \"pdflatex\"\nfile = \"{stem}.pdf\"\n",
+        "[[collections]]\ndir = \"\"\nexclude = [\"f\"]\n\n[filters]\n\"up.lua\" = { lua = \"f/up.lua\" }\n\n[profiles.html]\nfile = \"{stem}.html\"\n\n[profiles.pdf]\nwriter = \"pdf\"\nengine = \"lualatex\"\nfile = \"{stem}.pdf\"\n",
     )
     .unwrap();
     fs::create_dir(site.join("f")).unwrap();
@@ -1261,7 +1282,7 @@ fn folder_metadata_and_page_filters() {
     assert_eq!(build(Trust::Trusted), stats(sub, sub, sub));
     assert!(f.out("sub/quiet.html").contains("From the root"));
     // untrusted: the filter is not run, and said so
-    folder("filters: [up.lua, nothing.lua]\nformat:\n  html: default\n  pdf: default\n");
+    folder("filters: [up.lua, nothing.lua]\nlang: en-GB\nformat:\n  html: default\n  pdf: default\n");
     let mut untrusted = f.open(Trust::Untrusted).unwrap();
     untrusted.build().unwrap();
     let mut warnings = warned(&untrusted);
@@ -1281,9 +1302,9 @@ fn folder_metadata_and_page_filters() {
     );
     assert!(f.out("sub/quiet.html").contains("quiet words"));
     // trusted, with LaTeX: each of the folder's pages a PDF too, one more
-    // render and write each (pdflatex: pandoc's template under LuaTeX wants
-    // selnolig, which not every TeX has)
-    let latex = std::process::Command::new("pdflatex")
+    // render and write each (LuaLaTeX, in a language: pandoc's template
+    // would load selnolig, which not every TeX has, this one's neither)
+    let latex = std::process::Command::new("lualatex")
         .arg("--version")
         .output()
         .is_ok();
@@ -1292,7 +1313,9 @@ fn folder_metadata_and_page_filters() {
         site.build().unwrap();
         assert!(f.site().join("output/sub/quiet.pdf").is_file());
         assert!(f.out("sub/quiet.html").contains(r#"href="quiet.pdf""#));
-        folder("filters: [up.lua]\nformat:\n  html: default\n  pdf: default\nnumber-sections: true\n");
+        folder(
+            "filters: [up.lua]\nlang: en-GB\nformat:\n  html: default\n  pdf: default\nnumber-sections: true\n",
+        );
         assert_eq!(build(Trust::Trusted), stats(sub, 2 * sub, 2 * sub));
     }
 }

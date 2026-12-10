@@ -9,7 +9,9 @@ it. Embedded in the binary.
   The Python theme's `post.html` and `index.html` in one: a listing
   (`listing` set) shows its posts in bootblog4's index markup. With
   `search` set (the search page's URL) the header has the Python theme's
-  search form; with `graph`, the page loads paragraphic's local graph.
+  search form; with `graph`, the page loads paragraphic's local graph;
+  with `show-image` (a profile's `show-image`), a post's preview at the
+  top of its content, as the Python theme's `show-image-in-post`.
 - `slidy.html`: slides, pandoc's `default.slidy` (BSD-3-Clause) as the
   Python theme has it, with a bar linking home and to the page's other
   outputs.
