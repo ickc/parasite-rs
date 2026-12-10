@@ -76,10 +76,15 @@ pub(crate) fn pannb(
         let mut content = Vec::new();
         for b in std::mem::take(&mut cell.content) {
             match b {
-                Block::Div(o) if has(&o.attr, &["output", "execute_result"]) || (ipynb.display && has(&o.attr, &["output", "display_data"])) => match result(&o.content) {
-                    Some((text, from)) => content.extend(read(text, from)?.blocks),
-                    None => content.push(Block::Div(o)),
-                },
+                Block::Div(o)
+                    if has(&o.attr, &["output", "execute_result"])
+                        || (ipynb.display && has(&o.attr, &["output", "display_data"])) =>
+                {
+                    match result(&o.content) {
+                        Some((text, from)) => content.extend(read(text, from)?.blocks),
+                        None => content.push(Block::Div(o)),
+                    }
+                }
                 Block::CodeBlock(c) if !ipynb.keep_inputs && c.attr.classes == ["python"] => {}
                 b => content.push(b),
             }
@@ -114,7 +119,9 @@ pub(crate) fn ansi(doc: &mut Document) {
     panir::VisitMut::visit_pandoc(&mut A, doc);
 }
 
-const COLOURS: [&str; 8] = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"];
+const COLOURS: [&str; 8] = [
+    "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white",
+];
 
 /// `text` as HTML, its escapes made spans or left out.
 fn ansi_html(text: &str) -> String {
@@ -143,7 +150,10 @@ fn ansi_html(text: &str) -> String {
             }
             rest = &csi[(end + 1).min(csi.len())..];
         }
-        let text = rest.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+        let text = rest
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;");
         let classes: Vec<String> = (colour.map(|c| format!("ansi-{c}")).into_iter())
             .chain(bold.then(|| "ansi-bold".to_string()))
             .collect();

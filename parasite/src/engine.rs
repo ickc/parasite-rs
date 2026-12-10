@@ -290,7 +290,10 @@ pub(crate) fn typeset(source: &[u8], engine: PdfEngine, dir: &Path) -> Result<Ve
             PdfEngine::Typst => c.args(["compile", input, "doc.pdf"]),
             _ => c.args(["-interaction=nonstopmode", "-halt-on-error", input]),
         };
-        let out = c.current_dir(dir).output().map_err(|e| Error(format!("{name}: {e}")))?;
+        let out = c
+            .current_dir(dir)
+            .output()
+            .map_err(|e| Error(format!("{name}: {e}")))?;
         let log = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
         if !out.status.success() {
             let tail: Vec<&str> = log.lines().rev().take(15).collect();
@@ -308,7 +311,9 @@ pub(crate) fn typeset(source: &[u8], engine: PdfEngine, dir: &Path) -> Result<Ve
 
 #[cfg(not(feature = "subprocess"))]
 pub(crate) fn typeset(_: &[u8], _: PdfEngine, _: &Path) -> Result<Vec<u8>> {
-    Err(Error(programs(Program::Steered, Trust::Trusted).unwrap_err().into()))
+    Err(Error(
+        programs(Program::Steered, Trust::Trusted).unwrap_err().into(),
+    ))
 }
 
 impl Engine for Libpandoc {
@@ -369,7 +374,15 @@ impl Engine for Libpandoc {
         }
         let input = panir::to_string(doc);
         let dir = to.dir.as_deref();
-        self.pandoc(options, input.as_bytes(), vec![], &to.filters, dir, to.post, trust)
+        self.pandoc(
+            options,
+            input.as_bytes(),
+            vec![],
+            &to.filters,
+            dir,
+            to.post,
+            trust,
+        )
     }
 
     fn version(&self) -> String {

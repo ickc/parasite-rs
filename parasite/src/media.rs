@@ -42,10 +42,7 @@ pub(crate) fn find(
         let Some(path) = local(&url).map(decode) else {
             continue;
         };
-        if crate::record::names_page(&path)
-            || files.contains_key(&url)
-            || renamed.contains_key(&url)
-        {
+        if crate::record::names_page(&path) || files.contains_key(&url) || renamed.contains_key(&url) {
             continue;
         }
         let candidates = match path.strip_prefix('/') {

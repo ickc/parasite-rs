@@ -834,14 +834,29 @@ impl Site {
         }
         let mut unknown: BTreeMap<(&str, &str), usize> = BTreeMap::new();
         for s in self.index.sources.values() {
-            let profiles = s.record.profiles.iter().filter(|f| !self.config.profiles.contains_key(*f));
-            let filters = s.record.filters.iter().filter(|f| !self.config.filters.contains_key(*f));
-            for f in profiles.map(|f| ("ask for", f)).chain(filters.map(|f| ("name the filter", f))) {
+            let profiles = s
+                .record
+                .profiles
+                .iter()
+                .filter(|f| !self.config.profiles.contains_key(*f));
+            let filters = s
+                .record
+                .filters
+                .iter()
+                .filter(|f| !self.config.filters.contains_key(*f));
+            for f in profiles
+                .map(|f| ("ask for", f))
+                .chain(filters.map(|f| ("name the filter", f)))
+            {
                 *unknown.entry((f.0, f.1)).or_default() += 1;
             }
         }
         for ((what, f), n) in unknown {
-            let why = if what == "ask for" { "no such profile" } else { "not in [filters]: not run" };
+            let why = if what == "ask for" {
+                "no such profile"
+            } else {
+                "not in [filters]: not run"
+            };
             self.warnings.push(format!("{n} pages {what} `{f}`: {why}"));
         }
 
@@ -858,10 +873,7 @@ impl Site {
             let primary = |s: &(&String, &Source)| !s.1.record.draft && s.1.record.translation.is_empty();
             for (path, s) in sources.iter().filter(primary) {
                 let outputs = self.outputs(&s.record);
-                let outs: Vec<_> = outputs
-                    .iter()
-                    .map(|o| out_of(&s.record.url, &o.1.file))
-                    .collect();
+                let outs: Vec<_> = outputs.iter().map(|o| out_of(&s.record.url, &o.1.file)).collect();
                 if !outs.is_empty() {
                     let record = &s.record;
                     pages.push(graph::Page { path, record, outs });
@@ -1159,7 +1171,10 @@ impl Site {
             Ok(svg)
         };
         if path.ends_with(".ipynb") {
-            let read = |text: &str, from: &str| self.engine.read(text.as_bytes(), &Reader::plain(from), self.trust);
+            let read = |text: &str, from: &str| {
+                self.engine
+                    .read(text.as_bytes(), &Reader::plain(from), self.trust)
+            };
             notebook::pannb(&mut doc, &self.config.read.ipynb, read)?;
             let shown: BTreeSet<String> = media::named(&doc).into_iter().map(|n| n.0).collect();
             let mut names = BTreeMap::new();
@@ -1177,7 +1192,8 @@ impl Site {
         // under its own metadata, its folders' (the deepest first), read
         // as every read is
         for f in folders.iter().rev() {
-            let Ok(text) = confined(&self.root, f, self.trust).and_then(|r| fs::read(&r).map_err(io(&r))) else {
+            let Ok(text) = confined(&self.root, f, self.trust).and_then(|r| fs::read(&r).map_err(io(&r)))
+            else {
                 continue;
             };
             let text = [&b"---\n"[..], &text, b"\n---\n"].concat();
@@ -1451,7 +1467,11 @@ impl Site {
         let outputs = self.outputs(record);
         let link = |(_, p): &(&str, &Profile)| {
             let out = out_of(&record.url, &p.file);
-            let href = if p.file == "index.html" { "./" } else { out.rsplit('/').next().unwrap_or_default() };
+            let href = if p.file == "index.html" {
+                "./"
+            } else {
+                out.rsplit('/').next().unwrap_or_default()
+            };
             let m = [("href", meta(href)), ("label", meta(&p.label))];
             MetaValue::MetaMap(m.into_iter().map(|(k, v)| (k.into(), v)).collect())
         };
@@ -1468,7 +1488,9 @@ impl Site {
             let link = |a: &config::RepoAction| {
                 let (href, text) = match a {
                     config::RepoAction::Source => (format!("{base}/blob/{}/{file}", r.branch), "View source"),
-                    config::RepoAction::Edit => (format!("{base}/edit/{}/{file}", r.branch), "Edit this page"),
+                    config::RepoAction::Edit => {
+                        (format!("{base}/edit/{}/{file}", r.branch), "Edit this page")
+                    }
                     config::RepoAction::Issue => (format!("{base}/issues/new"), "Report an issue"),
                 };
                 let m = [("href", meta(&href)), ("text", meta(text))];
@@ -1495,9 +1517,14 @@ impl Site {
         });
         // the filters it names, those this build runs; a Lua one finds
         // the source in `para-input-file` (the shim's `quarto.doc`)
-        let filters = record.filters.iter().filter_map(|n| self.named.get(n).cloned()).collect();
+        let filters = record
+            .filters
+            .iter()
+            .filter_map(|n| self.named.get(n).cloned())
+            .collect();
         let source = self.root.join(path);
-        doc.meta.insert("para-input-file".into(), meta(&source.to_string_lossy()));
+        doc.meta
+            .insert("para-input-file".into(), meta(&source.to_string_lossy()));
         let dir = source.parent().map(Path::to_path_buf);
         let page = Page { toc, filters, dir };
         self.render(doc, &record.url, path, &years, profile, Some(page), lang, convert)

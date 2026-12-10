@@ -625,7 +625,10 @@ fn a_blog() {
         map.contains("<loc>https://example.org/blog/about/</loc>"),
         "{map}"
     );
-    assert_eq!(f.out("robots.txt"), "Sitemap: https://example.org/blog/sitemap.xml\n");
+    assert_eq!(
+        f.out("robots.txt"),
+        "Sitemap: https://example.org/blog/sitemap.xml\n"
+    );
     for xml in ["rss.xml", "sitemap.xml", "sitemap-2000.xml"] {
         parasite::check::xhtml(&f.out(xml)).unwrap();
     }
@@ -1223,7 +1226,12 @@ fn folder_metadata_and_page_filters() {
     .unwrap();
     let pages = fs::read_dir(site.join("sub")).unwrap().count();
     let all = |site: &Path| {
-        let n = |d: &Path| fs::read_dir(d).unwrap().filter(|e| e.as_ref().unwrap().path().extension().is_some_and(|x| x == "md")).count();
+        let n = |d: &Path| {
+            fs::read_dir(d)
+                .unwrap()
+                .filter(|e| e.as_ref().unwrap().path().extension().is_some_and(|x| x == "md"))
+                .count()
+        };
         n(site) + n(&site.join("sub"))
     };
     let all = all(&site);
@@ -1233,7 +1241,10 @@ fn folder_metadata_and_page_filters() {
     let build = |trust| f.open(trust).unwrap().build().unwrap();
     build(Trust::Trusted);
     let quiet = f.out("sub/quiet.html");
-    assert!(quiet.contains("From the folder") && quiet.contains("LOUD words"), "{quiet}");
+    assert!(
+        quiet.contains("From the folder") && quiet.contains("LOUD words"),
+        "{quiet}"
+    );
     assert!(!f.out("a.html").contains("From the folder"));
     // its pages alone (those of its folder)
     folder("subtitle: Again\nfilters: [up.lua]\n");
@@ -1263,7 +1274,8 @@ fn folder_metadata_and_page_filters() {
         warnings,
         [
             format!("{sub} pages name the filter `nothing.lua`: not in [filters]: not run"),
-            "filters.\"up.lua\": filter `f/up.lua`: an untrusted site's Lua filters are not run: skipped".into(),
+            "filters.\"up.lua\": filter `f/up.lua`: an untrusted site's Lua filters are not run: skipped"
+                .into(),
             format!("profile `pdf`: PDF: {programs}: skipped"),
         ]
     );
@@ -1271,7 +1283,10 @@ fn folder_metadata_and_page_filters() {
     // trusted, with LaTeX: each of the folder's pages a PDF too, one more
     // render and write each (pdflatex: pandoc's template under LuaTeX wants
     // selnolig, which not every TeX has)
-    let latex = std::process::Command::new("pdflatex").arg("--version").output().is_ok();
+    let latex = std::process::Command::new("pdflatex")
+        .arg("--version")
+        .output()
+        .is_ok();
     if cfg!(all(unix, feature = "subprocess")) && latex {
         let mut site = f.open(Trust::Trusted).unwrap();
         site.build().unwrap();

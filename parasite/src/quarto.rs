@@ -105,7 +105,8 @@ pub(crate) fn shift(doc: &mut Document, by: i64) {
         }
     }
     if let Some(title) = first(&mut doc.blocks, -by) {
-        doc.meta.insert("title".into(), panir::MetaValue::MetaInlines(title));
+        doc.meta
+            .insert("title".into(), panir::MetaValue::MetaInlines(title));
     }
     struct S(i64);
     impl VisitMut for S {
@@ -226,8 +227,13 @@ mod tests {
         )
         .unwrap();
         shift(&mut shifted, -1);
-        assert_eq!(shifted.meta.get("title").map(panir::stringify).as_deref(), Some("T"));
-        let Block::Div(d) = &shifted.blocks[0] else { panic!() };
+        assert_eq!(
+            shifted.meta.get("title").map(panir::stringify).as_deref(),
+            Some("T")
+        );
+        let Block::Div(d) = &shifted.blocks[0] else {
+            panic!()
+        };
         assert!(matches!(&d.content[..], [Block::Header(h), Block::Para(_)] if h.level == 1));
         let Block::Div(d) = &doc.blocks[0] else { panic!() };
         assert_eq!(d.attr.get("include"), Some("/s/d/../C.md"));
