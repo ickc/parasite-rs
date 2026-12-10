@@ -55,7 +55,10 @@ and its `SHA256SUMS`, checks one against the other, and puts the whole
 tree in `DIR` (default `~/.local/opt/para`) in one swap; the command is
 `DIR/bin/para`, which can be linked from a directory on `PATH`. `DIR` must
 be absent, empty or an earlier install. Running it again updates. It needs
-`curl`, `tar`, and `sha256sum` or `shasum`.
+`curl`, `tar`, and `sha256sum` or `shasum`. A download that fails in a
+way that may pass (a 5xx answer, a connection refused, dropped or timed
+out) is tried again twice, 5 and 10 s later; any other failure (a 404)
+stops it at once.
 
 The tarball holds `bin/para` (a launcher), `libexec/para` (the binary,
 default features), libpandoc's shared library in `lib/`,

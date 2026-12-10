@@ -66,8 +66,26 @@ main() {
     say "the command: $dir/bin/para"
 }
 
+# A download, tried again twice, 5 then 10 s later, after a failure that
+# may pass: a 5xx or 429 answer, or no connection, a dropped one or a
+# timeout. Another failure (a 404, a missing file) fails at once.
 fetch() {
-    curl -fsSL --proto '=https,file' --proto-redir '=https' --tlsv1.2 --retry 3 -o "$2" "$1" || die "$1: download failed"
+    tries=1
+    while :; do
+        status=0
+        code=$(curl -fsSL --proto '=https,file' --proto-redir '=https' --tlsv1.2 \
+            -w '%{http_code}' -o "$2" "$1") || status=$?
+        [ "$status" -eq 0 ] && return 0
+        case "$status-$code" in
+            22-5?? | 22-429 | 6-* | 7-* | 18-* | 28-* | 35-* | 52-* | 55-* | 56-*) ;;
+            *) break ;;
+        esac
+        [ "$tries" -ge 3 ] && break
+        say "$1: failed (curl $status, HTTP $code): again in $((tries * 5)) s"
+        sleep $((tries * 5))
+        tries=$((tries + 1))
+    done
+    die "$1: download failed"
 }
 
 say() { printf 'install: %s\n' "$*" >&2; }
