@@ -900,13 +900,12 @@ impl Site {
         self.profiles.get(name).is_some_and(|p| p.file == STEM_HTML)
     }
 
-    /// The collection of a source (there is one: sources are found in one).
     /// The post graph's page if it is a source of the site's (`graph.md`:
     /// its extension one a collection reads), rather than para.site's own.
     fn graph_source(&self) -> Option<&str> {
         let page = &self.config.graph.as_ref()?.page;
-        let ext = self.config.collections.iter().flat_map(|c| &c.ext);
-        ext.clone().any(|e| page.ends_with(e.as_str())).then_some(page)
+        let mut ext = self.config.collections.iter().flat_map(|c| &c.ext);
+        ext.any(|e| page.ends_with(e.as_str())).then_some(page)
     }
 
     /// The post graph's page's URL (none: empty): its source's page, or
@@ -923,6 +922,7 @@ impl Site {
         }
     }
 
+    /// The collection of a source (there is one: sources are found in one).
     fn collection(&self, path: &str) -> &Collection {
         collection(&self.config.collections, path).expect("a source is in a collection")
     }
