@@ -1,8 +1,8 @@
 # para
 
-para.site's small built-in theme (`theme = "para"`), for the sites the
-Python generator built with its quarto theme: the same pages and
-navigation, not Quarto's look. No framework. Embedded in the binary.
+para.site's small built-in theme (`theme = "para"`), for documentation,
+notes and books: a bar, sidebars, the contents, callouts, tabsets and
+decks, in light and dark. No framework. Embedded in the binary.
 
 - `page.html`: the one pandoc template, for pages and listings (a plain
   list), from pandoc's `default.html5` (BSD-3-Clause): the bar (the site's
@@ -51,10 +51,10 @@ navigation, not Quarto's look. No framework. Embedded in the binary.
 - `para.css` (written to `assets/para.css`): the colours are custom
   properties, light and dark in one `light-dark()` each; a site's style
   sheet (`[profiles.html] css`) comes after it and may set them, and
-  `--font-body`, `--font-mono`, `--measure`. The type is Kolen's: serif,
-  the families font.kolen.dev's `faces.css` declares (the head links
-  it), named as his sites' `shared.scss` names them (TeX Gyre Schola,
-  JetBrains Mono, Gentium for Greek), with its fallbacks.
+  `--font-body`, `--font-mono`, `--measure`. The type is serif: the
+  families font.kolen.dev's `faces.css` declares (the head links it):
+  TeX Gyre Schola, JetBrains Mono, Gentium for Greek, each with
+  fallbacks.
 - `para.js` (`assets/para.js`, loaded in the head): the mode (the system's,
   or the toggle's, remembered in `localStorage`), a copy button on each
   code block, a block scrolling sideways focusable, tabsets (a

@@ -1,0 +1,891 @@
+# parasite-rs: design
+
+para.site is a static site generator on pandoc: the crate `parasite` (the
+library) and the command `para`. pandoc runs in process through libpandoc
+(libpandoc-rs), or, for a site that is not trusted, inside libpandoc's
+WebAssembly build. It succeeds the Python generator (`ickc/parasite`): a
+new core built from the bottom up, for which the Python generator is a
+reference for what sites need, not for how it is done. Functional
+equivalence with it on the sites it built is the aim; identical bytes are
+not.
+
+This document is the specification as it stands. The code and the tests
+cite its sections by name (`DESIGN, "Trust"`).
+
+## Goals
+
+1. **A site is a graph.** Every output is a pure function of named inputs.
+   A build runs the nodes whose inputs changed and nothing else.
+2. **One source, many outputs.** A source is read once and written once per
+   output profile (a page, a deck, a PDF).
+3. **Valid XHTML5 by default.** Every HTML page para.site writes parses as
+   XML. Raw HTML a user brings is theirs.
+4. **One more page costs O(1)** in reads, pandoc calls and files written.
+   The rules that keep it, and the honest exceptions, are in "The graph".
+5. **A directory is trusted or it is not.** One distinction, made by the
+   person building, outside the site ("Trust").
+6. **Programs come in two classes, behind one feature.** A tool para.site
+   chooses and feeds one file it has confined, or a program the site steers;
+   everything that starts a process is behind the Cargo feature
+   `subprocess` ("Trust").
+7. **A library first.** `para` is a thin wrapper; an editor links the same
+   library to build a site and to preview a page ("The library and the
+   editor").
+
+## Principles
+
+- **pandoc first.** A typical pandoc user is not surprised. pandoc's own
+  Markdown syntax, its option names, its Lua filter API and its template
+  language are preferred to anything new; templates are pandoc's, with no
+  second template language; what pandoc does by default, para.site does
+  too, unless a site asks otherwise. Quarto's design and API are not
+  copied. What remains of Quarto's in the code is listed in "Quarto
+  compatibility", as compatibility to be removed or redesigned: an API
+  that filters need belongs in pandoc or libpandoc, not here.
+- **A site's source may be changed** rather than a foreign behaviour
+  reproduced. When a site relies on a quirk of the tool that built it
+  before, the site is edited (a link closed, an attribute renamed, a hook
+  run as the site's own step), and para.site stays simple.
+- **Small and maintainable first.** A feature arrives when a site needs
+  it, in the simplest form that serves it. When a rule needs a paragraph of
+  exceptions, the rule is wrong. What is not built is in "Later" with one
+  line of why; what is not built by decision, in "Decisions".
+- **Measured, not guessed.** Costs are stated as the tests count them
+  (reads, renders, writes) and, where it matters, as measured time and
+  memory on real sites.
+
+## Trust
+
+Stated first, because the rest is built on it.
+
+**Trusted, always:** the `para` binary, libpandoc, and the programs the
+person building installed. The programs para.site may start are its
+**declared dependencies**, listed in the repository's `pixi.toml` (with
+their hashes in `pixi.lock`): that file is where a builder verifies them,
+and `pixi install` provides them (TeX, too big for it, is taken from the
+system's `PATH`). Trusting a program is trusting what it is, not what a
+site can make it do: that is the table's "programs" row.
+
+**A site directory is untrusted unless the person building says
+otherwise.** Its content, its config and its code are one thing: whoever
+can write one can write the others.
+
+| | untrusted (the default) | trusted |
+|---|---|---|
+| pandoc | libpandoc's directory sandbox (pandoc whole in libpandoc.wasm), seeing the site and the theme, read-only | in process |
+| reads | inside the site directory only, links resolved | wherever the config says |
+| the site's filters | wasm filters only (given no directory) | also Lua filters and external JSON filters |
+| programs | a tool (para.site chooses it and feeds it one confined file: pdf2svg) runs; a steered program (one the site names, or one whose input can make it read other files or run commands: an external filter, LaTeX, Typst) does not, and what needs one is skipped with one warning | run |
+| the site's own templates | read, in the sandbox: their partials are confined with them | read |
+| a listing's template | read when inside the site, and given to pandoc in the sandbox (pandoc's template language: data, no code); one outside it is left out, the listing shown as a list, one warning | read |
+| output | inside the site directory, not through a link; or where the builder says on the command line | where the config says, links followed |
+
+- **How trust is given.** `para trust [DIR]` records the directory's
+  resolved path in the builder's own config (`para/trusted` in the system's
+  config directory, as the `dirs` crate finds it), outside any site; `para
+  untrust` removes it. `para build --sandbox` builds as untrusted whatever
+  the record says. Nothing in a site can grant itself trust. The library
+  takes `Trust` as an argument: an editor has its own gate.
+- **Untrusted means not run, not hardened.** There is no allow-list of
+  pandoc options and no per-tool confinement. In an untrusted site the
+  config can set only what para.site's typed config has a field for; there
+  is no pass-through of pandoc's command line.
+- **One function makes every pandoc call**, so the mode holds by
+  construction.
+- **The sandbox.** libpandoc offers two: pandoc's own `--sandbox`, and the
+  directory sandbox (`"sandbox": {"read": [...]}`), its answer for
+  documents you don't trust. pandoc's own does not confine a template's
+  partials (a theme's `${ ../../x() }`, a partial that is a link leading
+  out); the directory sandbox does: pandoc sees only the mounts
+  (`a_theme_reads_only_inside_the_site`). So an untrusted site builds in
+  the directory sandbox, the site and the theme mounted read-only and
+  nothing writable (para.site writes the pages, not pandoc). Its cost:
+  wasmtime compiles libpandoc.wasm once per machine (about 20 s, then
+  cached), each process loads it in about 0.25 s, and a small page's
+  conversion takes 2.5 ms against 1.8 ms natively, in parallel as
+  natively.
+- **para.site's own reads** in an untrusted site (sources, config, theme)
+  follow a link only when it resolves inside the site; one leading out is
+  left out (a source) or an error (the config, the theme).
+- **An output directory that is a symbolic link** is part of the site
+  directory: a trusted site's is followed, an untrusted site's refused
+  unless the builder names the output on the command line. **Below the
+  output's root**, an untrusted build follows no link, wherever the root
+  is. Pages are written as a new file renamed into place, never through a
+  link (`an_output_that_is_a_link`, `a_link_inside_the_output`).
+- **Programs are one feature.** Everything that starts a process (external
+  JSON filters, a PDF engine, pdf2svg) sits behind the Cargo feature
+  `subprocess` of the `parasite` library: on for `para`, off for a
+  restricted build (an editor on iOS). Without it none of that code is
+  compiled, and a site that asks for such a step gets one warning and the
+  rest is built: the same path as an untrusted directory. One place
+  decides: `engine::programs(class, trust)` answers "may this build start a
+  program of this class" (a `Program::Tool` whenever the build has
+  `subprocess`, untrusted too, run by its resolved path in an empty working
+  directory; a `Program::Steered` for a trusted site only), and
+  `engine::may_run(filter, trust)` "may it run this filter" (wasm always,
+  Lua trusted, external a steered program). `Site::open` asks them once and
+  keeps only what may run, so nothing later decides again.
+- **Search is not a program.** Pagefind is linked in as a Rust library: it
+  reads no file of the site's and starts no process, so search is built
+  untrusted and without `subprocess` too ("Search and the post graph"). It
+  is a Cargo feature of its own, `search` (on by default); without it a
+  site asking for search gets one warning.
+
+## The graph
+
+Nodes, each a pure function with a key (a hash of its inputs) and a value:
+
+1. **source(path)** → the bytes' hash. Found by walking the site (the
+   command) or told by the caller (an editor).
+2. **read(source, reader settings)** → the document (pandoc JSON, through
+   panir) and its **record**: URL(s), title, dates, tags, description, the
+   local links and files it names. The record is small and serialisable.
+3. **derive(records)** → what crosses documents: listings, tag pages,
+   feeds, sitemap pieces, the post graph. From records only, never from
+   documents.
+4. **render(document, profile, site inputs)** → an output's bytes. The
+   site inputs are the template, the bar (the navigation on every page) and
+   the site's metadata, by hash.
+5. **write(bytes, path)** → only when the bytes differ from what is there.
+
+### Rules that keep it O(1)
+
+- A page's render depends on its own document, its profile and the site
+  inputs; on another page only through the **record fields it uses** (a
+  link to a page needs that page's URL, nothing else). A change that leaves
+  those fields alone stops there: a node whose value did not change does
+  not wake its dependants (`a_change_stops_where_its_value_does`).
+- **Listings are buckets anchored at the oldest page**, and a front page
+  that shows the newest K. The buckets are **years**: a post's year, which
+  no other post moves, so a backdated post changes its year's bucket alone.
+  The archive is `archive/` and `archive/YYYY/`; a category's and a tag's
+  page shows its newest K and links to its years (`tags/x/YYYY/`). Feeds
+  carry the newest K. The sitemap's pieces are years too
+  (`sitemap-YYYY.xml`, `sitemap-undated.xml`) behind `sitemap.xml`, which
+  `robots.txt` names (`Sitemap:`) unless the site has its own among its
+  static files.
+- **Nothing stamped on a page comes from the clock.** One value comes from
+  the whole site, its years (`{years}`: a dated page's year, else the
+  first to the last year of the site's dates); it is one derived value, a
+  key of each page showing it, so a post inside the range changes nothing
+  that shows it, and a post in a new year renders those pages again
+  (`the_site_years_are_one_value`).
+- **What a directory fills in the navigation is fetched**, not written into
+  every page: a sidebar, and a menu of the bar holding an `auto` entry, are
+  each a file of their own ("The navigation").
+
+### Keys
+
+- **A read:** para.site's and pandoc's versions, the trust mode, the
+  reader, the source's path and its bytes' hash; the reads' settings (the
+  filters this build runs, a wasm or Lua filter by its bytes, a program by
+  its name; citeproc's bibliography and style by their bytes;
+  `metadata-file`'s bytes; the include roots). The index records the
+  settings: when they differ, every source is read again. Included files
+  and folder metadata are a page's own inputs (their bytes in its key,
+  their size and time in its cache entry).
+- **The site inputs:** those versions and mode, the config's bytes, and
+  every file of the theme (its partials among them).
+- **A render:** the site inputs, the read key, the profile, the page's URL
+  and its other profiles' URLs, and for each source it links to, that
+  source's URL; what its listings show of each page they list; which
+  sidebar it shows and its previous and next.
+- A page's URL, category and whether it is a post come from its path and
+  its collection, set again each build from the records (no read). A
+  derived page is built from the records each build (O(N) in memory, no
+  reads) and keyed by the site inputs, its URL and that document; a feed's
+  or a sitemap piece's key is its bytes. A static file's copy is keyed by
+  its path, size and modification time.
+
+### Costs, as the tests count them
+
+In a blog of 10 and of 1,000 pages (one tag, one category, a feed, a
+sitemap, the newest 5 shown, the post graph and search):
+
+- one more post: 1 read, 10 renders, 10 writes (the post, the front page,
+  the archive's year, the tag's page and year, the category's page and
+  year, the feed, the sitemap's piece, `graph.json`), and the search
+  step's few files (`one_more_post_costs_the_same`); naming a new image,
+  one write more (`one_more_post_naming_an_image_costs_the_same`); in two
+  profiles, one render and write more;
+- a post in a new year: `3y + 16` renders in a blog of `y` years
+  (`the_site_years_are_one_value`);
+- an included file changed: its page alone, 1, 1, 1
+  (`an_included_file_is_a_dependency`);
+- a page added to an `auto` sidebar: the page and the sidebar's file
+  (1, 2, 2); with `page-navigation`, its two neighbours too (1, 4, 4)
+  (`a_sidebar_is_a_file_of_its_own`);
+- a page added under a fetched bar menu and a sidebar of the same
+  directory: 1, 3, 3; with `page-navigation`, 1, 5, 5
+  (`a_bar_menu_a_directory_fills_is_a_file_of_its_own`);
+- a page a listing names, or a new value it shows: one render and write
+  more per listing page (`listings_and_sidebars`).
+
+A second build with nothing changed runs nothing
+(`nothing_changed_runs_nothing`). A draft keeps its read and record and
+makes no node.
+
+### Honest exceptions
+
+- The command finds what changed by walking the tree and comparing size
+  and modification time: O(N) `stat`, no reads. An editor passes the
+  changed path and skips the walk.
+- A change to a site input (the template, the config, the bar as the
+  config writes it out) renders every page: it is a change to every page.
+  An entry of the bar named by a page's title (an entry without `text`)
+  renders every page when that title changes.
+- Search sees the whole site. Pagefind has no incremental indexing, so
+  when any page it indexes changed (its URL, read key, title, tags or
+  category) it indexes all N pages again, their text from the cached
+  documents (O(N) cache reads, no source read), and writes only the files
+  whose bytes differ. On a site of about 100 pages the step takes 0.2 s.
+- `graph.json` is one whole-site file, as the feed is one: one more post
+  rewrites it (O(N) bytes, from the records in memory). Its viewer reads it
+  whole, so it is not split.
+- The cache's index is written whole each build (O(N) bytes, small at
+  1,000 pages).
+
+### Outsourced, and the cache
+
+Parallel execution is `rayon`, hashing `blake3`, config `serde` and
+`toml`. The graph's shape is fixed (sources, reads, then renders and
+writes, the derived pages among the renders), so its order is the code's:
+a graph library and an incremental framework (salsa, which keeps nothing
+between runs, the case the command needs) were weighed and left. The
+cache is para.site's own and small: the documents read, by key
+(`docs/<key>.json`, with the files a page put beside it), and one index
+file (each source's size, time, read key and record; each output's render
+key); kept in the builder's cache directory (`para/<hash of the site's
+path>`, from `dirs`), never in the site. Deleting it is always safe.
+
+## Engine
+
+A trait, so that the core does not name pandoc's binding:
+
+```rust
+trait Engine: Send + Sync {
+    fn read(&self, source: &[u8], from: &Reader, trust: Trust) -> Result<Document>;
+    fn write(&self, doc: &Document, to: &Writer, trust: Trust) -> Result<Vec<u8>>;
+    fn version(&self) -> String; // in every key: a new pandoc rebuilds all
+}
+```
+
+libpandoc-rs is the first and, for now, the only one. A lighter engine
+(pandadown, for a phone) and libpandoc.wasm in a web view are the reason
+for the trait; nothing is built for them yet.
+
+## Profiles, templates, themes
+
+### Profiles
+
+- A **profile** is a writer, a template, typed options, filters and a URL
+  rule. `[profiles.NAME]` has `writer` (pandoc's; default `html5`),
+  `template` (a file of the theme; `page.html`), `file` (its name in the
+  page's directory; `index.html`), `label` (what links to it say), `css`
+  (URLs, after the theme's), `filters`, `include-after` (raw HTML at the end
+  of the body), `email-obfuscation` (pandoc's), `show-image`, and for a PDF
+  `engine`. `html` exists unless the site sets it, and makes the derived
+  pages.
+- A page names its profiles in its front matter (`format: [html, slides]`,
+  or a map whose keys are the names; `format: {NAME: {...}}` sets metadata
+  for that profile), else takes its collection's `profiles` (`["html"]`).
+  Each output links to the page's others (`output-links`).
+- **URLs.** The page's directory and the profile's file (`x/index.html`).
+  `file = "{stem}.html"` makes the page the file `a/b.html` instead of the
+  directory `a/b/` (the first profile of a page decides; `pages_at_stem_html`);
+  `{stem}` takes any suffix (`{stem}-slides.html`, `{stem}.pdf`). A page's
+  `output-file` names its file in its directory instead of its source's; a
+  profile's own (`format: {NAME: {output-file}}`) names that profile's file
+  alone, and is the page's URL when it is the first profile's. Both are in
+  the record, so the URL is still set each build without a read. A page at
+  a file's URL (`404.html`) has its `index.html` profile only; `404.html`,
+  which a server shows at any depth, makes its links from the site's path
+  (`/`, or `url`'s path), where every other page's links are relative.
+- **Aliases.** A page's `aliases` (from its directory, or from the root
+  with `/`) are derived pages that send the reader to it (a refresh and a
+  line of script keeping the query and fragment), where no page is. A site
+  with no front page whose sidebar names one gets an `index.html` that
+  redirects to it.
+- **Content per profile**, a transform built in, run at the render: a div
+  of class `content-visible` is kept, unwrapped, when its `when-format` is
+  the profile's name (or its `unless-format` is not); `content-hidden` the
+  other way round, and alone hides always. Profile names only. So the rule
+  stays one read per source and one render per profile: the read, its
+  filters and the record see every profile's content (a key a little wider
+  than needed, never narrower).
+- **Site settings** in `[site]`: `title`, `url`, `description`, `lang`,
+  `output`, `theme`, `header-includes`, `footer`, `announcement` (raw HTML
+  above the bar on every page of the `para` theme, a site input), `newest`,
+  `grid`, `feed`, `sitemap`, `copyright` (`{years}`), `logo`, `nojekyll`,
+  `open-graph`, `toc`, `date-format`, `repo` (links to view, edit and
+  report an issue on each page's source), `page-navigation`.
+- A page's `toc` (and `toc-depth`), `number-sections`,
+  `top-level-division`, `fontsize`, `from` (the page read again with that
+  reader) are pandoc's. Dates are shown as written, or by `[site]
+  date-format` (tokens `YYYY`, `MMMM`, `MMM`, `MM`, `M`, `DD`, `D`, `Do`);
+  listings sort by the date as written.
+- **Control characters.** A Markdown source's characters below U+0020 but
+  tab, line feed and carriage return (XML forbids them; pandoc writes them
+  as they are) are dropped before the read, and a terminal's escape
+  sequences (`ESC [ … m`) whole.
+
+### Maths
+
+MathJax, on every HTML profile (pages and decks): pandoc's `mathjax` method
+leaves the TeX in `\(...\)` spans (valid XML) and the theme loads MathJax.
+Not MathML: it would make texmath a dependency of every page with maths (a
+lite engine has none), and MathJax's fonts are wanted. Its config is one
+table, `[mathjax]` (`window.MathJax`; `macros-file`, a JSON file of the
+site's, merged into `tex.macros`), written to `assets/js/mathjax-config.js`
+and loaded before MathJax: a file, so no script in a page has to be
+XML-safe. No choice of engines until a site needs one.
+
+### Themes
+
+Themes are data (pandoc templates, CSS, a little script), embedded in the
+binary. A theme is one pandoc template, `page.html`, for pages and
+listings alike (a listing sets `listing` and gives its posts as `index`),
+and the partials it names. `[site] theme` names a built-in theme
+(`bootblog4`, the default; `para`) or a directory of the site's. The
+built-in themes turn pandoc's own document style off (`document-css`).
+
+- **bootblog4** (`theme/bootblog4/`, its README): the look of Nikola's
+  bootblog4 (Bootstrap 4), as the Python generator carried it, for blogs.
+  Its style sheets are bundled into `assets/css/all-nocdn.css`. `[site]
+  grid = n` shows the first `n` of a listing's newest posts as cards (title,
+  description, the front matter's `image` as preview) before the rest as a
+  list; a profile's `show-image` shows the image at the top of the post.
+  `slidy.html` is pandoc's slidy template with a bar; slidy's output is
+  XHTML 1.0 and passes the check. A block that scrolls sideways is made
+  focusable by a few lines of script.
+- **para** (`theme/para/`, its README): a small theme with no framework.
+  One template and its partials, one hand-written style sheet with custom
+  properties (light and dark by `light-dark()`, the system's mode or a
+  toggle's, remembered), one small script (`para.js`: the toggle, copy
+  buttons on code, folds, tabs, fetched navigation). Its pages: an
+  announcement, the bar (`[[nav]]`), a sidebar, the content, the table of
+  contents (pandoc's, on unless `toc: false` or `[site] toc = false`),
+  repository links (`[site.repo]`), previous and next (with
+  `page-navigation`), the footer. On a narrow screen the contents are a
+  fold above the content. A page without a title is called by its file's
+  name. The title block shows `date-modified`, `institute` and `abstract`
+  as pandoc's own template does. A page's `body-classes` are its `<body>`'s
+  classes, for a site's style. A `.panel-tabset` div's headings are left out
+  of the contents and become tabs (buttons of role `tab` in a `tablist`,
+  arrow keys, Home and End; without script the panels follow one another
+  under their headings). Callouts (`.callout-note`, `-tip`, `-warning`,
+  `-important`, `-caution`) get a title from a transform built in (their
+  `title`, a heading first in them, or their kind; none for
+  `appearance="minimal"` or `"simple"` without one), and `collapse` makes
+  them a `<details>`. A code block of class `mermaid` is a `<pre
+  class="mermaid">` for mermaid's script, which the site loads. A block that
+  scrolls sideways (code, a table) is focusable. With `[site] open-graph`,
+  Open Graph's `og:title`, `og:description`, `og:site_name` and `og:image`.
+
+### The navigation
+
+- `[[nav]]` (the bar) and `sidebar` are lists of the same entries: `href`
+  (from the root, a URL, or a source, `a.md`, meaning its page's URL),
+  `text` (without it, a source's title, else its first heading), `menu` (a
+  menu in the bar, a section in the sidebar; inside it an entry without
+  `href` is a header, `text = "---"` a separator; a top-level one without
+  `href`, a disabled entry), and `auto` (`{ auto = "dir" }`, `""` the whole
+  site): the pages under that directory, pages before sections, names
+  compared in upper case, a directory a section linked to its index, the
+  site's own index left out. A section may have an `href` and may hold
+  sections (the template's levels alternate between `item.html`, key
+  `menu`, and `item2.html`, key `items`: in pandoc's templates, iterating
+  `it.menu` binds the entry's own `menu` to the entry, so one partial would
+  recurse forever). Entries are resolved once a build from the records.
+- `[[sidebars]]`, each with its `contents`, is shown on the pages it names,
+  a page showing the first naming it; `sidebar`, if set, on the others; a
+  page neither names has none.
+- **The bar** is on every page, its page's entry marked current, and is a
+  site input by its key.
+- **A sidebar is a file of its own**: `assets/sidebar.html` (`sidebar`),
+  `assets/sidebar-N.html` (the `N`th of `[[sidebars]]`), written by the
+  theme's `sidebar.html` with links from there, none current, keyed by its
+  entries. It is a small XHTML page (the site's name linking home, the
+  list, `noindex`), checked as every page. A page carries only a fold,
+  closed (`<details class="side" data-src="…">`, its summary "Pages"),
+  holding a link to that file: what a reader without script gets, the list
+  one click further.
+- **A menu of the bar that a directory fills** (one holding an `auto`
+  entry at any depth, without an `href` of its own) is a file of its own by
+  the same mechanism: `assets/menu-N.html` (a language's own bar's
+  `assets/menu-LANG-N.html`), by the same template. The page carries the
+  menu's fold, closed (`<details name="menu" data-src="…">`), holding the
+  menu's text linking to the file. A menu written out by hand stays in the
+  page. The rule: what `auto` fills is fetched, what the config writes out
+  stays in the page.
+- **Fetching.** `para.js` treats every fold with a `data-src` alike: once
+  the page is loaded (not when the fold is opened, so the list is in place
+  before the reader opens it, and the browser keeps one file for every
+  page) it fetches the file (same origin, no other request), parses it with
+  `DOMParser` (never `innerHTML`), takes the file's first element of the
+  kind of the fold's last (`nav` for a sidebar, the list for a menu), makes
+  its links absolute from the file's URL, marks the page's own entry
+  `aria-current="page"` (URLs compared without a query, a fragment,
+  `index.html` or `.html`), typesets its maths with the page's MathJax if
+  the page loads it, and puts it in place of the link; a reader whose focus
+  was on the link is moved to the page's entry, else the first. A fetch
+  that fails (a page opened from a file) leaves the link. Escape and a
+  click elsewhere close a menu.
+- **The sidebar is remembered open for the visit**: opened, it is open on
+  the next page until the reader closes it (`sessionStorage`, set on its
+  fold's `toggle`); `para.js`, in the head, opens it as soon as the parser
+  has made it (a `MutationObserver`, else at `DOMContentLoaded`), so it is
+  never drawn closed first, and hides its link until its list is in place.
+  Without storage it starts closed.
+- **Previous and next** are behind `[site] page-navigation` (off by
+  default: no links, nor `rel="prev"`/`"next"`): the page's neighbours in
+  its sidebar's order, in its render key.
+- Costs are in "The graph". On a real site of about 60 pages with an `auto`
+  sidebar, one page added went from every page rendered (65 renders, 1.0 s
+  and 826 MB trusted) to 5 (0.14 s and 231 MB); the sidebar's file is
+  5.3 KB (1.5 KB compressed).
+
+### Decks
+
+- **slidy**: pandoc's writer and template, in bootblog4 (`slidy.html`).
+- **reveal.js**: a profile whose writer is `revealjs` is pandoc's writer
+  with the `para` theme's `revealjs.html`, pandoc's own template with its
+  void elements closed (so a deck is XHTML), reveal.js from the site
+  (`assets/revealjs/`), and in place of a reveal.js theme one small style
+  sheet, `assets/para-reveal.css` (the `para` theme's type and colours,
+  light, and a `.smaller` class). reveal.js is a pinned copy (6.0.2, the
+  version pandoc's template is written for; `theme/revealjs/README.md`),
+  embedded in the binary and written only into a site with a deck: nothing
+  is fetched at the build, and a deck needs no network but for the fonts.
+  A page's options for the profile are pandoc's variables; `slide-level`
+  is pandoc's option. One more deck beside its article costs its read and
+  its two outputs (`a_deck_beside_its_article`); reveal.js's files are
+  written once.
+
+### PDF profiles
+
+A profile whose writer is `pdf` has a typed `engine` (`lualatex`, the
+default; `xelatex`, `pdflatex`, `typst`); a page's `pdf-engine` picks
+another. pandoc writes LaTeX or Typst with its own template and none of
+the theme's variables; the engine runs as a steered program (a trusted
+site, `subprocess`), in a fresh scratch directory holding that file alone,
+LaTeX again while its log says "Rerun" (three runs at most). The PDF's
+bytes go through the write node like any output; a failure is the page's
+error with the log's last lines. pandoc's LaTeX reaches the engine as
+pandoc writes it (under LuaTeX in a language its template loads
+`selnolig`, which the TeX must have). Untrusted, or without `subprocess`,
+a PDF profile is skipped with one warning. Cost: one more render and write
+per page that asks for it (`folder_metadata_and_page_filters`).
+
+### Fonts
+
+The `para` theme is set in serif, in the fonts of font.kolen.dev: the head
+links its `faces.css` (with preconnects), and `para.css` names the families
+it declares, with fallbacks that hold if it is unreachable: TeX Gyre Schola
+for the text (about 17 px, lines at 1.45), JetBrains Mono for code,
+Gentium for `lang="el"`. The sidebar and the contents keep lines at 1.55,
+so that each link is a 24 px target (WCAG 2.2). A site's style sheet may
+set `--font-body`, `--font-mono` and `--measure`.
+
+### Accessibility
+
+Every built-in theme is tested for accessibility, and a theme with a
+failure does not ship. `scripts/a11y/run` builds the fixture
+(`scripts/a11y/site`: the combinations that go wrong in practice, code
+inside a heading, a link, a callout or a table, links inside each, each
+syntax-highlighting token on its background, a listing's cards, a post's
+tags, a wide code block, listings as a list, a table and by a template, an
+announcement, an abstract, a bibliography, a notebook's coloured output)
+with each built-in theme, and runs axe-core (WCAG 2 A and AA) in
+Playwright's Chromium, in its container with no network, in light and in
+dark, and Tabs through every focus stop checking for an outline or a
+shadow; more built pages may be given as arguments.
+
+- The pages are served to the browser over localhost inside the container
+  (a small server in `axe.cjs`, reading `target/` only), as a fetched
+  sidebar needs.
+- The pages are checked in their real fonts: the run fetches
+  font.kolen.dev's `faces.css` and the files it names once
+  (`target/a11y/fonts`) and serves them in its place; a page linking it
+  that did not load its body face fails.
+- On a page with a sidebar the run opens it with its file held back, puts
+  the focus on its link, then lets the file through: the list must arrive
+  and the focus be on the page's entry. A fetched bar menu is opened the
+  same way, closed by Escape (the focus back on its label), and opened
+  again for axe. The sidebar opened on one page must be open on the next
+  and never drawn closed there (checked before each frame), and closed
+  there, closed on the first. The sidebar's and the menu's own files are
+  checked as pages.
+- bootblog4 has no dark mode, so its dark run is its light one. A deck is
+  not in the fixture; it is checked as a built page given to the run.
+- Not in `scripts/ci-local` nor in CI: it needs podman, Playwright's image
+  and the network once.
+
+### XHTML5
+
+Every HTML output is parsed as XML (`quick-xml`) in the tests and by `para
+check`; a page that fails names its first error
+(`the_fixture_builds_valid_xhtml`).
+
+## Filters
+
+In order of preference: a transform built into para.site (Rust, on panir);
+a wasm filter; a Lua filter (trusted sites); an external JSON filter
+(trusted sites, `subprocess`; it cannot ship in an editor on iOS, so
+nothing of para.site's own depends on one). Each filter left out is one
+warning, and the rest is built.
+
+- `[read] filters` run at the read, on every profile; `[profiles.NAME]
+  filters` at that profile's render. Each is a list of `{ wasm = "f.wasm"
+  }`, `{ lua = "f.lua" }` (paths from the site's root) and `{ external =
+  "program" }` (a name without `/` on `PATH`, else a path in the site), run
+  in that order within the one pandoc call of the read or the render.
+- **citeproc** runs at the render, after the profile's filters, when
+  `[read] bibliography` (with `csl`) is set, or a page names its own
+  `bibliography` (from its directory, in place of the site's; its files are
+  the page's inputs). So a filter that must see one profile's content alone
+  (pandoc-crossref) is a profile's filter and still runs before citeproc.
+- **Filters a page names.** `[filters]` maps the names pages give in their
+  front matter's `filters:` to filters, gated as every filter; a page's run
+  before its profile's, in its order. A name `[filters]` lacks is not run,
+  one warning counting its pages.
+- **A wasm filter** is given no directory and no variable.
+- **An external filter** is run by para.site, not by pandoc (pandoc would
+  run it in the process's working directory, which a library does not
+  choose), with the output format as its argument and `PANDOC_VERSION`, as
+  pandoc does. Where it runs: `cwd = "site"` (the site's root) or `cwd =
+  "page"` (its source's directory, at the read too), wherever it is
+  configured; without `cwd`, a filter a page names runs in the page's
+  directory, the read's and the profiles' in the site's.
+- A plain `{ lua = … }` is pandoc's Lua filter, nothing added. `{ quarto =
+  "f.lua" }` runs behind a shim ("Quarto compatibility").
+- `[read] metadata-file` is pandoc's `--metadata-file`, from the site's
+  root: its keys under each page's own; its bytes are in the reads'
+  settings.
+- The theme's own transforms (callouts and the rest) run after the page's
+  filters.
+- What a filter reads by itself (a CSV file) is not in any key: through
+  the include step it is.
+
+### The include step
+
+`[read] include-roots = [...]` turns on libpandoc's include step
+(panclude) for a div or code block with an `include` attribute, paths from
+the including source's directory, or from the site's root when they start
+with `/`. The roots are the site and the directories listed; one outside
+the site is kept for a trusted site only, else left out with a warning,
+and its includes stay empty divs. An included file is a dependency of its
+page: its bytes in the page's read key, its size and time in the cache
+entry, so a change to it reads that page again and nothing else
+(`an_included_file_is_a_dependency`). A file included by an included file
+is not tracked, nor the image form. Every path the step made absolute is
+made relative to the page again, so no path of the builder's disk is
+written.
+
+## Collections, media, notebooks
+
+### Collections
+
+`[[collections]]` has `dir`, `out`, `listed`, `profiles`, `ext` (default
+`[".md"]`; `.ipynb` is read as a notebook, any other as Markdown) and `exclude` (files and directories from `dir`; an entry with
+`*` is a glob, a name alone at any depth). A source belongs to the
+collection, of those with its extension, whose directory is the longest
+that holds it, so several directories feed one listing and one directory
+two collections. A URL is the path without its extension. Discovery skips
+hidden entries and enters no directory that is a link. `[files]` (the
+site's path → the output's) names files and directories copied whole.
+
+### Media
+
+`[media]` (as `[files]`) names directories whose files are copied only
+when a page names them: an image, a link, raw HTML's `src="…"` or
+`href="…"`. At the read, each local URL (percent-decoded) is looked for
+from the source's directory, then the site's root, then the page's place
+in the output (`/x`: the root only); found in a `[media]` or `[files]`
+directory it is at its place in the output; an image found elsewhere is
+copied beside its page, named by the SHA-1 of its bytes. The render makes
+each URL relative to the page. The record lists these files, and each is
+a copy node keyed as a static file, so a file named by many pages is
+copied once. Untrusted, a file is read inside the site only. A PDF image
+is also shown as SVG, by pdf2svg (a tool); without `subprocess` the page
+shows the PDF, one warning counting the pages. A link to a source
+(`.md`, `.qmd`, `.ipynb`) is a link to its page.
+
+### Notebooks
+
+Read by pandoc's ipynb reader as stored: nothing in them runs.
+`[read.ipynb]` has `from` (the reader with extensions), `output`
+(`--ipynb-output`), `keep-inputs` and `display`. Built in, after the read's
+filters: jupytext's front matter (a first raw cell) becomes the metadata; a
+code cell's result without an image is read from its Markdown, HTML or
+LaTeX form (with `display`, a displayed output too); Python code is dropped
+unless `keep-inputs`; code cells lose their classes `cell` and `code`. The
+outputs' images are decoded and put beside the page under the names
+pandoc's reader gives them. With `output = "all"`, an output's ANSI SGR
+colours (the eight and their bright forms) and bold become spans (`<pre
+class="ansi">`, classes `ansi-red`…, tested for contrast in both modes);
+every other escape is left out.
+
+### Folder metadata
+
+A `_metadata.yml` applies to the pages of its folder and those below: its
+top-level keys, a deeper file's first, the page's own front matter before
+both. Each is an input of those pages alone (stat'd present or not): a
+change, a new file or one removed reads, renders and writes its folder's
+pages and nothing else (`folder_metadata_and_page_filters`).
+`shift-heading-level-by` (negative) then makes the first heading at that
+level the title and lifts the rest.
+
+## Listings
+
+The blog's listings (front page, archive, categories, tags) are derived
+pages ("The graph"). A page can also hold listings of its own.
+
+### Listings in a page
+
+A page's `listing` (a type, a map, or a list of maps) shows the pages its
+`contents` name: globs from its source's directory (`*` within a name, `**`
+any directories; a name alone, on a page below the root, at any depth below
+it, as in a `.gitignore`; none: every page below it; `!` leaves out; `/`
+from the site's root), but itself, drafts and written versions; or a YAML
+file of items (a list of maps, each with a `path`), read at the page's read
+and so one of its inputs. Sorted by `sort` (`title`, `date desc`, a list;
+default the date, newest first, then the title; `false`: in the order of
+`contents`), case-sensitive, a missing value last when ascending, first
+when descending. `type: table` is a table of `fields` (`title`, linked,
+`subtitle`, `date`, `author`, `description`, `categories`); any other type
+a list. A page without a `description` is described by the beginning of
+its first paragraph, cut at a space before 175 characters with "…". It is a
+block made at the render (a `div.listing` holding a list or pandoc's
+table, so every theme and writer shows it), in the div whose id is its
+`id`, else after the content. Globs are read as written (pandoc reads
+`*/*.md` in metadata as emphasis; the stars are put back). Matching is
+O(N) per listing page a build, in memory, from the records. A page's own
+`listing` is taken out of what the template sees.
+
+### A listing by a template partial
+
+A listing naming a `template` is shown by the pandoc template the config
+maps that name to, `[listing-templates] "name" = "path"` (from the site's
+root; outside it, a trusted site only): pandoc's HTML writer renders an
+empty document with the metadata `items`, each listed page's front matter
+(its text values and lists of them, kept in its record as `meta`) with its
+`path`, then the YAML file's items, sorted, and the result is the
+listing's `div`. The template is a site input; a listed page's front
+matter is in the listing page's render key
+(`a_template_listing_and_a_page_bibliography`).
+
+## Translations
+
+- `[translations.LANG]` names the site's other languages. A source
+  `x.LANG.md` beside `x.md` is that page's version in LANG, written by
+  hand: its output is beside the page's (`a/x/index.LANG.html`); alone, it
+  is a page in LANG at `x`'s place. A page's language is its file name's,
+  else its front matter's `lang`, else the site's.
+- `convert = "hk2s"` makes a version in LANG by OpenCC of each page in
+  `from` (default the site's language) that has none written: at the
+  render, from the page's document, its text and metadata's strings
+  converted (code, URLs, identifiers, raw HTML left); one more render per
+  output, no read (`translations`). OpenCC is a library, `ferrous-opencc`
+  (pure Rust, its dictionaries embedded, Traditional to Simplified only),
+  behind the Cargo feature `opencc` (on by default): without it, one
+  warning and no converted page.
+- Each version links to the others (`translations`: language, name, the
+  file beside, the absolute URL for `hreflang`) and to itself
+  (`self-href`). The site's `title` and `nav` are the language's if
+  `[translations.LANG]` sets them, else the site's, converted in a
+  converted version.
+- Listings, the feed, search and the post graph show each page once
+  (written versions are left out); the sitemap has every version. The
+  versions are set each build from the paths and records, and are in each
+  page's render key.
+
+## Search and the post graph
+
+- **The post graph.** `[graph]` writes `graph.json` in paragraphic's
+  format (version 1): the posts are the nodes, by their first output's
+  file; a post's links to another post are the edges, counted (a page's
+  listings' pages and items count as its links); its tags are its
+  categories (`colours`, default 7; `uncoloured`, tags never coloured); its
+  citations (the keys it cites that a bibliography has, `nocite: '@*'`
+  all) and its external links (scheme and host in lower case, no
+  fragment) are the sources two posts share, an external link to a cited
+  work's URL being that work. The record carries `urls` and `cites`, from
+  what the page's first profile shows. The bibliography's entries come from
+  citeproc itself, once at open, so any bibliography format works; with no
+  bibliography of the site's, the works its pages' bibliographies list
+  (citeproc's `ref-KEY` entries, kept in the record) are what is cited.
+  `directories = n` makes every page a node, coloured by its directory `n`
+  deep; `categories` every page a node coloured by the front matter's list
+  of that name; `title` names the field a node is called by; `exclude`
+  names pages never nodes.
+- **Its page.** paragraphic's viewer (`paragraphic.js`,
+  `paragraphic-local.js`, `paragraphic.css`) is copied unchanged as data
+  (`theme/paragraphic/`). `[graph] page` (default `graph/`; `""`: none) is
+  the built-in graph page, drawing the whole graph (d3 from cdnjs). A site
+  with its own `graph.md` uses it as the graph's page (`page = ""`): words,
+  then a raw HTML block loading the viewer. Every page of the built-in
+  themes loads its local graph.
+- **Search.** `[search]` (`page`, default `search/`) indexes every page
+  that is built, at its first output's URL, with Pagefind linked in (its
+  indexing API returns the files in memory, which go through the write
+  node): its title, its text (pandoc's `stringify`, a line a block) and its
+  tags as words, its tags and category as filters, one index in the site's
+  language. Pagefind's files, its UI's among them, are in `pagefind/`. The
+  search page and the form in every page's header are the themes'. Chosen
+  over running the `pagefind` program: no program gate, no file of the
+  site's reaches it. Its cost: about 50 crates more and about 45 s more of
+  a clean build.
+
+## The library and the editor
+
+```rust
+let mut site = Site::open(dir, Trust::Untrusted, options)?;
+site.build()?;                    // everything out of date
+site.update(&[changed_path])?;    // an editor, after a save
+site.preview(path, text)?;        // one page's HTML from unsaved text
+```
+
+`open` reads the config and the theme: after a change to either, open the
+site again. The config is the site's `parasite.toml`, or a file the
+builder names (`--config`, `Options::config`), read wherever it is, as
+`-o` is written wherever it is: the builder's choice. `preview` renders
+one page with the site inputs already in memory and skips derive and
+write: an editor's preview builds only the page on screen, with what it
+depends on (the site inputs, the records of the pages it links to). The
+whole-site steps (listings, search, the post graph) are seen after a
+build: a known limitation, accepted for latency. `update` pays the search
+step after each save.
+
+## Quarto compatibility
+
+para.site's first sites were built with Quarto or with the Python
+generator's Quarto-like theme, so some of Quarto's surface is understood.
+It is compatibility, not design: each item is to be removed once the
+sites no longer need it, or redesigned in pandoc's terms, and an API that
+filters need belongs in pandoc or libpandoc, not here. It lives mostly in
+`src/quarto.rs`, `src/callout.rs`, `src/listing.rs` and the Lua shim in
+`src/lib.rs`.
+
+- **The Lua shim.** `{ quarto = "f.lua" }`, and a Lua filter a page names,
+  run behind a shim written to the cache that gives a filter written for
+  Quarto `quarto.doc.input_file`, `quarto.doc.is_format`,
+  `quarto.project.directory`, `quarto.log` (to standard error),
+  `PANDOC_SCRIPT_FILE`, `pandoc.pipe` run in the page's directory, and a
+  file returning one table or none (its global functions) as pandoc does.
+- **Includes.** A paragraph or a code block holding only `{{< include FILE
+  >}}` is an include of the step ("Filters"); a paragraph's is unwrapped
+  after the step, so filters see the file's blocks among the page's as a
+  textual include leaves them, their paths as the file wrote them. A page's
+  `include-after-body` (a file or a list: its text, raw HTML, at the end
+  of the content) and `include-in-header` given as text (pandoc's
+  `header-includes`; in a PDF's writer raw LaTeX or Typst, written back from
+  what pandoc read as Markdown).
+- **Cross-references to equations.** `$$…$$ {#eq-x}` numbered (`\tag{n}`
+  in a span with the id) and `@eq-x` a link, "Equation n" (`[-@eq-x]`:
+  "n"). Other kinds are not built; pandoc-crossref is the program for them.
+- **Spellings in the source.** The ```` ```{mermaid} ```` fence (read as
+  ```` ```mermaid ````, a line rewrite before the read); an image's
+  `fig-alt`; `.panel-tabset`; the callout classes and their `appearance`,
+  `collapse` and `title`; `content-visible`/`content-hidden` with
+  `when-format`/`unless-format`; `.qmd` sources and links to them.
+- **Front-matter keys.** `format` (as profiles), `filters`, `output-file`,
+  `aliases`, `listing` (`contents`, `sort`, `type`, `fields`, `id`,
+  `template`; the description's 175-character rule; the sort's order),
+  `body-classes`, `date-modified`, `institute`, `pdf-engine`,
+  `shift-heading-level-by`, and in a reveal.js profile `slide-number: true`
+  (reveal.js's `c/t`), `min-scale`, `max-scale`; `_metadata.yml` folder
+  metadata.
+- **Config names.** `page-navigation`, `date-format` (dayjs's tokens),
+  `announcement`, `repo` (`repo-actions`), `[[sidebars]]`, the `auto`
+  order of the navigation and its section names (`1-intro_call` → "1 Intro
+  Call"), a page without a title called by its file's name, the
+  `[listing-templates]` keys (the names of Quarto's EJS templates, mapped
+  to pandoc templates), and the `.smaller` class of `para-reveal.css`.
+
+## Later
+
+What is not built yet, one line each, with why it waits.
+
+- A page's URL from its front matter beyond `output-file` (a slug): the path and the collection give it.
+- Readers besides Markdown and notebooks: a reader that includes files relative to the document (LaTeX's `\input`) will need the document given by path, as the sandbox's working directory is not the document's.
+- pandoc's warnings in the build's report: dropped; wants a report type when a site needs it.
+- Time and memory limits for the sandbox: none set; to be set by measuring when documents from the internet are built.
+- The files a copied HTML, SVG or CSS file names in turn: no site's media names a local one.
+- A file copied beside its page by its hash and changed alone keeps its old name until the page is read again: the read hashed it.
+- A link to a draft is left pointing where the page would be; links to sources with percent-encoded names are left as written.
+- A feed of full posts: the feed is derived from records, as every derived output is; the full text would make it depend on documents.
+- Category pages for parent categories, a tag cloud's sizes: no decision yet.
+- A PDF's pictures and other files: the scratch directory holds the LaTeX or Typst alone; copy what the document names when a site needs it.
+- Folder metadata merges top-level keys only (a page's `format` replaces the folder's whole).
+- ANSI background colours, 256 and RGB colours, italics and underline: left out until an output uses them.
+- An include inside an included file, and the include step's image form: not dependencies of the page.
+- `content-visible`/`content-hidden` spans, and matching writer names: divs and profile names suffice so far.
+- The cache's index written whole each build: split it if profiling says.
+- Directories emptied when their pages go stay in the output; so do search's and the graph's files when they are turned off.
+- Trust is recorded per directory, exactly: no parent trusting the sites below it until someone asks.
+- Search after any change indexes all pages again: measure an editor's saves on a big site before doing more.
+- `search: false` in a page's front matter; search in each language of a multilingual site (one index, in the site's language).
+- A written translation is made in its first profile only; the `para` theme shows no links between a page's versions.
+- OpenCC's dictionaries are `ferrous-opencc`'s, a little older than the C library's (3 characters in 141,000 differ on one site's text).
+- The `para` theme: a listing's grid and its images, its sort and filter controls, `max-items`, a category box; `auto` by glob; collapse levels; breadcrumbs; a margin column (shown inline); callouts' `icon`; the bar's right side; a page's own date format.
+- reveal.js beyond pandoc's writer: Quarto's menu, chalkboard, footer and logo; a deck's own theme (a profile's `css` instead); MathJax in a deck is pandoc's plugin (MathJax 2).
+- `include-in-header` as a file: the text form suffices so far.
+- A page's bibliography heading: pandoc's list has none (a pandoc default kept).
+- paragraphic's local graph card fails axe (`nested-interactive`, `target-size`, contrast in the dark): paragraphic's markup, to be fixed there.
+- Windows: untried (paths are `/`-separated in the site; the link tests are Unix only).
+- Hooks (a program a site runs before or after a build) are not run: see "Decisions".
+
+## Decisions
+
+Not built, or built one way, by decision; each a rule with its reason.
+
+- **Untrusted by default, trust given outside the site** (`para trust`): a
+  site cannot grant itself trust, and building a site from the internet is
+  safe without reading it first.
+- **pandoc's template language is the only one**: no second language to
+  learn, sandbox or maintain.
+- **Maths is MathJax**, not MathML or a choice of engines: one engine, its
+  fonts, no texmath in every page.
+- **Search is Pagefind linked in, not run**: no program gate, works
+  untrusted and on iOS.
+- **OpenCC is a pure-Rust library** behind a feature: no C dependency, a
+  lite build without it.
+- **RSS only**: one feed format.
+- **No jumbotron**: the grid is the one way a listing shows a picture.
+- **No Twitter cards**: Open Graph covers them.
+- **Decks are each page's choice of pandoc's writers**: slidy as pandoc
+  gives it; reveal.js as pandoc's own writer, a pinned copy, one small
+  style sheet following the theme, none of Quarto's layer unless a deck
+  uses a piece.
+- **PDFs by both Typst and LaTeX**, each a steered program.
+- **pandoc-crossref stays a program**, an external filter of trusted sites
+  (`pixi.toml`), until a port on panir replaces it.
+- **A pandoc default is kept** unless a site asks otherwise: so pandoc's
+  LaTeX reaches the engine unchanged, and LuaLaTeX in a language needs
+  `selnolig` in the TeX.
+- **Tabsets stay tabs** (`.panel-tabset`, as the `para` theme builds them).
+- **A site's hooks are the site's own step, run before `para`** (for
+  instance a pixi task of the site), never by `para`: they start programs
+  para.site did not choose, and what is on disk is what is built.
+- **A site with its own `graph.md` uses it as the graph's page**: one
+  convention, the page a page like any other.
+- **What `auto` fills in the navigation is a fetched file; what the config
+  writes out stays in the page.** A sidebar is one file, not in every page:
+  a page carries a fold, closed by default to hide the latency, with a
+  plain link for a reader without script. One more page costs the page and
+  the file, not every page.
+- **The sidebar is remembered open for the visit** (`sessionStorage`,
+  opened before the page is drawn): a reader who opened it wants it on the
+  next page; without storage it starts closed.
+- **Previous and next links are behind `page-navigation`, off by
+  default**: they make a page's neighbours part of its key, so a page added
+  renders its two neighbours.
+- **The `para` theme is set in serif, in font.kolen.dev's fonts**: a change
+  that would make this simpler belongs in font.kolen.dev, not worked round
+  here.
+- **The editor's preview builds only the page on screen**: latency over
+  fresh listings, search and graph.
+- **No graph library, no incremental framework**: the graph's shape is
+  fixed, and the command needs what persists between runs.
