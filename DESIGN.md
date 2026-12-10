@@ -776,6 +776,37 @@ whole-site steps (listings, search, the post graph) are seen after a
 build: a known limitation, accepted for latency. `update` pays the search
 step after each save.
 
+## Distribution
+
+`para` is one tarball per platform (Linux x86_64, macOS arm64) on this
+repository's GitHub releases, made by CI's `package` and `publish` jobs:
+the binary built with its default features, and the libpandoc it was
+built against beside it, its shared library and `libpandoc.wasm`, so that
+the two always match and nothing else is installed. The binary
+(`libexec/para`) finds the library by a relative rpath (`$ORIGIN/../lib`,
+libpandoc-rs's `LIBPANDOC_RPATH`); a four-line launcher (`bin/para`) sets
+`LIBPANDOC_WASM` to the module beside it, as libpandoc-rs builds in the
+module's absolute path at compile time and looks nowhere else. The
+programs a site may start (`pixi.toml`) are not in it: they are the
+builder's ("Trust"). Linux builds on the oldest Ubuntu GitHub offers
+(22.04), so the binary needs glibc 2.35, and libpandoc the system's zlib,
+GMP and libstdc++.
+
+- **`continuous`**, the only release for now, is replaced on every push to
+  `main` once CI has passed; its tag follows the commit built, and `para
+  --version` names it. Tagged releases, which a site would pin, come with
+  a version worth pinning.
+- **Checked, not signed by us.** `SHA256SUMS` is made where the tarballs
+  are built and published with them, with a build provenance attestation
+  (`gh attestation verify`). `scripts/install` checks the checksum, which
+  catches a download cut short or a release half-replaced, not a release
+  replaced on purpose: the attestation does that.
+- **No release tooling.** Two jobs and one script are smaller than
+  cargo-dist's generated workflow, and the tarball's shape (a library
+  beside the binary, a launcher) is not one it makes.
+- A conda package (pandoc-forge) would serve pixi users better, from a
+  tagged release: "Later".
+
 ## Quarto compatibility
 
 para.site's first sites were built with Quarto or with the Python
@@ -853,6 +884,9 @@ What is not built yet, one line each, with why it waits.
 - A page's bibliography heading: pandoc's list has none (a pandoc default kept).
 - paragraphic's local graph card fails axe (`nested-interactive`, `target-size`, contrast in the dark): paragraphic's markup, to be fixed there.
 - Windows: untried (paths are `/`-separated in the site; the link tests are Unix only).
+- Releases for Linux aarch64, macOS x86_64 and Windows, and a musl build: no site builds there yet.
+- A conda package of `para` on pandoc-forge (its libpandoc and the programs as dependencies): from a tagged release, by the channel's owner.
+- `libpandoc.wasm` found relative to the executable by libpandoc-rs itself, which would retire the launcher.
 - Hooks (a program a site runs before or after a build) are not run: see "Decisions".
 
 ## Decisions

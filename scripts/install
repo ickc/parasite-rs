@@ -1,0 +1,80 @@
+#!/bin/sh
+# Install para from a GitHub release of this repository (README, "Install").
+#
+#   curl -fsSL https://raw.githubusercontent.com/ickc/parasite-rs/main/scripts/install | sh -s -- [DIR [RELEASE]]
+#
+# DIR: where para goes (default ~/.local/opt/para); the command is DIR/bin/para.
+# RELEASE: the release's tag (default `continuous`, main's newest build).
+# PARA_RELEASE_URL, if set, is where the release's files are instead (a
+# mirror, or a file:// directory for a test).
+#
+# Downloads the platform's tarball and the release's SHA256SUMS, checks one
+# against the other, unpacks it beside DIR and swaps it in whole: an
+# install is never left half-written. DIR must be empty, absent, or an
+# earlier install. Needs curl, tar, and sha256sum or shasum.
+#
+# Everything is in main, called on the last line: a download cut short runs
+# nothing.
+set -eu
+
+main() {
+    dir=${1:-$HOME/.local/opt/para}
+    release=${2:-continuous}
+    url=${PARA_RELEASE_URL:-https://github.com/ickc/parasite-rs/releases/download/$release}
+    case "$(uname -s)-$(uname -m)" in
+        Linux-x86_64) platform=linux-64 ;;
+        Darwin-arm64) platform=osx-arm64 ;;
+        *) die "no build for $(uname -s) $(uname -m): build from source (README)" ;;
+    esac
+    tarball="para-$platform.tar.gz"
+
+    # not a directory of something else's: it is replaced whole
+    if [ -e "$dir" ] && [ ! -f "$dir/libexec/para" ] && [ -n "$(ls -A "$dir")" ]; then
+        die "$dir: not empty and not an earlier install of para"
+    fi
+    case "$dir" in /*) ;; *) dir="$PWD/$dir" ;; esac
+    parent=$(dirname "$dir")
+    mkdir -p "$parent"
+    # beside DIR, so that the swap is a rename on one file system
+    tmp=$(mktemp -d "$parent/.para-install.XXXXXX")
+    trap 'rm -rf "$tmp"' EXIT
+    trap 'exit 1' HUP INT TERM
+
+    say "downloading $url/$tarball"
+    fetch "$url/SHA256SUMS" "$tmp/SHA256SUMS"
+    fetch "$url/$tarball" "$tmp/$tarball"
+    grep -E "^[0-9a-f]{64}  $tarball\$" "$tmp/SHA256SUMS" > "$tmp/$tarball.sha256" ||
+        die "$tarball: not in the release's SHA256SUMS"
+    (
+        cd "$tmp"
+        if command -v sha256sum > /dev/null; then sha256sum -c "$tarball.sha256"
+        else shasum -a 256 -c "$tarball.sha256"; fi
+    ) > /dev/null 2>&1 ||
+        die "$tarball: checksum mismatch (the release may be being replaced: run again)"
+
+    mkdir "$tmp/new"
+    tar -xzf "$tmp/$tarball" -C "$tmp/new"
+    "$tmp/new/bin/para" --version > /dev/null || die "the new para does not run here"
+
+    if [ -e "$dir" ]; then
+        mv "$dir" "$tmp/old"
+        mv "$tmp/new" "$dir" || { mv "$tmp/old" "$dir"; die "$dir: could not be replaced"; }
+    else
+        mv "$tmp/new" "$dir"
+    fi
+    say "installed $("$dir/bin/para" --version) in $dir"
+    say "the command: $dir/bin/para"
+}
+
+fetch() {
+    curl -fsSL --proto '=https,file' --proto-redir '=https' --tlsv1.2 --retry 3 -o "$2" "$1" || die "$1: download failed"
+}
+
+say() { printf 'install: %s\n' "$*" >&2; }
+
+die() {
+    say "$*"
+    exit 1
+}
+
+main "$@"

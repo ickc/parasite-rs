@@ -12,6 +12,7 @@ usage: para build [DIR] [--sandbox] [-o OUTPUT] [--config FILE]
        para check [DIR] [--sandbox] [-o OUTPUT] [--config FILE]
        para trust [DIR]
        para untrust [DIR]
+       para --version
 
 DIR is the site directory (default: the working directory). A site is built
 untrusted unless `para trust` recorded it; --sandbox builds it untrusted
@@ -84,9 +85,20 @@ fn run(args: Vec<String>) -> Result<ExitCode, String> {
         }
         "trust" | "untrust" => record(&record_path()?, &dir, command == "trust")?,
         "-h" | "--help" => println!("{USAGE}"),
+        "-V" | "--version" => println!("{}", version()),
         _ => return Err(format!("{command:?}: not a command\n{USAGE}")),
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// `para 0.1.0`, and the commit it was built from when the build was told
+/// it (`PARA_COMMIT`, which the release workflow sets).
+fn version() -> String {
+    let v = env!("CARGO_PKG_VERSION");
+    match option_env!("PARA_COMMIT").filter(|c| !c.is_empty()) {
+        Some(commit) => format!("para {v} ({commit})"),
+        None => format!("para {v}"),
+    }
 }
 
 /// The builder's record of trusted directories, outside any site: one
