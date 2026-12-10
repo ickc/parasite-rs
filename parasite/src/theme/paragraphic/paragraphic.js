@@ -1,6 +1,6 @@
 // paragraphic, https://github.com/ickc/paragraphic
 // Copyright (C) 2026 Kolen Cheung
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 // paragraphic viewer: every `.paragraphic[data-src]` on the page becomes a
 // force-directed graph of the graph.json it names. Needs d3 v7 as `d3`.
 // `window.paragraphic.mount(root, options)` does the same for a root made by

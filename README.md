@@ -194,8 +194,8 @@ The source is BSD-3-Clause (`LICENSE`), except two copies of other projects
 kept as data and written into the sites that use them:
 
 - paragraphic's viewer (`parasite/src/theme/paragraphic/`, written into a
-  site with the post graph) is AGPL-3.0-or-later, as each file's header
-  states;
+  site with the post graph) is BSD-3-Clause, as its `LICENSE` and its files'
+  headers state;
 - reveal.js 6.0.2 (`parasite/src/theme/revealjs/`, written into a site with
   a reveal.js deck) is MIT, as its `LICENSE` and its files' headers state;
 - PhotoSwipe 5.4.4 (`parasite/src/theme/photoswipe/`, written into a site

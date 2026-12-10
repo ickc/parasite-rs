@@ -1,6 +1,6 @@
 // paragraphic, https://github.com/ickc/paragraphic
 // Copyright (C) 2026 Kolen Cheung
-// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: BSD-3-Clause
 // paragraphic local graph: the page's own neighbourhood, in a collapsible card.
 //
 //   <link rel="stylesheet" href="/paragraphic.css">
