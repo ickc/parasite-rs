@@ -26,6 +26,10 @@ struct Item {
     menu: Vec<Item>,
 }
 
+/// A sidebar: its entries, and its pages in order (URL from the root,
+/// text).
+type Side = (Vec<Item>, Vec<(String, String)>);
+
 /// The bar and the sidebars, resolved, and the bar's key (a site input:
 /// every page shows it).
 #[derive(Debug, Default)]
@@ -34,7 +38,7 @@ pub(crate) struct Nav {
     /// The sidebars, each with its pages in order (URL from the root,
     /// text): `sidebar` (on the pages the others do not name; it may be
     /// empty), then `[[sidebars]]` (on the pages they name).
-    sides: Vec<(Vec<Item>, Vec<(String, String)>)>,
+    sides: Vec<Side>,
     /// Previous and next links (`page-navigation`).
     near: bool,
     pub key: String,
@@ -66,7 +70,7 @@ impl Nav {
     /// The sidebar of the page at `url`, by its index: the first of
     /// `[[sidebars]]` naming it, else `sidebar` if there is one.
     fn side(&self, url: &str) -> Option<usize> {
-        let named = |s: &(Vec<Item>, Vec<(String, String)>)| s.1.iter().any(|o| o.0 == url);
+        let named = |s: &Side| s.1.iter().any(|o| o.0 == url);
         let i = self.sides.iter().skip(1).position(named).map_or(0, |i| i + 1);
         (!self.sides.get(i)?.0.is_empty()).then_some(i)
     }
