@@ -412,8 +412,9 @@ built-in themes turn pandoc's own document style off (`document-css`).
   bootblog4 (Bootstrap 4), as the Python generator carried it, for blogs.
   Its style sheets are bundled into `assets/css/all-nocdn.css`. `[site]
   grid = n` shows the first `n` of a listing's newest posts as cards (title,
-  description, the front matter's `image` as preview) before the rest as a
-  list; a profile's `show-image` shows the image at the top of the post.
+  subtitle, description, the front matter's `image` as preview) before the
+  rest as a list (each a title, its subtitle under it); the `para` theme's
+  front page is a list of title, date, subtitle and description; a profile's `show-image` shows the image at the top of the post.
   `slidy.html` is pandoc's slidy template with a bar; slidy's output is
   XHTML 1.0 and passes the check. A block that scrolls sideways is made
   focusable by a few lines of script.
@@ -819,7 +820,8 @@ default the date, newest first, then the title; `false`: in the order of
 `contents`), case-sensitive, a missing value last when ascending, first
 when descending. `type: table` is a table of `fields` (`title`, linked,
 `subtitle`, `date`, `author`, `description`, `categories`); any other type
-a list. A page without a `description` is described by the beginning of
+a list (the title, linked, and its date; under it the subtitle and the
+description). A page without a `description` is described by the beginning of
 its first paragraph, cut at a space before 175 characters with "…". It is a
 block made at the render (a `div.listing` holding a list or pandoc's
 table, so every theme and writer shows it), in the div whose id is its
@@ -834,7 +836,8 @@ A listing naming a `template` is shown by the pandoc template the config
 maps that name to, `[listing-templates] "name" = "path"` (from the site's
 root; outside it, a trusted site only): pandoc's HTML writer renders an
 empty document with the metadata `items`, each listed page's front matter
-(its text values and lists of them, kept in its record as `meta`) with its
+(its text values and lists of them, kept in its record as `meta`: `title`,
+`subtitle`, `date`, `description` and the rest as written) with its
 `path`, then the YAML file's items, sorted, and the result is the
 listing's `div`. The template is a site input; a listed page's front
 matter is in the listing page's render key

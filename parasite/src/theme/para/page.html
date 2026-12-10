@@ -97,10 +97,10 @@ $if(listing)$
 <h1 class="title">$pagetitle$</h1>
 <ul class="listing">
 $for(grid)$
-<li><a href="$it.url$">$it.title$</a>$if(it.date)$ <time>$it.date$</time>$endif$$if(it.description)$<br />$it.description$$endif$</li>
+<li><a href="$it.url$">$it.title$</a>$if(it.date)$ <time>$it.date$</time>$endif$$if(it.subtitle)$<br />$it.subtitle$$endif$$if(it.description)$<br />$it.description$$endif$</li>
 $endfor$
 $for(index)$
-<li><a href="$it.url$">$it.title$</a>$if(it.date)$ <time>$it.date$</time>$endif$$if(it.description)$<br />$it.description$$endif$</li>
+<li><a href="$it.url$">$it.title$</a>$if(it.date)$ <time>$it.date$</time>$endif$$if(it.subtitle)$<br />$it.subtitle$$endif$$if(it.description)$<br />$it.description$$endif$</li>
 $endfor$
 </ul>
 $if(older-url)$

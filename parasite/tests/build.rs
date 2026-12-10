@@ -873,6 +873,46 @@ fn sha1(bytes: &[u8]) -> String {
     sha1_smol::Sha1::from(bytes).digest().to_string()
 }
 
+/// A post's `subtitle` under its title wherever a listing shows a post as
+/// more than a line: the front page (its cards and its list), in both
+/// themes, and a listing in a page; absent when it has none.
+#[test]
+fn a_subtitle_in_listings() {
+    for theme in ["bootblog4", "para"] {
+        let f = Fixture::blog(3);
+        let config = fs::read_to_string(f.site().join("parasite.toml")).unwrap();
+        let with = format!("feed = true\ntheme = \"{theme}\"\ngrid = 1");
+        fs::write(
+            f.site().join("parasite.toml"),
+            config.replace("feed = true", &with),
+        )
+        .unwrap();
+        for i in [1, 2] {
+            let text = format!(
+                "---\ntitle: Post {i}\nsubtitle: The *sub* {i}\ndate: 2000-01-0{}\n---\n\nText.\n",
+                i + 1
+            );
+            fs::write(f.site().join(format!("posts/c/p{i}.md")), text).unwrap();
+        }
+        fs::write(
+            f.site().join("pages/list.md"),
+            "---\ntitle: List\nlisting:\n  contents: \"/posts/c/*.md\"\n---\n",
+        )
+        .unwrap();
+        let mut site = f.open(Trust::Untrusted).unwrap();
+        site.build().unwrap();
+        assert_eq!(site.check().unwrap().faults, vec![], "{theme}");
+        let front = f.out("index.html");
+        // the card (the newest) and the list
+        for i in [1, 2] {
+            assert!(front.contains(&format!("The sub {i}")), "{theme}: {front}");
+        }
+        assert_eq!(front.matches("The sub").count(), 2, "{theme}: {front}");
+        let list = f.out("list/index.html");
+        assert!(list.contains("The sub 2"), "{theme}: {list}");
+    }
+}
+
 /// The feed at the file its readers subscribe to, linked from every page.
 #[test]
 fn feed_file() {

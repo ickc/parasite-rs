@@ -1,5 +1,6 @@
 ---
 title: A first post with `code`
+subtitle: Its subtitle, in the listings
 date: 2026-12-01
 description: Its description, with [a link](../content.md).
 image: img/card.svg

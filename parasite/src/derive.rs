@@ -254,6 +254,7 @@ fn head(
         for (key, v) in [
             ("url", relative(url, &r.url)),
             ("title", r.title.clone()),
+            ("subtitle", r.subtitle.clone()),
             ("date", r.date.clone()),
             ("author", r.author.clone()),
             ("description", r.description.clone()),
