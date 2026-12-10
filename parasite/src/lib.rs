@@ -235,6 +235,14 @@ pub struct Stats {
     pub search: usize,
 }
 
+/// What a check found: how many HTML files it read, and each that does
+/// not parse as XML, with its first fault.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Checked {
+    pub files: usize,
+    pub faults: Vec<(String, String)>,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 struct Source {
     size: u64,
@@ -771,12 +779,12 @@ impl Site {
         self.page(&rel, &record, doc, HTML, None)
     }
 
-    /// Every HTML file the last build wrote (its record in the cache) that
-    /// does not parse as XML, with its first fault; not the static files,
+    /// Every HTML file the last build wrote (its record in the cache), and
+    /// each that does not parse as XML, with its first fault; not the static files,
     /// which are the site's as they are, nor a file another step put in
     /// the output. With no build recorded (a new cache), an error: build
     /// first, or check every file ([`Site::check_all`]).
-    pub fn check(&self) -> Result<Vec<(String, String)>> {
+    pub fn check(&self) -> Result<Checked> {
         if self.index.outputs.is_empty() {
             let why = "no build recorded in the cache: build first, or check every file";
             return Err(Error(format!("{}: {why}", self.output.display())));
@@ -784,13 +792,14 @@ impl Site {
         self.check_files(false)
     }
 
-    /// Every HTML file in the output that does not parse as XML, with its
-    /// first fault, whoever wrote it, but the site's static files.
-    pub fn check_all(&self) -> Result<Vec<(String, String)>> {
+    /// Every HTML file in the output, whoever wrote it, but the site's
+    /// static files, and each that does not parse as XML, with its first
+    /// fault.
+    pub fn check_all(&self) -> Result<Checked> {
         self.check_files(true)
     }
 
-    fn check_files(&self, all: bool) -> Result<Vec<(String, String)>> {
+    fn check_files(&self, all: bool) -> Result<Checked> {
         let mut copied = BTreeSet::new();
         for (dir, to) in &self.config.files {
             copied.extend(self.static_files(dir, to)?.into_iter().map(|j| j.0));
@@ -805,17 +814,18 @@ impl Site {
                 .cloned()
                 .collect(),
         };
-        let mut faults = Vec::new();
+        let mut checked = Checked::default();
         for f in files {
             if f.ends_with(".html") && !copied.contains(&f) {
                 let path = self.output.join(&f);
                 let text = fs::read_to_string(&path).map_err(io(&path))?;
+                checked.files += 1;
                 if let Err(e) = check::xhtml(&text) {
-                    faults.push((f, e));
+                    checked.faults.push((f, e));
                 }
             }
         }
-        Ok(faults)
+        Ok(checked)
     }
 
     /// `path`'s name in the site, if it names a source.

@@ -601,7 +601,8 @@ last build wrote, as the cache's index records them, so a file another
 step put in the output (another tool's API docs) is not checked; with no
 build recorded (a new or deleted cache) it says so and checks nothing.
 `--all` reads every HTML file in the output but the site's static files
-(`check_reads_what_the_build_wrote`).
+(`check_reads_what_the_build_wrote`). Its last line says how many files it
+read, and how many have a fault, as a build says its counts.
 
 ## Filters
 
