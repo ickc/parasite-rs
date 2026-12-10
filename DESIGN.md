@@ -735,7 +735,10 @@ outputs' images are decoded and put beside the page under the names
 pandoc's reader gives them. With `output = "all"`, an output's ANSI SGR
 colours (the eight and their bright forms) and bold become spans (`<pre
 class="ansi">`, classes `ansi-red`…, tested for contrast in both modes);
-every other escape is left out.
+every other escape is left out. A notebook's title is its front matter's
+`title`: pandoc makes no title of a first heading, so a notebook wanting
+it says `shift-heading-level-by: -1` (pandoc's option, "Folder
+metadata"), in its front matter or its folder's `_metadata.yml`.
 
 ### Galleries
 
