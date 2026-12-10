@@ -438,9 +438,14 @@ built-in themes turn pandoc's own document style off (`document-css`).
   `appearance="minimal"` or `"simple"` without one), and `collapse` makes
   them a `<details>`. A code block of class `mermaid` is a `<pre
   class="mermaid">` for mermaid's script, which the site loads. A block that
-  scrolls sideways (code, a table) is focusable. With `[site] open-graph`,
-  Open Graph's `og:title`, `og:description`, `og:site_name` and `og:image`
-  (the page's `image`, else its first; `open_graph_image`).
+  scrolls sideways (code, a table) is focusable.
+
+**Open Graph.** With `[site] open-graph`, every page and deck of both
+themes (a partial, `og.html`) has Open Graph's `og:title`,
+`og:description` (the page's `description`, else its `abstract`'s text,
+else the site's), `og:site_name` and `og:image` (the page's `image`,
+else its first image that is a file of the site or a URL: not a figure
+a filter fills; `open_graph_image`).
 
 ### The navigation
 

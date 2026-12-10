@@ -13,6 +13,7 @@ $endif$
 $if(description-meta)$
   <meta name="description" content="$description-meta$" />
 $endif$
+${ og.html() }
   <title>$pagetitle$$if(listing)$$elseif(site-title)$ | $site-title$$endif$</title>
 $for(translations)$
   <link rel="alternate" hreflang="$translations.lang$" href="$translations.url$" />

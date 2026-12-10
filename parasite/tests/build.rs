@@ -932,13 +932,34 @@ fn a_profile_metadata_file() {
     assert!(f.out("c/p1/index.html").contains("Changed"));
 }
 
-/// Open Graph's image: the page's `image`, or else its first, with its alt text.
+/// Open Graph's image: the page's `image`, or else its first that is a
+/// file of the site, with its alt text; its description: `description`,
+/// else `abstract`'s text; a deck's the same tags as the page's, in both
+/// themes.
 #[test]
 fn open_graph_image() {
+    for theme in ["bootblog4", "para"] {
+        open_graph(theme);
+    }
+}
+
+fn open_graph(theme: &str) {
     let f = Fixture::blog(0);
     let config = fs::read_to_string(f.site().join("parasite.toml")).unwrap();
-    let config = config.replace("feed = true", "feed = true\nopen-graph = true\ntheme = \"para\"");
-    fs::write(f.site().join("parasite.toml"), config).unwrap();
+    let with = format!("feed = true\nopen-graph = true\ndescription = \"The site\"\ntheme = \"{theme}\"");
+    let config = config.replace("feed = true", &with);
+    // (reveal.js's template is the `para` theme's)
+    let deck = match theme {
+        "para" => {
+            "[profiles.deck]\nwriter = \"revealjs\"\ntemplate = \"revealjs.html\"\nfile = \"deck.html\"\n"
+        }
+        _ => "",
+    };
+    let decks: &[&str] = match theme {
+        "para" => &["c/later/present.html", "c/later/deck.html"],
+        _ => &["c/later/present.html"],
+    };
+    fs::write(f.site().join("parasite.toml"), format!("{config}\n{deck}")).unwrap();
     fs::create_dir_all(f.site().join("static/img")).unwrap();
     for i in ["a", "b"] {
         fs::write(f.site().join(format!("static/img/{i}.png")), "PNG").unwrap();
@@ -951,22 +972,41 @@ fn open_graph_image() {
     };
     post("first", "");
     post("chosen", "image: ../../static/img/b.png\n");
-    f.open(Trust::Untrusted).unwrap().build().unwrap();
-    let og = |name: &str| {
-        let page = f.out(&format!("c/{name}/index.html"));
-        let at = page
-            .find(r#"<meta property="og:image" content=""#)
-            .unwrap_or_else(|| panic!("{page}"));
+    // a first image that is no file of the site (a figure a filter fills)
+    let text = "---\ntitle: later\ndate: 2000-01-01\nabstract: |\n  An *abstract*, \"quoted\".\n\n  Two.\nformat: [html, slides, deck]\n---\n\n![Fig](#fig-x)\n\n![B](../../static/img/b.png)\n";
+    let text = match theme {
+        "para" => text.to_string(),
+        _ => text.replace(", deck]", "]"),
+    };
+    fs::write(f.site().join("posts/c/later.md"), text).unwrap();
+    let mut site = f.open(Trust::Untrusted).unwrap();
+    site.build().unwrap();
+    assert_eq!(site.check().unwrap().faults, vec![], "{theme}");
+    let tag = |page: &str, property: &str| {
+        let page = f.out(page);
+        let at = (page.find(&format!(r#"<meta property="{property}" content=""#)))
+            .unwrap_or_else(|| panic!("{theme}: {property}: {page}"));
         page[at..].split('"').nth(3).unwrap().to_string()
     };
+    let og = |name: &str| tag(&format!("c/{name}/index.html"), "og:image");
     assert_eq!(og("first"), "https://example.org/blog/img/a.png");
     assert_eq!(og("chosen"), "https://example.org/blog/img/b.png");
+    assert_eq!(og("later"), "https://example.org/blog/img/b.png");
     // its alt text in the attribute's quotes
     let first = f.out("c/first/index.html");
     assert!(
         first.contains(r#"<meta property="og:image:alt" content="A &quot;q&quot;" />"#),
         "{first}"
     );
+    assert_eq!(tag("c/first/index.html", "og:description"), "The site");
+    let abstract_ = "An abstract, “quoted”. Two.";
+    assert_eq!(tag("c/later/index.html", "og:description"), abstract_);
+    // the decks: the page's tags
+    for deck in decks {
+        assert_eq!(tag(deck, "og:image"), "https://example.org/blog/img/b.png");
+        assert_eq!(tag(deck, "og:description"), abstract_);
+        assert!(tag(deck, "og:title").starts_with("later"), "{deck}");
+    }
 }
 
 /// A profile whose pages are files, `{stem}.html` (a site of talks, each a file).

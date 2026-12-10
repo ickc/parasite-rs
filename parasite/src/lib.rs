@@ -83,10 +83,16 @@ struct Theme {
     assets: &'static [(&'static str, &'static str)],
 }
 const SLIDY: (&str, &str) = ("slidy.html", include_str!("theme/bootblog4/slidy.html"));
+/// Open Graph's tags, a partial of every page and deck of both themes.
+const OG: (&str, &str) = ("og.html", include_str!("theme/para/og.html"));
 /// bootblog4, the default: its style sheets in one file.
 const BOOTBLOG4: Theme = Theme {
     name: "bootblog4",
-    templates: &[("page.html", include_str!("theme/bootblog4/page.html")), SLIDY],
+    templates: &[
+        ("page.html", include_str!("theme/bootblog4/page.html")),
+        SLIDY,
+        OG,
+    ],
     assets: &[(
         "assets/css/all-nocdn.css",
         concat!(
@@ -110,6 +116,7 @@ const PARA: Theme = Theme {
         ("sidebar.html", include_str!("theme/para/sidebar.html")),
         ("revealjs.html", include_str!("theme/para/revealjs.html")),
         SLIDY,
+        OG,
     ],
     assets: &[
         ("assets/para.css", include_str!("theme/para/para.css")),
@@ -1965,41 +1972,63 @@ impl Site {
         // Open Graph's image: its `image` (the one its listings show), or
         // else the first, at its URL in the output
         let base = self.config.site.url.trim_end_matches('/');
-        struct First(Option<(String, String)>);
-        impl panir::Visit for First {
+        struct Images(Vec<(String, String)>);
+        impl panir::Visit for Images {
             fn visit_inline(&mut self, x: &Inline) {
-                if let (Inline::Image(i), None) = (x, &self.0) {
+                if let Inline::Image(i) = x {
                     let alt = i.attr.get("fig-alt").map(String::from);
                     let alt = alt.unwrap_or_else(|| panir::stringify(&i.content));
-                    self.0 = Some((i.target.url.to_string(), alt));
+                    self.0.push((i.target.url.to_string(), alt));
                 }
                 panir::walk_inline_ref(self, x);
             }
         }
-        let mut first = First(None);
+        // its description, else its abstract's text (pandoc's
+        // `description-meta` is the first's)
+        if self.config.site.open_graph
+            && !doc.meta.contains_key("description")
+            && let Some(a) = doc.meta.get("abstract")
+        {
+            let text = match a {
+                MetaValue::MetaBlocks(b) => b.iter().map(panir::stringify).collect::<Vec<_>>().join(" "),
+                a => panir::stringify(a),
+            };
+            let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            // raw: a text's `"` would end the attribute
+            let text = Inline::RawInline(Box::new(panir::RawInline {
+                format: "html".into(),
+                text: callout::escape(&text).into(),
+            }));
+            doc.meta
+                .insert("og-description".into(), MetaValue::MetaInlines(vec![text]));
+        }
+        let mut images = Images(Vec::new());
         if self.config.site.open_graph && !base.is_empty() {
             match record.image.is_empty() {
-                true => panir::Visit::visit_pandoc(&mut first, &doc),
-                false => first.0 = Some((record.image.clone(), record.title.clone())),
+                true => panir::Visit::visit_pandoc(&mut images, &doc),
+                false => images.0.push((record.image.clone(), record.title.clone())),
             }
         }
-        if let Some((url, alt)) = first.0 {
+        // the first that is a file of the site's or a URL (not a figure
+        // a filter fills, an image from an embedded page)
+        let image = images.0.into_iter().find_map(|(url, alt)| {
             let image = match record.files.get(&url) {
-                Some((out, _)) => Some(format!("{base}/{out}")),
-                None if url.contains("://") => Some(url),
-                None if record.own.contains(&url) => Some(format!("{base}/{}{url}", page_dir(&record.url))),
-                None => None,
+                Some((out, _)) => format!("{base}/{out}"),
+                None if url.contains("://") => url,
+                None if record.own.contains(&url) => format!("{base}/{}{url}", page_dir(&record.url)),
+                None => return None,
             };
-            if let Some(image) = image {
-                doc.meta.insert("og-image".into(), meta(&image));
-                // raw: a text's `"` would end the attribute
-                let alt = Inline::RawInline(Box::new(panir::RawInline {
-                    format: "html".into(),
-                    text: callout::escape(&alt).into(),
-                }));
-                doc.meta
-                    .insert("og-image-alt".into(), MetaValue::MetaInlines(vec![alt]));
-            }
+            Some((image, alt))
+        });
+        if let Some((image, alt)) = image {
+            doc.meta.insert("og-image".into(), meta(&image));
+            // raw: a text's `"` would end the attribute
+            let alt = Inline::RawInline(Box::new(panir::RawInline {
+                format: "html".into(),
+                text: callout::escape(&alt).into(),
+            }));
+            doc.meta
+                .insert("og-image-alt".into(), MetaValue::MetaInlines(vec![alt]));
         }
         // a PDF's pictures: named by their place in the output, and copied
         // there in the engine's scratch directory (`pictures`)
