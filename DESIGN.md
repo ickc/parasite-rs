@@ -186,8 +186,11 @@ Nodes, each a pure function with a key (a hash of its inputs) and a value:
   reader, the source's path and its bytes' hash; the reads' settings (the
   filters this build runs, a wasm or Lua filter by its bytes, a program by
   its name; citeproc's bibliography and style by their bytes;
-  `metadata-file`'s bytes; the include roots). The index records the
-  settings: when they differ, every source is read again. Included files
+  `metadata-file`'s bytes; the include roots; and every setting the read
+  consults, `[read]` and `[read.ipynb]` whole, `[media]` and `[files]`).
+  The index records the settings: when they differ, every source is read
+  again (`a_read_setting_changed_reads_every_page`), as a source whose
+  bytes did not change is not hashed again. Included files
   and folder metadata are a page's own inputs (their bytes in its key,
   their size and time in its cache entry).
 - **The site inputs:** those versions and mode, the config's bytes, and
@@ -343,6 +346,14 @@ for the trait; nothing is built for them yet.
   a file's URL (`404.html`) has its `index.html` profile only; `404.html`,
   which a server shows at any depth, makes its links from the site's path
   (`/`, or `url`'s path), where every other page's links are relative.
+- **Writing a URL.** One rule for every URL para.site writes from a path
+  (a page's, a term's, a file's): a space, a control character and
+  `"<>\^`{|}` are percent-encoded (a tag `a b` is at `tags/a%20b/`; `%`,
+  `?` and `#` are kept, so a URL the config writes keeps its query and
+  fragment), and a relative one whose first segment holds a `:` starts
+  `./`, else a browser reads `AB:CD/` as a URL of scheme `ab`
+  (`a_name_holding_a_colon_is_no_scheme`). Read back, a URL has a scheme
+  when its first segment holds a `:`: the same rule.
 - **Aliases.** A page's `aliases` (from its directory, or from the root
   with `/`) are derived pages that send the reader to it (a refresh and a
   line of script keeping the query and fragment), where no page is. A site
@@ -590,7 +601,8 @@ last build wrote, as the cache's index records them, so a file another
 step put in the output (another tool's API docs) is not checked; with no
 build recorded (a new or deleted cache) it says so and checks nothing.
 `--all` reads every HTML file in the output but the site's static files
-(`check_reads_what_the_build_wrote`).
+(`check_reads_what_the_build_wrote`). Its last line says how many files it
+read, and how many have a fault, as a build says its counts.
 
 ## Filters
 
@@ -980,6 +992,8 @@ What is not built yet, one line each, with why it waits.
 - The files a copied HTML, SVG or CSS file names in turn: no site's media names a local one.
 - A file copied beside its page by its hash and changed alone keeps its old name until the page is read again: the read hashed it.
 - A link to a draft is left pointing where the page would be; links to sources with percent-encoded names are left as written.
+- A page or a term whose name holds `#`, `?` or `%` gets a link that cuts it there (those are kept as written, for the config's URLs): no site has one.
+- paragraphic's viewer makes a post's link by `new URL(id, graph.json)`, so a post whose path starts with a segment holding `:` is read as a URL of that scheme: to be fixed there, as its markup.
 - A PDF's files other than pictures (an included file the engine reads): the scratch directory holds the document and its pictures alone.
 - A feed of full posts: the feed is derived from records, as every derived output is; the full text would make it depend on documents.
 - Category pages for parent categories, a tag cloud's sizes: no decision yet.

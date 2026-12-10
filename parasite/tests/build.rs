@@ -144,7 +144,7 @@ fn the_fixture_builds_valid_xhtml() {
         let mut site = f.open(trust).unwrap();
         // three pages and the theme's style sheets
         assert_eq!(site.build().unwrap(), stats(3, 4, 4));
-        assert_eq!(site.check().unwrap(), vec![]);
+        assert_eq!(site.check().unwrap().faults, vec![]);
         let index = f.out("index.html");
         assert!(index.contains(r#"href="a/""#), "{index}");
         assert!(index.contains(r#"href="sub/b/#sec""#), "{index}");
@@ -180,11 +180,13 @@ fn check_reads_what_the_build_wrote() {
     let other = f.site().join("output/api/x.html");
     fs::create_dir_all(other.parent().unwrap()).unwrap();
     fs::write(&other, "<p>another tool's<br></p>").unwrap();
-    assert_eq!(site.check().unwrap(), vec![]);
-    assert_eq!(f.open(Trust::Untrusted).unwrap().check().unwrap(), vec![]);
+    let checked = site.check().unwrap();
+    assert_eq!((checked.files, checked.faults), (3, vec![]));
+    assert_eq!(f.open(Trust::Untrusted).unwrap().check().unwrap().faults, vec![]);
     let all = site.check_all().unwrap();
-    assert_eq!(all.len(), 1, "{all:?}");
-    assert_eq!(all[0].0, "api/x.html");
+    assert_eq!(all.files, 4);
+    assert_eq!(all.faults.len(), 1, "{all:?}");
+    assert_eq!(all.faults[0].0, "api/x.html");
     let options = Options {
         cache: Some(f.tmp.path().join("new-cache")),
         ..Options::default()
@@ -195,7 +197,7 @@ fn check_reads_what_the_build_wrote() {
         e.ends_with("no build recorded in the cache: build first, or check every file"),
         "{e}"
     );
-    assert_eq!(fresh.check_all().unwrap().len(), 1);
+    assert_eq!(fresh.check_all().unwrap().faults.len(), 1);
 }
 
 #[test]
@@ -212,6 +214,111 @@ fn nothing_changed_runs_nothing() {
         f.open(Trust::Untrusted).unwrap().build().unwrap(),
         Stats::default()
     );
+}
+
+/// Every setting the read consults is in the reads' settings: each field of
+/// `[read]` and `[read.ipynb]`, the files they name, and `[media]` and
+/// `[files]` (where the read finds the files a page names). A change to one
+/// reads every page again, with a warm cache, as an empty one would; the
+/// same config again reads nothing (DESIGN, "Keys").
+#[test]
+fn a_read_setting_changed_reads_every_page() {
+    let f = Fixture::new();
+    let site = f.site();
+    fs::write(site.join("a.md"), "# A.B\n").unwrap();
+    fs::write(site.join("q.wasm"), wat::parse_str(WASM_FILTER).unwrap()).unwrap();
+    fs::write(site.join("m.yml"), "who: one\n").unwrap();
+    fs::write(site.join("refs.json"), "[]\n").unwrap();
+    fs::write(
+        site.join("s.csl"),
+        r#"<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0"><info><title>S</title><id>s</id><updated>2000-01-01T00:00:00+00:00</updated></info><citation><layout><text variable="title"/></layout></citation></style>"#,
+    )
+    .unwrap();
+    fs::create_dir(site.join("m")).unwrap();
+    fs::create_dir(site.join("st")).unwrap();
+    let build = |field: &str| {
+        let config = format!("[site]\ntitle = \"T\"\n\n{field}\n");
+        fs::write(f.site().join("parasite.toml"), config).unwrap();
+        f.open(Trust::Untrusted).unwrap().build().unwrap()
+    };
+    build("");
+    assert!(f.out("a/index.html").contains(r#"id="a.b""#));
+    let fields = [
+        "[read]\nfrom = \"markdown+gfm_auto_identifiers\"",
+        "[read]\ndefault-image-extension = \"png\"",
+        "[read]\nfilters = [{ wasm = \"q.wasm\" }]",
+        "[read]\nbibliography = \"refs.json\"",
+        "[read]\nbibliography = \"refs.json\"\ncsl = \"s.csl\"",
+        "[read]\nmetadata-file = \"m.yml\"",
+        "[read]\ninclude-roots = []",
+        "[read.ipynb]\nfrom = \"ipynb\"",
+        "[read.ipynb]\noutput = \"all\"",
+        "[read.ipynb]\nkeep-inputs = true",
+        "[read.ipynb]\ndisplay = true",
+        "[media]\nm = \"m\"",
+        "[files]\nst = \"st\"",
+    ];
+    for field in fields {
+        assert_eq!(build(field).read, 3, "{field}");
+        assert_eq!(build(field).read, 0, "{field}, again");
+        if field.contains("gfm") {
+            assert!(f.out("a/index.html").contains(r#"id="ab""#), "{field}");
+        }
+    }
+    // a file a setting names, changed
+    build("[read]\nmetadata-file = \"m.yml\"");
+    fs::write(site.join("m.yml"), "who: two\n").unwrap();
+    assert_eq!(build("[read]\nmetadata-file = \"m.yml\"").read, 3);
+}
+
+/// A relative link whose first segment holds a `:` would be read by a
+/// browser as a URL of that scheme (`AB:CD/` is scheme `ab`): every
+/// relative link para.site writes starts `./` then. A term, a category and
+/// a page named so are linked from the overviews, the front page and the
+/// archive; a name with a space is linked percent-encoded, as pandoc's
+/// reader writes a link holding one.
+#[test]
+fn a_name_holding_a_colon_is_no_scheme() {
+    let f = Fixture::blog(2);
+    let site = f.site();
+    fs::create_dir(site.join("posts/x:y")).unwrap();
+    fs::write(
+        site.join("posts/x:y/p.md"),
+        "---\ntitle: P\ndate: 2001-01-01\ntags: [\"AB:CD\", \"a b\"]\n---\n\nText.\n",
+    )
+    .unwrap();
+    fs::write(
+        site.join("parasite.toml"),
+        BLOG.replace("dir = \"pages\"", "dir = \"pages\"\nout = \"\"")
+            .replace(
+                "[files]",
+                "[[nav]]\ntext = \"N\"\nhref = \"pages/n:m.md\"\n\n[files]",
+            ),
+    )
+    .unwrap();
+    fs::write(site.join("pages/n:m.md"), "# N\n").unwrap();
+    let mut s = f.open(Trust::Untrusted).unwrap();
+    s.build().unwrap();
+    let has = |page: &str, all: &[&str]| {
+        let text = f.out(page);
+        for a in all {
+            assert!(text.contains(a), "{page}: {a}\n{text}");
+        }
+        assert!(!text.contains("a b/"), "{page}\n{text}");
+    };
+    has(
+        "tags/index.html",
+        &[r#"href="./AB:CD/""#, r#"href="a%20b/""#, r#"href="../x:y/p/""#],
+    );
+    has("categories/index.html", &[r#"href="./x:y/""#]);
+    has("index.html", &[r#"href="./x:y/p/""#, r#"href="./n:m/""#]);
+    has(
+        "x:y/p/index.html",
+        &[r#"href="../../tags/AB:CD/""#, r#"href="../../tags/a%20b/""#],
+    );
+    assert!(f.site().join("output/tags/a b/index.html").is_file());
+    assert!(f.out("sitemap-2001.xml").contains("/blog/x:y/p/"));
+    assert_eq!(s.check().unwrap().faults, vec![]);
 }
 
 /// Every file under `dir`, from it, sorted.
@@ -303,7 +410,7 @@ fn the_graph_page_is_a_page_of_the_site() {
     let mut site = f.open(Trust::Untrusted).unwrap();
     site.build().unwrap();
     assert!(warned(&site).is_empty(), "{:?}", warned(&site));
-    assert_eq!(site.check().unwrap(), vec![]);
+    assert_eq!(site.check().unwrap().faults, vec![]);
     let page = f.out("graph/index.html");
     let words = page.find("How the posts link.").unwrap();
     let viewer = page
@@ -546,7 +653,7 @@ fn notebooks_media_and_drafts() {
 
     let mut site = f.open(Trust::Untrusted).unwrap();
     site.build().unwrap();
-    assert_eq!(site.check().unwrap(), vec![]);
+    assert_eq!(site.check().unwrap().faults, vec![]);
     assert!(
         site.warnings().contains(&"1 drafts: not built".to_string()),
         "{:?}",
@@ -657,7 +764,7 @@ fn a_gallery_from_a_folder() {
         build().unwrap();
         let mut opened = f.open(Trust::Untrusted).unwrap();
         assert_eq!(opened.build().unwrap(), Stats::default());
-        assert_eq!(opened.check().unwrap(), vec![]);
+        assert_eq!(opened.check().unwrap().faults, vec![]);
         let page = f.out("photos/index.html");
         assert!(page.contains(r#"<div id="pics" class="gallery">"#), "{page}");
         let (said, a, b) = (
@@ -807,7 +914,7 @@ fn pages_at_stem_html() {
     .unwrap();
     let mut site = f.open(Trust::Untrusted).unwrap();
     site.build().unwrap();
-    assert_eq!(site.check().unwrap(), vec![]);
+    assert_eq!(site.check().unwrap().faults, vec![]);
     let p1 = f.out("c/p1.html");
     assert!(p1.contains(r#"href="../c/p0.html""#), "{p1}");
     assert!(f.site().join("output/about.html").is_file());
@@ -844,7 +951,7 @@ file = "{stem}-slides.html"
     talk("a");
     let mut s = f.open(Trust::Untrusted).unwrap();
     s.build().unwrap();
-    assert_eq!(s.check().unwrap(), vec![]);
+    assert_eq!(s.check().unwrap().faults, vec![]);
     let deck = f.out("talks/a-slides.html");
     assert!(
         deck.contains(r#"<script src="../assets/revealjs/dist/reveal.js"></script>"#),
@@ -907,7 +1014,7 @@ fn a_blog() {
     .unwrap();
     let mut site = f.open(Trust::Untrusted).unwrap();
     site.build().unwrap();
-    assert_eq!(site.check().unwrap(), vec![]);
+    assert_eq!(site.check().unwrap().faults, vec![]);
     assert_eq!(
         warned(&site),
         ["1 posts have no date (YYYY-MM-DD…): in no listing"]
@@ -1216,7 +1323,7 @@ tex.packages = ["physics"]
 
     let mut site = f.open(Trust::Untrusted).unwrap();
     site.build().unwrap();
-    assert_eq!(site.check().unwrap(), vec![]);
+    assert_eq!(site.check().unwrap().faults, vec![]);
     let mut warnings = warned(&site);
     warnings.sort();
     let programs = match cfg!(feature = "subprocess") {
@@ -1364,7 +1471,7 @@ fn both_themes_build_the_a11y_fixture() {
         fs::write(f.site().join("404.md"), "# Not here\n\nTry [home](content.md).\n").unwrap();
         let mut site = f.open(Trust::Untrusted).unwrap();
         site.build().unwrap();
-        assert_eq!(site.check().unwrap(), vec![]);
+        assert_eq!(site.check().unwrap().faults, vec![]);
         let home = f.out("content/index.html");
         let index = f.out("index.html");
         // the front page's two posts, as cards in bootblog4, the preview
@@ -1478,7 +1585,7 @@ fn a_sidebar_is_a_file_of_its_own() {
         }
         let build = || f.open(Trust::Untrusted).unwrap().build().unwrap();
         build();
-        assert_eq!(f.open(Trust::Untrusted).unwrap().check().unwrap(), vec![]);
+        assert_eq!(f.open(Trust::Untrusted).unwrap().check().unwrap().faults, vec![]);
         let one = f.out("p1/index.html");
         assert!(
             one.contains(
@@ -1580,7 +1687,7 @@ contents = [{{ href = "notes/index.md", menu = [{{ auto = "notes" }}] }}]
         }
         let build = || f.open(Trust::Untrusted).unwrap().build().unwrap();
         build();
-        assert_eq!(f.open(Trust::Untrusted).unwrap().check().unwrap(), vec![]);
+        assert_eq!(f.open(Trust::Untrusted).unwrap().check().unwrap().faults, vec![]);
         let one = f.out("p1/index.html");
         // the fetched menu: its label, a link to its file; by hand: in place
         assert!(
@@ -2021,7 +2128,7 @@ fn an_included_file_is_a_dependency() {
         "{inc}"
     );
     assert!(inc.contains(r#"<div data-include="../../shared.md">"#), "{inc}");
-    assert_eq!(site.check().unwrap(), vec![]);
+    assert_eq!(site.check().unwrap().faults, vec![]);
 }
 
 /// A file included as raw content is a dependency of its page as every
@@ -2102,7 +2209,7 @@ fn translations() {
     post("pages/us.en.md", "---\ntitle: Us\n---\n\nUs.\n");
     let mut site = f.open(Trust::Untrusted).unwrap();
     site.build().unwrap();
-    assert_eq!(site.check().unwrap(), vec![]);
+    assert_eq!(site.check().unwrap().faults, vec![]);
     let x = f.out("c/x/index.html");
     assert!(
         x.contains(

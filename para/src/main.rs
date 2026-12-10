@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use parasite::{Options, Site, Trust};
+use parasite::{Checked, Options, Site, Trust};
 
 const USAGE: &str = "\
 usage: para build [DIR] [--sandbox] [-o OUTPUT] [--config FILE]
@@ -84,11 +84,12 @@ fn run(args: Vec<String>) -> Result<ExitCode, String> {
                 true => site.check_all(),
                 false => site.check(),
             };
-            let faults = faults.map_err(|e| e.to_string())?;
-            for (page, fault) in &faults {
+            let checked = faults.map_err(|e| e.to_string())?;
+            for (page, fault) in &checked.faults {
                 eprintln!("{page}: {fault}");
             }
-            if !faults.is_empty() {
+            eprintln!("{}", checked_line(&checked));
+            if !checked.faults.is_empty() {
                 return Ok(ExitCode::FAILURE);
             }
         }
@@ -98,6 +99,21 @@ fn run(args: Vec<String>) -> Result<ExitCode, String> {
         _ => return Err(format!("{command:?}: not a command\n{USAGE}")),
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// What `para check` says last, as `build` says its counts.
+fn checked_line(c: &Checked) -> String {
+    match c.faults.len() {
+        0 => format!("checked {}: every one parses as XML", files(c.files)),
+        n => format!("checked {}: {n} with a fault above", files(c.files)),
+    }
+}
+
+fn files(n: usize) -> String {
+    match n {
+        1 => "1 HTML file".into(),
+        n => format!("{n} HTML files"),
+    }
 }
 
 /// `para 0.1.0`, and the commit it was built from when the build was told
@@ -151,6 +167,23 @@ fn real(dir: &Path) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn check_says_what_it_read() {
+        let ok = Checked {
+            files: 12,
+            faults: vec![],
+        };
+        assert_eq!(
+            checked_line(&ok),
+            "checked 12 HTML files: every one parses as XML"
+        );
+        let bad = Checked {
+            files: 1,
+            faults: vec![("a.html".into(), "line 1: x".into())],
+        };
+        assert_eq!(checked_line(&bad), "checked 1 HTML file: 1 with a fault above");
+    }
 
     #[test]
     fn trust_and_untrust() {

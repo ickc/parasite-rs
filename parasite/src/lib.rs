@@ -53,7 +53,7 @@ pub use engine::{
 use files::{confined, copy_file, io, output_dir, walk, write_file};
 pub use listing::Listing;
 pub use record::Record;
-use record::{collection, flag, is_dir, local_page, out_file, page_dir, place, record, relative};
+use record::{collection, flag, href, is_dir, local_page, out_file, page_dir, place, record, relative};
 
 /// What went wrong, said for a person.
 #[derive(Debug)]
@@ -233,6 +233,14 @@ pub struct Stats {
     /// Files the search step wrote (it runs when a page it indexes
     /// changed): Pagefind's, whole-site, apart from the nodes.
     pub search: usize,
+}
+
+/// What a check found: how many HTML files it read, and each that does
+/// not parse as XML, with its first fault.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Checked {
+    pub files: usize,
+    pub faults: Vec<(String, String)>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -552,8 +560,12 @@ impl Site {
             .chain(profiles.values().flat_map(|p| &p.filters))
             .chain(named.values());
         let engine = Libpandoc::new(vec![root.clone(), theme.clone()], all)?;
-        // the reads' settings: the versions, the mode, the filters and
-        // citeproc's files
+        // the reads' settings: the versions, the mode, the files the
+        // settings name (filters, citeproc's, the metadata file), and every
+        // setting the read consults: `[read]` whole, and `[media]` and
+        // `[files]` (where it finds the files a page names). A source whose
+        // bytes did not change is not hashed again, so a setting missing
+        // here is a change no warm build sees.
         let mut settings = vec![
             env!("CARGO_PKG_VERSION").as_bytes().to_vec(),
             CACHE.as_bytes().to_vec(),
@@ -561,7 +573,8 @@ impl Site {
             format!("{trust:?}").into_bytes(),
         ];
         settings.extend(code);
-        settings.push(format!("{:?}", config.read.ipynb).into_bytes());
+        let consulted = (&config.read, &config.media, &config.files);
+        settings.push(format!("{consulted:?}").into_bytes());
         let settings = key(&settings);
         // the site inputs: the config, the MathJax macros, and every file
         // of the theme
@@ -766,12 +779,12 @@ impl Site {
         self.page(&rel, &record, doc, HTML, None)
     }
 
-    /// Every HTML file the last build wrote (its record in the cache) that
-    /// does not parse as XML, with its first fault; not the static files,
+    /// Every HTML file the last build wrote (its record in the cache), and
+    /// each that does not parse as XML, with its first fault; not the static files,
     /// which are the site's as they are, nor a file another step put in
     /// the output. With no build recorded (a new cache), an error: build
     /// first, or check every file ([`Site::check_all`]).
-    pub fn check(&self) -> Result<Vec<(String, String)>> {
+    pub fn check(&self) -> Result<Checked> {
         if self.index.outputs.is_empty() {
             let why = "no build recorded in the cache: build first, or check every file";
             return Err(Error(format!("{}: {why}", self.output.display())));
@@ -779,13 +792,14 @@ impl Site {
         self.check_files(false)
     }
 
-    /// Every HTML file in the output that does not parse as XML, with its
-    /// first fault, whoever wrote it, but the site's static files.
-    pub fn check_all(&self) -> Result<Vec<(String, String)>> {
+    /// Every HTML file in the output, whoever wrote it, but the site's
+    /// static files, and each that does not parse as XML, with its first
+    /// fault.
+    pub fn check_all(&self) -> Result<Checked> {
         self.check_files(true)
     }
 
-    fn check_files(&self, all: bool) -> Result<Vec<(String, String)>> {
+    fn check_files(&self, all: bool) -> Result<Checked> {
         let mut copied = BTreeSet::new();
         for (dir, to) in &self.config.files {
             copied.extend(self.static_files(dir, to)?.into_iter().map(|j| j.0));
@@ -800,17 +814,18 @@ impl Site {
                 .cloned()
                 .collect(),
         };
-        let mut faults = Vec::new();
+        let mut checked = Checked::default();
         for f in files {
             if f.ends_with(".html") && !copied.contains(&f) {
                 let path = self.output.join(&f);
                 let text = fs::read_to_string(&path).map_err(io(&path))?;
+                checked.files += 1;
                 if let Err(e) = check::xhtml(&text) {
-                    faults.push((f, e));
+                    checked.faults.push((f, e));
                 }
             }
         }
-        Ok(faults)
+        Ok(checked)
     }
 
     /// `path`'s name in the site, if it names a source.
@@ -1898,14 +1913,14 @@ impl Site {
         };
         let file = |url: &str| match url.rsplit('/').next() {
             Some("" | "index.html") | None => "./".to_string(),
-            Some(f) => f.to_string(),
+            Some(f) => href(f),
         };
         if let Some(versions) = self.versions.get(path) {
             let base = self.config.site.url.trim_end_matches('/');
             let link = |(l, url): &(String, String)| {
                 let mut m = BTreeMap::from([("lang", meta(l)), ("name", meta(&lang::name(l)))]);
                 m.insert("href", meta(&file(url)));
-                m.insert("url", meta(&format!("{base}/{url}")));
+                m.insert("url", meta(&format!("{base}/{}", record::encode(url))));
                 m.insert("current", MetaValue::MetaBool(*url == here));
                 MetaValue::MetaMap(m.into_iter().map(|(k, v)| (k.into(), v)).collect())
             };
@@ -2041,11 +2056,11 @@ impl Site {
         let link = |(n, p): &(&str, &Profile)| {
             let out = record.output(n, &p.file);
             let href = if p.file == "index.html" && !record.output_files.contains_key(*n) {
-                "./"
+                "./".into()
             } else {
-                out.rsplit('/').next().unwrap_or_default()
+                href(out.rsplit('/').next().unwrap_or_default())
             };
-            let m = [("href", meta(href)), ("label", meta(&p.label))];
+            let m = [("href", meta(&href)), ("label", meta(&p.label))];
             MetaValue::MetaMap(m.into_iter().map(|(k, v)| (k.into(), v)).collect())
         };
         let others: Vec<_> = outputs.iter().filter(|o| o.0 != name).map(link).collect();
@@ -2227,7 +2242,7 @@ impl Site {
             profile
                 .css
                 .iter()
-                .map(|c| match c.contains(':') || c.starts_with('/') {
+                .map(|c| match record::scheme(c) || c.starts_with('/') {
                     true => meta(c),
                     false => meta(&format!("{root}{c}")),
                 }),
