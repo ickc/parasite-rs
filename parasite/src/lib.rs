@@ -170,7 +170,7 @@ const MATHJAX: &str = "assets/js/mathjax-config.js";
 const ROBOTS: &str = "robots.txt";
 /// The cache's layout and what a read keeps: a new one reads everything
 /// again.
-const CACHE: &str = "m3h";
+const CACHE: &str = "m3i";
 /// A folder's metadata, under each of its pages' (Quarto's).
 const FOLDER: &str = "_metadata.yml";
 /// The reader of every source but notebooks.
@@ -229,10 +229,24 @@ struct Index {
     /// The reads' settings they were made with: others, all are read again.
     settings: String,
     sources: BTreeMap<String, Source>,
-    outputs: BTreeMap<String, String>,
+    /// Each output's render key, and the file para.site left there.
+    outputs: BTreeMap<String, (String, Stamp)>,
     /// The search step's key, and the files it wrote in `pagefind/`.
     #[serde(default)]
-    search: (String, Vec<String>),
+    search: (String, Vec<(String, Stamp)>),
+}
+
+/// A file's size and modification time: the file para.site left in the
+/// output, which a build into another directory, or a file put in its
+/// place, does not match (DESIGN, "Keys").
+type Stamp = (u64, u128);
+
+/// The stamp of the file at `path`, if there is one.
+fn stamp(path: &Path) -> Option<Stamp> {
+    fs::metadata(path)
+        .ok()
+        .filter(|m| m.is_file())
+        .map(|m| (m.len(), mtime(&m)))
 }
 
 /// A profile as this build makes it: its template a file, its filters
@@ -886,6 +900,28 @@ impl Site {
         self.profiles.get(name).is_some_and(|p| p.file == STEM_HTML)
     }
 
+    /// The post graph's page if it is a source of the site's (`graph.md`:
+    /// its extension one a collection reads), rather than para.site's own.
+    fn graph_source(&self) -> Option<&str> {
+        let page = &self.config.graph.as_ref()?.page;
+        let mut ext = self.config.collections.iter().flat_map(|c| &c.ext);
+        ext.any(|e| page.ends_with(e.as_str())).then_some(page)
+    }
+
+    /// The post graph's page's URL (none: empty): its source's page, or
+    /// para.site's own.
+    fn graph_url(&self) -> String {
+        let Some(g) = &self.config.graph else {
+            return String::new();
+        };
+        match self.graph_source() {
+            Some(p) => (self.index.sources.get(p))
+                .filter(|s| !s.record.draft)
+                .map_or(String::new(), |s| s.record.url.clone()),
+            None => g.page.clone(),
+        }
+    }
+
     /// The collection of a source (there is one: sources are found in one).
     fn collection(&self, path: &str) -> &Collection {
         collection(&self.config.collections, path).expect("a source is in a collection")
@@ -1037,7 +1073,9 @@ impl Site {
                 false => &self.references,
             };
             let mut pages = Vec::new();
-            for (path, s) in sources.iter().filter(primary) {
+            // (its own page, a source of the site's, is not a node)
+            let node = |s: &(&String, &Source)| Some(s.0.as_str()) != self.graph_source();
+            for (path, s) in sources.iter().filter(primary).filter(node) {
                 let outputs = self.outputs(&s.record);
                 let outs: Vec<_> = outputs.iter().map(|o| s.record.output(o.0, &o.1.file)).collect();
                 let field = s.record.meta.get("bibliography");
@@ -1068,13 +1106,14 @@ impl Site {
             for (name, text) in VIEWER {
                 derived.push((name.into(), Derived::Bytes(text.into())));
             }
-            let d3 = "https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js";
-            let root = relative(&g.page, "");
-            let html = format!(
-                "<div class=\"paragraphic\" data-src=\"{root}graph.json\"></div>\n<script src=\"{d3}\"></script>\n<script src=\"{root}paragraphic.js\"></script>"
-            );
-            if !g.page.is_empty() {
-                derived.push(raw_page(&g.page, "Graph", html, None));
+            match self.graph_source() {
+                Some(p) if !sources.get(p).is_some_and(|s| !s.record.draft) => {
+                    let why = "no such page: the graph has none";
+                    self.warnings.push(format!("[graph] page `{p}`: {why}"));
+                }
+                Some(_) => {}
+                None if g.page.is_empty() => {}
+                None => derived.push(raw_page(&g.page, "Graph", viewer(&relative(&g.page, "")), None)),
             }
         }
         // no front page: the root sends the reader to the sidebar's first
@@ -1094,6 +1133,8 @@ impl Site {
             let css = format!("{root}pagefind/pagefind-ui.css");
             derived.push(raw_page(&s.page, "Search", search::page(&root), Some(css)));
         }
+        // where every page's local graph links to the whole graph
+        let graph_url = self.graph_url();
         let mut jobs: Vec<(String, String, Job)> = Vec::new();
         for (p, s) in sources.iter().filter(|s| !s.1.record.draft) {
             for (out, src) in s.record.files.values().filter(|f| !f.1.is_empty()) {
@@ -1111,6 +1152,7 @@ impl Site {
             let near = self.nav.key_of(&self.links_from(&s.record.url));
             let mut k = vec![
                 self.inputs.as_bytes(),
+                graph_url.as_bytes(),
                 self.nav.key.as_bytes(),
                 near.as_bytes(),
                 s.read.as_bytes(),
@@ -1146,6 +1188,7 @@ impl Site {
                     let doc = panir::to_string(doc);
                     key(&[
                         self.inputs.as_bytes(),
+                        graph_url.as_bytes(),
                         self.nav.key.as_bytes(),
                         self.nav.key_of(&url).as_bytes(),
                         url.as_bytes(),
@@ -1233,9 +1276,13 @@ impl Site {
         let done: Vec<_> = jobs
             .par_iter()
             .map(|(out, k, job)| {
-                let same = outputs.get(out) == Some(k) && (stat.is_some() || self.output.join(out).is_file());
-                if same {
-                    return (out, k, Ok(None));
+                // unchanged, and the file there the one it left (an
+                // editor's update trusts the output, as it walks nothing)
+                if let Some((old, at)) = outputs.get(out)
+                    && old == k
+                    && (stat.is_some() || stamp(&self.output.join(out)) == Some(*at))
+                {
+                    return (out, k, Ok((None, *at)));
                 }
                 let bytes = match job {
                     Job::Page(p, name, l) => self.source_page(p, name, *l, docs.get(*p)),
@@ -1250,34 +1297,29 @@ impl Site {
                         let copied = self
                             .below_output(out)
                             .and_then(|()| copy_file(src, &self.output.join(out)));
-                        return (out, k, copied.map(|()| Some((false, true))));
+                        return (out, k, copied.map(|()| (Some((false, true)), self.stamp(out))));
                     }
                 };
-                (
-                    out,
-                    k,
-                    bytes.and_then(|b| self.write(out, &b)).map(|w| Some((true, w))),
-                )
+                let wrote = bytes.and_then(|b| self.write(out, &b));
+                (out, k, wrote.map(|w| (Some((true, w)), self.stamp(out))))
             })
             .collect();
         let mut written = BTreeMap::new();
         for (out, k, r) in done {
             match r {
-                Ok(ran) => {
+                Ok((ran, at)) => {
                     if let Some((rendered, wrote)) = ran {
                         stats.render += usize::from(rendered);
                         stats.write += usize::from(wrote);
                     }
-                    written.insert(out.clone(), k.clone());
+                    written.insert(out.clone(), (k.clone(), at));
                 }
                 Err(e) => errors.push(format!("{out}: {e}")),
             }
         }
-        let gone = |o: &&String| jobs.binary_search_by(|j| j.0.as_str().cmp(o)).is_err();
-        for out in outputs.keys().filter(gone) {
-            if self.below_output(out).is_ok() {
-                let _ = fs::remove_file(self.output.join(out));
-            }
+        let gone = |o: &(&String, _)| jobs.binary_search_by(|j| j.0.as_str().cmp(o.0)).is_err();
+        for (out, (_, at)) in outputs.iter().filter(gone) {
+            self.remove_own(out, *at);
         }
         self.index.outputs = written;
         self.index.settings = self.settings.clone();
@@ -1702,7 +1744,7 @@ impl Site {
         }
         let k = key(&k);
         let (old, names) = &self.index.search;
-        let there = |f: &String| self.output.join("pagefind").join(f).is_file();
+        let there = |(f, at): &(String, Stamp)| stamp(&self.output.join("pagefind").join(f)) == Some(*at);
         if *old == k && names.iter().all(there) {
             return Ok(0);
         }
@@ -1722,12 +1764,11 @@ impl Site {
         let written = (files.par_iter())
             .map(|(f, bytes)| self.write(&format!("pagefind/{f}"), bytes))
             .collect::<Result<Vec<bool>>>()?;
-        let made: BTreeSet<String> = files.into_iter().map(|f| f.0).collect();
-        for f in names.iter().filter(|f| !made.contains(*f)) {
-            let out = format!("pagefind/{f}");
-            if self.below_output(&out).is_ok() {
-                let _ = fs::remove_file(self.output.join(out));
-            }
+        let made: BTreeMap<String, Stamp> = (files.into_iter())
+            .map(|f| (f.0.clone(), self.stamp(&format!("pagefind/{}", f.0))))
+            .collect();
+        for (f, at) in names.iter().filter(|f| !made.contains_key(&f.0)) {
+            self.remove_own(&format!("pagefind/{f}"), *at);
         }
         self.index.search = (k, made.into_iter().collect());
         Ok(written.into_iter().filter(|w| *w).count())
@@ -1892,6 +1933,15 @@ impl Site {
                 _ => l.block(&from, &items, self.config.site.date_format.as_deref()),
             };
             listing::place(&mut doc.blocks, &l.id, block);
+        }
+        // the post graph's page: the viewer after its content
+        if self.graph_source() == Some(path) {
+            let text = viewer(&relative(&from, ""));
+            let raw = panir::RawBlock {
+                format: "html".into(),
+                text: text.into(),
+            };
+            doc.blocks.push(panir::Block::RawBlock(Box::new(raw)));
         }
         // a post's tags, linking to their pages
         if record.listed {
@@ -2126,9 +2176,9 @@ impl Site {
             variables.insert("open-graph".into(), "true".into());
             variables.insert("site-description".into(), site.description.clone());
         }
-        if let Some(g) = &self.config.graph {
+        if self.config.graph.is_some() {
             variables.insert("graph".into(), "true".into());
-            variables.insert("graph-page".into(), g.page.clone());
+            variables.insert("graph-page".into(), self.graph_url());
         }
         if let Some(s) = &self.config.search {
             variables.insert("search".into(), s.page.clone());
@@ -2226,6 +2276,22 @@ impl Site {
         }
         write_file(&path, bytes)?;
         Ok(true)
+    }
+
+    /// The stamp of `out` in the output, just written (none: zero, which
+    /// no file matches).
+    fn stamp(&self, out: &str) -> Stamp {
+        stamp(&self.output.join(out)).unwrap_or_default()
+    }
+
+    /// Remove `out`, which para.site no longer makes, if the file there is
+    /// still the one it left (`at`): a file put in its place, or another
+    /// output's, is not para.site's to remove.
+    fn remove_own(&self, out: &str, at: Stamp) {
+        let path = self.output.join(out);
+        if self.below_output(out).is_ok() && stamp(&path) == Some(at) {
+            let _ = fs::remove_file(path);
+        }
     }
 
     /// `out` is below the output's root: no `..` (a tag can name one);
@@ -2392,6 +2458,15 @@ enum Job<'a> {
     Sidebar(&'a Path, String, MetaValue),
     /// A static file, from there.
     Copy(PathBuf),
+}
+
+/// paragraphic's viewer drawing the whole graph, on a page whose way to
+/// the site's root is `root` (d3 from cdnjs).
+fn viewer(root: &str) -> String {
+    let d3 = "https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js";
+    format!(
+        "<div class=\"paragraphic\" data-src=\"{root}graph.json\"></div>\n<script src=\"{d3}\"></script>\n<script src=\"{root}paragraphic.js\"></script>"
+    )
 }
 
 /// A derived page of raw HTML (the graph's, the search's), with a style

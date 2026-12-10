@@ -73,23 +73,44 @@ naming it:
 curl -fsSL https://raw.githubusercontent.com/ickc/parasite-rs/TAG/scripts/install | sh -s -- DIR TAG
 ```
 
-**In GitHub Actions:**
-
-```yaml
-- name: para
-  run: |
-    curl -fsSL https://raw.githubusercontent.com/ickc/parasite-rs/main/scripts/install | sh -s -- "$RUNNER_TEMP/para"
-    echo "$RUNNER_TEMP/para/bin" >> "$GITHUB_PATH"
-```
-
-**In a site's `pixi.toml`** (the tree under `.pixi/`, git-ignored with the
-rest of it; `pixi run install-para` once, and again to update):
+**In a site.** The sites built with `para` share one install per machine,
+at the installer's default directory, and call it there: a pixi task of
+the site's installs it (and, run again, updates it), and its tasks run
+`$HOME/.local/opt/para/bin/para`, so nothing of `para`'s is in the site:
 
 ```toml
 [tasks]
-install-para = "curl -fsSL https://raw.githubusercontent.com/ickc/parasite-rs/main/scripts/install | sh -s -- .pixi/para"
-build = ".pixi/para/bin/para build"
+para-install = "curl -fsSL https://raw.githubusercontent.com/ickc/parasite-rs/main/scripts/install | sh"
+build = "$HOME/.local/opt/para/bin/para build"
 ```
+
+**In GitHub Actions**, the same line, the cache directories kept between
+runs (`~/.cache/para`, the build cache, so that a run builds what changed
+since the last; and `~/.cache/wasmtime`, where libpandoc.wasm is compiled
+once, for an untrusted build), and `para trust` where the site runs its own
+filters or programs (`DESIGN.md`, "Trust"):
+
+```yaml
+- uses: actions/cache@v4
+  with:
+    path: |
+      ~/.cache/para
+      ~/.cache/wasmtime
+    key: para-${{ runner.os }}-${{ github.sha }}
+    restore-keys: para-${{ runner.os }}-
+- name: para
+  run: |
+    curl -fsSL https://raw.githubusercontent.com/ickc/parasite-rs/main/scripts/install | sh
+    echo "$HOME/.local/opt/para/bin" >> "$GITHUB_PATH"
+- run: para trust .        # only a site that runs its own filters or programs
+- run: para build
+```
+
+**An output that is a symbolic link.** An untrusted site's output
+directory that is a link (to a checkout of a pages branch, say) is refused
+unless the output is named on the command line, the builder's choice
+rather than the site's: `para build -o output` (`DESIGN.md`, "Trust"). A
+trusted site's is followed.
 
 **Verifying.** The installer's checksum catches a download cut short or a
 release caught half-replaced (run it again), not a release replaced on

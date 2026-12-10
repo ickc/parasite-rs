@@ -118,7 +118,9 @@ pub struct Translation {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Graph {
-    /// The graph's page (`""`: none, the site has its own).
+    /// The graph's page: a URL para.site writes its own at (`graph/`, the
+    /// default; `graph.html`), a source of the site's (`graph.md`), the
+    /// viewer placed after its content, or `""`: none.
     #[serde(default = "graph_page")]
     pub page: String,
     /// `0`: the posts are the nodes, coloured by their tags; `n`: every
