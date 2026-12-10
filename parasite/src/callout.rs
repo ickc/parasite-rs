@@ -1,7 +1,8 @@
 //! Callouts, a transform built in for the `para` theme: a div of class
 //! `callout-note`, `-tip`, `-warning`, `-important` or `-caution` gets a
-//! title (its `title`, else a heading first in it, else its kind), and
-//! with `collapse` (`true`: closed; `false`: open) is a fold, `<details>`.
+//! title (its `title`, else a heading first in it, else its kind, but for
+//! `appearance="minimal"`, which then has none, as Quarto's), and with
+//! `collapse` (`true`: closed; `false`: open) is a fold, `<details>`.
 
 use panir::{Attr, Block, Div, Inline, RawBlock, VisitMut};
 
@@ -32,6 +33,8 @@ fn kind(attr: &Attr) -> Option<&'static str> {
 
 fn callout(mut d: Div) -> Vec<Block> {
     let kind = kind(&d.attr).expect("a callout");
+    let untitled = d.attr.get("title").is_none() && !matches!(d.content.first(), Some(Block::Header(_)));
+    let minimal = untitled && d.attr.get("appearance") == Some("minimal");
     let title: Vec<Inline> = match (d.attr.get("title"), d.content.first()) {
         (Some(t), _) => vec![Inline::Str(t.into())],
         (None, Some(Block::Header(_))) => match d.content.remove(0) {
@@ -46,6 +49,9 @@ fn callout(mut d: Div) -> Vec<Block> {
     d.attr.attributes.retain(|(k, _)| k != "title" && k != "collapse");
     d.attr.classes.insert(0, "callout".into());
     let Some(closed) = collapse else {
+        if minimal {
+            return vec![Block::Div(Box::new(d))];
+        }
         let title = Div {
             attr: Attr {
                 classes: vec!["callout-title".into()],
@@ -97,11 +103,13 @@ mod tests {
             r#"{"pandoc-api-version":[1,23,1],"meta":{},"blocks":[
             {"t":"Div","c":[["a",["callout-tip"],[]],[{"t":"Header","c":[2,["",[],[]],[{"t":"Str","c":"T"}]]},{"t":"Para","c":[{"t":"Str","c":"x"}]}]]},
             {"t":"Div","c":[["",["callout-warning"],[["collapse","true"],["title","W"]]],[{"t":"Para","c":[{"t":"Str","c":"y"}]}]]},
-            {"t":"Div","c":[["",["callout-other"],[]],[]]}]}"#,
+            {"t":"Div","c":[["",["callout-other"],[]],[]]},
+            {"t":"Div","c":[["",["callout-note"],[["appearance","minimal"]]],[{"t":"Para","c":[{"t":"Str","c":"m"}]}]]}]}"#,
         )
         .unwrap();
         callouts(&mut doc);
-        assert_eq!(panir::stringify(&doc.blocks), "TxWy");
+        // (a minimal one has no title of its kind)
+        assert_eq!(panir::stringify(&doc.blocks), "TxWym");
         let Block::Div(d) = &doc.blocks[0] else { panic!() };
         assert_eq!(d.attr.classes, ["callout", "callout-tip"]);
         let Block::RawBlock(r) = &doc.blocks[1] else {
@@ -111,6 +119,6 @@ mod tests {
             &*r.text,
             r#"<details class="callout callout-warning"><summary class="callout-title">"#
         );
-        assert_eq!(doc.blocks.len(), 7);
+        assert_eq!(doc.blocks.len(), 8);
     }
 }

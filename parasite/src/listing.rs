@@ -8,6 +8,7 @@ use panir::{
     TableBody, TableFoot, TableHead, Target,
 };
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 
 use crate::record::{Record, relative};
 
@@ -126,7 +127,7 @@ impl Listing {
         let link = |r: &Record| {
             Inline::Link(Box::new(Link {
                 attr: Attr::default(),
-                content: vec![Inline::Str(value(r, "title").into())],
+                content: vec![Inline::Str(value(r, "title").as_ref().into())],
                 target: Target {
                     url: relative(url, &r.url).into(),
                     title: "".into(),
@@ -136,8 +137,8 @@ impl Listing {
         let text = |r: &Record, field: &str| match field {
             "title" => vec![link(r)],
             f => match value(r, f) {
-                "" => vec![],
-                v => vec![Inline::Str(v.into())],
+                v if v.is_empty() => vec![],
+                v => vec![Inline::Str(v.as_ref().into())],
             },
         };
         let content = match self.table {
@@ -247,11 +248,19 @@ pub(crate) fn place(blocks: &mut Vec<Block>, id: &str, block: Block) {
     blocks.extend(block);
 }
 
+/// What a listing shows of a page, whatever its fields: a key of the
+/// listing's page.
+pub(crate) fn shown(r: &Record) -> String {
+    let fields = ["title", "subtitle", "date", "author", "description", "categories"];
+    let values = fields.map(|f| value(r, f));
+    format!("{}\0{}", r.url, values.join("\0"))
+}
+
 /// What a page's record says of `field`, for a listing: the title is its
 /// title or first heading, the description its own or else its first
 /// paragraph's beginning.
-fn value<'a>(r: &'a Record, field: &str) -> &'a str {
-    match field {
+fn value<'a>(r: &'a Record, field: &str) -> Cow<'a, str> {
+    Cow::Borrowed(match field {
         "title" if r.title.is_empty() => &r.heading,
         "title" => &r.title,
         "subtitle" => &r.subtitle,
@@ -259,8 +268,9 @@ fn value<'a>(r: &'a Record, field: &str) -> &'a str {
         "author" => &r.author,
         "description" if r.description.is_empty() => &r.excerpt,
         "description" => &r.description,
+        "categories" => return Cow::Owned(r.categories.join(", ")),
         _ => "",
-    }
+    })
 }
 
 fn class(c: &str) -> Attr {

@@ -947,23 +947,7 @@ impl Site {
             }
             // the pages its listings show, by what they show of each
             let listed = self.listed(p, &s.record);
-            let listed: Vec<String> = (listed.iter().flatten())
-                .map(|r| {
-                    format!(
-                        "{:?}",
-                        (
-                            &r.url,
-                            &r.title,
-                            &r.heading,
-                            &r.subtitle,
-                            &r.date,
-                            &r.author,
-                            &r.description,
-                            &r.excerpt
-                        )
-                    )
-                })
-                .collect();
+            let listed: Vec<String> = listed.iter().flatten().map(|r| listing::shown(r)).collect();
             k.extend(listed.iter().map(String::as_bytes));
             for (name, profile) in &outputs {
                 let out = out_of(&s.record.url, &profile.file);

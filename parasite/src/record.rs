@@ -32,6 +32,9 @@ pub struct Record {
     pub subtitle: String,
     #[serde(default)]
     pub excerpt: String,
+    /// Its `categories` (Quarto's; a listing's column).
+    #[serde(default)]
+    pub categories: Vec<String>,
     /// The listings it shows (its `listing`, Quarto's).
     #[serde(default)]
     pub listings: Vec<crate::listing::Listing>,
@@ -137,6 +140,7 @@ pub(crate) fn record(path: &str, doc: &Document) -> Record {
         listings: crate::listing::listings(doc.meta.get("listing")),
         image: field("image"),
         tags: list("tags"),
+        categories: list("categories"),
         formats,
         filters,
         links: links.1.into_iter().collect(),

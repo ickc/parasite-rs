@@ -134,6 +134,9 @@ $endif$
 $if(date)$
 <p class="meta"><span>$if(language.title-block-published)$$language.title-block-published$$else$Date$endif$</span> <time>$date$</time></p>
 $endif$
+$if(date-modified)$
+<p class="meta"><span>$if(language.title-block-modified)$$language.title-block-modified$$else$Modified$endif$</span> <time>$date-modified$</time></p>
+$endif$
 </header>
 $endif$
 $body$
