@@ -154,6 +154,13 @@ pub(crate) fn format_date(date: &str, format: &str) -> Option<String> {
     let m: usize = date.get(5..7)?.parse().ok()?;
     let d: usize = date.get(8..10)?.parse().ok()?;
     let name = month_name(m)?;
+    // dayjs's ordinal day: 1st, 2nd, 3rd, 4th, 11th to 13th, 21st
+    let th = match (d % 10, d / 10 == 1) {
+        (1, false) => "st",
+        (2, false) => "nd",
+        (3, false) => "rd",
+        _ => "th",
+    };
     let tokens = [
         ("YYYY", y.to_string()),
         ("MMMM", name.into()),
@@ -161,6 +168,7 @@ pub(crate) fn format_date(date: &str, format: &str) -> Option<String> {
         ("MM", format!("{m:02}")),
         ("M", m.to_string()),
         ("DD", format!("{d:02}")),
+        ("Do", format!("{d}{th}")),
         ("D", d.to_string()),
     ];
     let mut out = String::new();
@@ -479,6 +487,12 @@ mod tests {
             Some("2026-01-05, Jan 5")
         );
         assert_eq!(f("October 2026", "D MMMM YYYY"), None);
+        let ordinal = |d: &str| f(d, "MMMM Do, YYYY").unwrap();
+        assert_eq!(ordinal("2026-11-25"), "November 25th, 2026");
+        assert_eq!(ordinal("2026-11-01"), "November 1st, 2026");
+        assert_eq!(ordinal("2026-11-12"), "November 12th, 2026");
+        assert_eq!(ordinal("2026-11-22"), "November 22nd, 2026");
+        assert_eq!(ordinal("2026-11-03"), "November 3rd, 2026");
     }
 
     #[test]

@@ -310,6 +310,18 @@ fn class(c: &str) -> Attr {
     }
 }
 
+/// Whether a collection's `exclude` glob (`_*`, `materials/exercise-*.md`)
+/// leaves out `rel` (from the collection's directory): it names the file
+/// or a directory holding it; a name alone, at any depth (Quarto's `_*`).
+pub(crate) fn excludes(pattern: &str, rel: &str) -> bool {
+    let mut pattern: Vec<&str> = pattern.split('/').collect();
+    if pattern.len() == 1 {
+        pattern.insert(0, "**");
+    }
+    let names: Vec<&str> = rel.split('/').collect();
+    (1..=names.len()).any(|n| glob(&pattern, &names[..n]))
+}
+
 /// Whether the path's names match the glob's: `*` any characters within
 /// a name, `**` any number of names.
 fn glob(pattern: &[&str], path: &[&str]) -> bool {
@@ -391,6 +403,17 @@ mod tests {
         let mut items = [("a/index.md", &r), ("b/index.md", &r)];
         l.sort("", &mut items);
         assert_eq!(items.map(|i| i.0), ["b/index.md", "a/index.md"]);
+    }
+
+    #[test]
+    fn exclude_globs() {
+        assert!(excludes("_*", "_toc.md"));
+        assert!(excludes("_*", "books/x/_text.md"));
+        assert!(excludes("_*", "_templates/map.md"));
+        assert!(!excludes("_*", "books/x_y.md"));
+        assert!(excludes("materials/exercise-*.md", "materials/exercise-lessons.md"));
+        assert!(!excludes("materials/exercise-*.md", "materials/README.md"));
+        assert!(!excludes("materials/exercise-*.md", "x/materials/exercise-a.md"));
     }
 
     /// `*/*.md` as pandoc reads it (emphasis), its stars put back.

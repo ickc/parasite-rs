@@ -260,6 +260,9 @@ pub(crate) fn collection<'a>(collections: &'a [Collection], path: &str) -> Optio
                 .trim_start_matches('/');
             let out = |x: &String| {
                 let x = x.trim_end_matches('/');
+                if x.contains('*') {
+                    return crate::listing::excludes(x, rel);
+                }
                 !x.is_empty() && (rel == x || under(rel, x))
             };
             under(path, &c.dir)

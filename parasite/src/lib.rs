@@ -572,7 +572,7 @@ impl Site {
             page_filters: vec![],
             filters: vec![],
             toc: None,
-            bibliography: self.citeproc[0].clone(),
+            bibliography: self.citeproc[0].clone().into_iter().collect(),
             csl: self.citeproc[1].clone(),
             email_obfuscation: Default::default(),
             number_sections: false,
@@ -1233,6 +1233,11 @@ impl Site {
         // its folders' metadata, there or not (one made later is a change)
         let folders = self.folders(path);
         includes.extend(folders.iter().map(|f| stat(&f.to_string_lossy())));
+        // its own bibliography (citeproc's, at the render), as an
+        // included file
+        for b in self.bibliographies(path, &doc.meta)? {
+            includes.push(stat(&b.to_string_lossy()));
+        }
         let read = read_key(&format, &includes);
         // the files it puts beside its page: kept with its document
         let dir = self.own_dir(&read);
@@ -1324,6 +1329,19 @@ impl Site {
             },
             Some(doc),
         ))
+    }
+
+    /// The source `path`'s own `bibliography` (Quarto's: a file or a list,
+    /// from its directory), read inside the site when untrusted.
+    fn bibliographies(&self, path: &str, meta: &panir::Meta) -> Result<Vec<PathBuf>> {
+        let names = match meta.get("bibliography") {
+            Some(MetaValue::MetaList(l)) => l.iter().map(panir::stringify).collect(),
+            Some(v) => vec![panir::stringify(v)],
+            None => vec![],
+        };
+        let source = self.root.join(path);
+        let dir = source.parent().unwrap_or(&self.root);
+        names.iter().map(|n| confined(&self.root, &dir.join(n), self.trust)).collect()
     }
 
     /// The metadata files of the folders holding the source `path`, from
@@ -1636,7 +1654,13 @@ impl Site {
         doc.meta
             .insert("para-input-file".into(), meta(&source.to_string_lossy()));
         let dir = source.parent().map(Path::to_path_buf);
-        let page = Page { toc, filters, dir };
+        let bibliography = self.bibliographies(path, &doc.meta)?;
+        let page = Page {
+            toc,
+            filters,
+            dir,
+            bibliography,
+        };
         self.render(doc, &from, path, &years, profile, Some(page), lang, convert)
     }
 
@@ -1802,7 +1826,14 @@ impl Site {
         if pdf.is_some() {
             variables.clear();
         }
-        let (toc, page_filters, dir) = page.map_or((None, vec![], None), |p| (p.toc, p.filters, p.dir));
+        let (toc, page_filters, dir, own) =
+            page.map_or((None, vec![], None, vec![]), |p| (p.toc, p.filters, p.dir, p.bibliography));
+        // a source's page: citeproc, with its own bibliography or the
+        // site's (a derived page cites nothing)
+        let bibliography = match own.is_empty() {
+            true => dir.as_ref().and(self.citeproc[0].clone()).into_iter().collect(),
+            false => own,
+        };
         let division = doc.meta.get("top-level-division").map(panir::stringify);
         let writer = Writer {
             format,
@@ -1811,8 +1842,7 @@ impl Site {
             page_filters,
             filters: profile.filters.clone(),
             toc,
-            // a source's page: citeproc (a derived page cites nothing)
-            bibliography: dir.as_ref().and(self.citeproc[0].clone()),
+            bibliography,
             csl: dir.as_ref().and(self.citeproc[1].clone()),
             email_obfuscation: profile.email_obfuscation,
             number_sections: flag(&doc.meta, "number-sections"),
@@ -1948,6 +1978,9 @@ struct Page {
     toc: Option<u8>,
     filters: Vec<Filter>,
     dir: Option<PathBuf>,
+    /// Its own `bibliography` (Quarto's, from its directory), in place of
+    /// the site's.
+    bibliography: Vec<PathBuf>,
 }
 
 /// The `para` theme's transforms of a page, after its filters (as
