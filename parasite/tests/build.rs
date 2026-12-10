@@ -885,6 +885,12 @@ fn both_themes_build_the_a11y_fixture() {
                 "{index}"
             );
             assert!(!index.contains("postindex"), "{index}");
+            // and at the top of its own page (`show-image`)
+            let first = f.out("first/index.html");
+            assert!(
+                first.contains(r#"<img src="../img/card.svg" alt="A first post with code" />"#),
+                "{first}"
+            );
         }
     }
 }
@@ -1297,7 +1303,9 @@ fn folder_metadata_and_page_filters() {
         site.build().unwrap();
         assert!(f.site().join("output/sub/quiet.pdf").is_file());
         assert!(f.out("sub/quiet.html").contains(r#"href="quiet.pdf""#));
-        folder("filters: [up.lua]\nlang: en-GB\nformat:\n  html: default\n  pdf: default\nnumber-sections: true\n");
+        folder(
+            "filters: [up.lua]\nlang: en-GB\nformat:\n  html: default\n  pdf: default\nnumber-sections: true\n",
+        );
         assert_eq!(build(Trust::Trusted), stats(sub, 2 * sub, 2 * sub));
     }
 }

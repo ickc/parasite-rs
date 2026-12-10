@@ -206,6 +206,10 @@ pub struct Profile {
     /// How `mailto:` links are written, pandoc's `--email-obfuscation`.
     #[serde(default)]
     pub email_obfuscation: EmailObfuscation,
+    /// A page's `image` (its preview) at the top of its content, as
+    /// bootblog4's posts showed it in the Python build (kcic.github.io).
+    #[serde(default)]
+    pub show_image: bool,
     /// For `writer = "pdf"`: the program that typesets it (a page's
     /// `pdf-engine` may choose another).
     #[serde(default)]

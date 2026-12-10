@@ -170,6 +170,9 @@ $else$
             </div>
           </header>
           <div class="e-content entry-content" itemprop="articleBody text">
+            $if(show-image)$
+            <img src="$show-image$" alt="$if(image-alt)$$image-alt$$else$$pagetitle$$endif$" />
+            $endif$
             $if(toc)$
             <nav id="TOC" role="doc-toc">
               $table-of-contents$

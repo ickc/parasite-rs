@@ -205,6 +205,7 @@ struct Profile {
     filters: Vec<Filter>,
     include_after: String,
     email_obfuscation: config::EmailObfuscation,
+    show_image: bool,
 }
 
 pub struct Site {
@@ -363,6 +364,7 @@ impl Site {
                 filters: filters(&p.filters, &format!("profile `{name}`"))?,
                 include_after: p.include_after.clone(),
                 email_obfuscation: p.email_obfuscation,
+                show_image: p.show_image,
             };
             profiles.insert(name.clone(), profile);
         }
@@ -1405,6 +1407,17 @@ impl Site {
         }
         if here != record.url || !record.translation.is_empty() {
             doc.meta.insert("self-href".into(), meta(&file(&here)));
+        }
+        // its preview at the top of its content, where it is in the output
+        if self.profiles[name].show_image {
+            let image = match record.files.get(&record.image) {
+                Some((out, _)) => relative(&record.url, out),
+                None if record.image.contains("://") => record.image.clone(),
+                None => String::new(),
+            };
+            if !image.is_empty() {
+                doc.meta.insert("show-image".into(), meta(&image));
+            }
         }
         // Open Graph's image: the first, at its URL in the output
         let base = self.config.site.url.trim_end_matches('/');
