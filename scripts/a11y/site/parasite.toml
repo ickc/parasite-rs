@@ -6,7 +6,8 @@
 # equation's reference), and the front page's
 # listing (bootblog4's cards, and a post's preview on its page); a sidebar
 # with a section in a section and a section that is a page (its own file,
-# assets/sidebar.html, which the run opens), previous and next.
+# assets/sidebar.html, which the run opens), previous and next; a menu of
+# the bar a directory fills (its own file too, which the run opens).
 # scripts/a11y/run builds it once with each built-in theme.
 sidebar = [
     { href = "home.md" },
@@ -75,6 +76,10 @@ menu = [
     { text = "---" },
     { href = "https://example.org/", text = "Elsewhere" },
 ]
+# a menu a directory fills: a file of its own (assets/menu-1.html), fetched
+[[nav]]
+text = "More"
+menu = [{ text = "More pages" }, { auto = "more" }]
 [[nav]]
 text = "Not a link"
 [[nav]]

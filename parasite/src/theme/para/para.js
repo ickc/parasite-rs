@@ -13,19 +13,22 @@
   } catch (e) {}
 
   // the sidebar, opened by the reader, is open on the next page of the
-  // visit: opened as soon as it is parsed, its link hidden until its list
+  // visit: opened as soon as it is parsed (or, if the parser gave no
+  // moment between, when the document is), its link hidden until its list
   // is in place (para.css); without storage it starts closed
   var SIDE = "para-side";
   var sideOpen = false;
   try { sideOpen = sessionStorage.getItem(SIDE) === "open"; } catch (e) {}
   if (sideOpen && window.MutationObserver) {
     root.dataset.side = "open";
-    var watch = new MutationObserver(function () {
+    var openSide = function (last) {
       var d = document.querySelector("details.side");
-      if (d) { d.open = true; watch.disconnect(); }
-    });
+      if (d) d.open = true;
+      if (d || last) watch.disconnect();
+    };
+    var watch = new MutationObserver(function () { openSide(false); });
     watch.observe(root, { childList: true, subtree: true });
-    document.addEventListener("DOMContentLoaded", function () { watch.disconnect(); });
+    document.addEventListener("DOMContentLoaded", function () { openSide(true); });
   }
 
   function dark() {
