@@ -444,7 +444,14 @@ built-in themes turn pandoc's own document style off (`document-css`).
   recurse forever). Entries are resolved once a build from the records.
 - `[[sidebars]]`, each with its `contents`, is shown on the pages it names,
   a page showing the first naming it; `sidebar`, if set, on the others; a
-  page neither names has none.
+  page neither names has none. A sidebar's `file` (from the site's root,
+  inside it when untrusted) is a TOML file holding its `contents` instead,
+  for a book's contents a script of the site writes; read when the site is
+  opened, as the config is (an editor opens the site again). It is not a
+  site input: what it holds reaches a page as every sidebar's entries do,
+  through the sidebar's file and which sidebar the page shows, so a page
+  added to it costs that file and that page (`a_sidebar_from_a_file`). It
+  holds entries only: no general include of another config.
 - **The bar** is on every page, its page's entry marked current, and is a
   site input by its key.
 - **A sidebar is a file of its own**: `assets/sidebar.html` (`sidebar`),

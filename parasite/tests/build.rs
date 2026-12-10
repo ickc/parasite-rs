@@ -1635,6 +1635,42 @@ contents = [{ href = "other/p0.md" }, { href = "other/p1.md" }]
     }
 }
 
+/// A sidebar's entries from a file of the site's (`[[sidebars]] file`, a
+/// book's contents a script writes): shown as `contents` would be. The
+/// file is not a site input: a page added to it costs the sidebar's file
+/// and that page (0 reads, 2 renders, 2 writes), as a page added to an
+/// `auto` sidebar does. `contents` and `file` together are an error.
+#[test]
+fn a_sidebar_from_a_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let f = Fixture { tmp };
+    let site = f.site();
+    fs::create_dir_all(site.join("_book")).unwrap();
+    let config = "[site]\ntheme = \"para\"\n\n[[sidebars]]\nfile = \"_book/contents.toml\"\n";
+    fs::write(site.join("parasite.toml"), config).unwrap();
+    for p in ["a", "b", "c"] {
+        fs::write(site.join(format!("{p}.md")), format!("# {p}\n")).unwrap();
+    }
+    let contents = |pages: &[&str]| {
+        let entries: Vec<String> = pages.iter().map(|p| format!("[[contents]]\nhref = \"{p}.md\"\n")).collect();
+        fs::write(site.join("_book/contents.toml"), entries.join("\n")).unwrap();
+    };
+    contents(&["a", "b"]);
+    let build = || f.open(Trust::Untrusted).unwrap().build().unwrap();
+    build();
+    let side = f.out("assets/sidebar-1.html");
+    assert!(side.contains(r#"<a href="../b/">b</a>"#), "{side}");
+    assert!(f.out("a/index.html").contains(r#"data-src="../assets/sidebar-1.html""#));
+    assert!(!f.out("c/index.html").contains("data-src="));
+    contents(&["a", "b", "c"]);
+    assert_eq!(build(), stats(0, 2, 2));
+    assert!(f.out("c/index.html").contains(r#"data-src="../assets/sidebar-1.html""#));
+    let both = format!("{config}contents = [{{ href = \"a.md\" }}]\n");
+    fs::write(site.join("parasite.toml"), both).unwrap();
+    let e = f.open(Trust::Untrusted).err().unwrap().to_string();
+    assert!(e.contains("not both"), "{e}");
+}
+
 /// A listing shown by the site's pandoc template (`[listing-templates]`,
 /// read in the sandbox when untrusted), given its pages' front matter and
 /// its YAML file's items, in Quarto's order (case and all); and a page's

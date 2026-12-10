@@ -357,6 +357,20 @@ impl Site {
         for c in &mut config.collections {
             c.dir = c.dir.trim_matches('/').into();
         }
+        // a sidebar's entries from a file of the site's: not a site input
+        // (as the config is), since a sidebar is a file of its own, keyed
+        // by its entries, and a page by which sidebar it shows
+        for (i, s) in config.sidebars.iter_mut().enumerate() {
+            let Some(file) = s.file.take() else { continue };
+            let whose = format!("sidebars[{i}].file: {}", file.display());
+            if !s.contents.is_empty() {
+                return Err(Error(format!("{whose}: a sidebar has `contents` or `file`, not both")));
+            }
+            let real = confined(&root, &root.join(&file), trust)?;
+            let text = fs::read_to_string(&real).map_err(io(&real))?;
+            let entries: config::SidebarFile = toml::from_str(&text).map_err(|e| Error(format!("{whose}: {e}")))?;
+            s.contents = entries.contents;
+        }
 
         let cache = match options.cache {
             Some(c) => c,

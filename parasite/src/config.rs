@@ -405,6 +405,18 @@ pub struct Collection {
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Sidebar {
     /// Its entries, as `sidebar`'s.
+    #[serde(default)]
+    pub contents: Vec<NavItem>,
+    /// Instead of `contents`: a TOML file of the site's holding them (its
+    /// `contents`, the same entries), from the site's root, read when the
+    /// site is opened (a book's contents a script of the site writes).
+    pub file: Option<PathBuf>,
+}
+
+/// A sidebar's file (`[[sidebars]] file`): its entries alone.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct SidebarFile {
     pub contents: Vec<NavItem>,
 }
 
