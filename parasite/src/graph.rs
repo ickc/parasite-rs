@@ -8,6 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
+use panir::MetaValue;
+
 use crate::Record;
 use crate::config::Graph;
 use crate::media::{decode, local};
@@ -39,7 +41,7 @@ struct Json<'a> {
 #[derive(Serialize)]
 struct Node<'a> {
     id: &'a str,
-    title: &'a str,
+    title: String,
     date: &'a str,
     categories: Vec<String>,
     citations: Vec<String>,
@@ -64,7 +66,7 @@ pub(crate) fn graph(pages: &[Page], config: &Graph, site: &str) -> Vec<u8> {
     };
     // the posts, or with `directories` or `categories` every page; never
     // one `exclude` names
-    let all = config.directories > 0 || config.categories;
+    let all = config.directories > 0 || config.categories.is_some();
     let shown = |p: &&Page| (all || p.record.listed) && !config.exclude.contains(&p.outs[0]);
     let mut nodes: Vec<&Page> = pages.iter().filter(shown).collect();
     nodes.sort_by(|a, b| a.outs[0].cmp(&b.outs[0]));
@@ -111,10 +113,14 @@ pub(crate) fn graph(pages: &[Page], config: &Graph, site: &str) -> Vec<u8> {
             }
         }
         // its tags, its categories, or its directory `directories` deep
-        let categories = match (all, config.categories) {
+        let categories = match (all, &config.categories) {
             (false, _) => r.tags.clone(),
-            (true, true) => r.categories.clone(),
-            (true, false) => {
+            (true, Some(field)) => match r.meta.get(field) {
+                Some(MetaValue::MetaList(l)) => l.iter().map(panir::stringify).collect(),
+                Some(v) => vec![panir::stringify(v)],
+                None => vec![],
+            },
+            (true, None) => {
                 let dirs: Vec<&str> = page_dir(id).split('/').filter(|d| !d.is_empty()).collect();
                 let dir = dirs[..dirs.len().min(config.directories)].join("/");
                 if dir.is_empty() { vec![] } else { vec![dir] }
@@ -138,7 +144,7 @@ pub(crate) fn graph(pages: &[Page], config: &Graph, site: &str) -> Vec<u8> {
         let sources: BTreeSet<String> = cited.iter().map(|c| format!("cite:{c}")).chain(works).collect();
         json.nodes.push(Node {
             id,
-            title: if r.title.is_empty() { id } else { &r.title },
+            title: title(r, id, config.title.as_deref()),
             date: &r.date,
             categories,
             citations: cited,
@@ -163,6 +169,16 @@ pub(crate) fn graph(pages: &[Page], config: &Graph, site: &str) -> Vec<u8> {
     json.serialize(&mut ser).expect("JSON of strings and numbers");
     out.push(b'\n');
     out
+}
+
+/// A node's title: the page's field `[graph] title` names, else its
+/// title, else its file.
+fn title(r: &Record, id: &str, field: Option<&str>) -> String {
+    match field.and_then(|f| r.meta.get(f)).map(panir::stringify) {
+        Some(t) if !t.is_empty() => t,
+        _ if r.title.is_empty() => id.into(),
+        _ => r.title.clone(),
+    }
 }
 
 /// The output file a link on the page `page` (an output file) leads to,
@@ -223,9 +239,13 @@ mod tests {
     /// citations.
     #[test]
     fn categories_and_listings() {
-        let config: Graph = toml::from_str("categories = true\nexclude = [\"404.html\"]").unwrap();
+        let config: Graph = toml::from_str("categories = \"categories\"\nexclude = [\"404.html\"]").unwrap();
+        let text = |c: &&str| MetaValue::MetaString(c.to_string().into());
         let record = |categories: &[&str]| Record {
-            categories: categories.iter().map(|c| c.to_string()).collect(),
+            meta: BTreeMap::from([(
+                "categories".to_string(),
+                MetaValue::MetaList(categories.iter().map(text).collect()),
+            )]),
             cites: vec!["k".into()],
             ..Record::default()
         };

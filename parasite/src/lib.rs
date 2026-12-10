@@ -994,13 +994,26 @@ impl Site {
                     }
                 }
             }
+            // with no bibliography of the site's, the works its pages'
+            // bibliographies list (citeproc's entries, resolved before)
+            let listed_works: BTreeMap<String, Vec<String>> = match self.references.is_empty() {
+                true => (sources.iter().filter(primary))
+                    .flat_map(|s| &s.1.record.entries)
+                    .map(|k| (k.clone(), vec![]))
+                    .collect(),
+                false => BTreeMap::new(),
+            };
+            let site_works = match self.references.is_empty() {
+                true => &listed_works,
+                false => &self.references,
+            };
             let mut pages = Vec::new();
             for (path, s) in sources.iter().filter(primary) {
                 let outputs = self.outputs(&s.record);
                 let outs: Vec<_> = outputs.iter().map(|o| s.record.output(o.0, &o.1.file)).collect();
                 let field = s.record.meta.get("bibliography");
                 let files = self.bibliographies(path, field).unwrap_or_default();
-                let references = own.get(&files).unwrap_or(&self.references);
+                let references = own.get(&files).unwrap_or(site_works);
                 // what its listings link to: the pages they show (by their
                 // sources) and their YAML items' `path`s
                 let pages_listed = self.listed_sources(path, &s.record).into_iter().flatten();

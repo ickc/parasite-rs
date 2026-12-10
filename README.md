@@ -2,6 +2,9 @@
 
 para.site in Rust: a static site generator on libpandoc. See `DESIGN.md`.
 
+M3j (site-03 on `para`: a page's `body-classes`, the fetched
+sidebar's maths, the post graph by a named list and title and its
+citations of the works the pages list) adds to
 M3i (site-15 on `para`: a listing by a site's pandoc template,
 from YAML items too; a page's own bibliography; Quarto's equation
 references; the post graph by categories) adds to

@@ -1364,6 +1364,53 @@ fn a_template_listing_and_a_page_bibliography() {
     }
 }
 
+/// A book of pages resolved before (site-03's): the post graph's
+/// nodes coloured by a front matter list (`keywords`) and called by another
+/// field (`pagetitle`), and, with no bibliography of the site's, a page's
+/// citations those of the works a page's bibliography lists (citeproc's
+/// entries, `ref-KEY`), not a key nothing lists (`@mention`); a page's
+/// `body-classes` on its body. One more chapter in a book of 10 and of
+/// 1,000: 1 read, 2 renders, 2 writes (it and `graph.json`).
+#[test]
+fn a_book_resolved_before() {
+    for n in [10, 1000] {
+        let tmp = tempfile::tempdir().unwrap();
+        let f = Fixture { tmp };
+        let site = f.site();
+        fs::create_dir_all(site.join("c")).unwrap();
+        let config = "[site]\ntheme = \"para\"\n\n[graph]\npage = \"\"\ncategories = \"keywords\"\ntitle = \"pagetitle\"\nexclude = [\"references/index.html\"]\n";
+        fs::write(site.join("parasite.toml"), config).unwrap();
+        fs::write(
+            site.join("references.md"),
+            "---\ntitle: References\n---\n\n::: {#refs .references .csl-bib-body}\n::: {#ref-k .csl-entry}\nKnuth, *The art*.\n:::\n:::\n",
+        )
+        .unwrap();
+        let chapter = |i: usize| {
+            let text = format!(
+                "---\ntitle: \"{i} On $SO(3)$\"\npagetitle: \"{i} On SO(3)\"\nkeywords: [Rotations, Groups]\nbody-classes: book-heading\n---\n\n# {i} On $SO(3)$\n\nAs [@k] shows, and @mention says.\n"
+            );
+            fs::write(site.join(format!("c/{i:04}.md")), text).unwrap();
+        };
+        for i in 0..n {
+            chapter(i);
+        }
+        let build = || f.open(Trust::Untrusted).unwrap().build().unwrap();
+        build();
+        assert!(
+            f.out("c/0001/index.html")
+                .contains("<body class=\"book-heading\">")
+        );
+        let graph: serde_json::Value = serde_json::from_str(&f.out("graph.json")).unwrap();
+        let node = &graph["nodes"][0];
+        assert_eq!(node["title"], "0 On SO(3)");
+        assert_eq!(node["categories"], serde_json::json!(["Rotations", "Groups"]));
+        assert_eq!(node["citations"], serde_json::json!(["k"]));
+        assert_eq!(graph["nodes"].as_array().unwrap().len(), n);
+        chapter(n);
+        assert_eq!(build(), stats(1, 2, 2));
+    }
+}
+
 /// The include step (panclude's `include`, Quarto's `{{< include FILE >}}`
 /// too): a page depends on what it includes, so a change to an included
 /// file reads that page again and nothing else, 1 read, 1 render, 1 write,
