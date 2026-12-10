@@ -184,6 +184,74 @@ fn nothing_changed_runs_nothing() {
     );
 }
 
+/// Every file under `dir`, from it, sorted.
+fn files_under(dir: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut todo = vec![dir.to_path_buf()];
+    while let Some(d) = todo.pop() {
+        for e in fs::read_dir(&d).unwrap() {
+            let p = e.unwrap().path();
+            match p.is_dir() {
+                true => todo.push(p),
+                false => found.push(p.strip_prefix(dir).unwrap().to_string_lossy().into_owned()),
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+/// An output is skipped only when its key is unchanged and the file there
+/// is the one para.site wrote (its size and time): built into another
+/// directory holding files of the same names (another generator's, an
+/// older build's), every output is written there; a file of ours replaced
+/// behind para.site's back is written again; a file that is not ours is
+/// never removed, even where one of ours was (DESIGN, "Keys").
+#[test]
+fn another_output_is_written_whole() {
+    let f = Fixture::blog(10);
+    let a = f.site().join("output");
+    let b = f.tmp.path().join("b");
+    f.open(Trust::Untrusted).unwrap().build().unwrap();
+    let ours = files_under(&a);
+    for o in &ours {
+        let p = b.join(o);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, "another generator's").unwrap();
+    }
+    let into_b = || {
+        f.open_with(Trust::Untrusted, Some(b.clone()))
+            .unwrap()
+            .build()
+            .unwrap()
+    };
+    into_b();
+    for o in &ours {
+        assert!(
+            fs::read(a.join(o)).unwrap() == fs::read(b.join(o)).unwrap(),
+            "{o}"
+        );
+    }
+    assert_eq!(into_b(), Stats::default());
+    // one of ours replaced in place: written again, and only it
+    fs::write(b.join("c/p3/index.html"), "edited by hand").unwrap();
+    assert_eq!(into_b(), stats(0, 1, 1));
+    let p3 = |d: &Path| fs::read(d.join("c/p3/index.html")).unwrap();
+    assert!(p3(&a) == p3(&b));
+    // a page gone whose file is no longer ours: the file stays
+    fs::write(b.join("about/index.html"), "not ours").unwrap();
+    fs::remove_file(f.site().join("pages/about.md")).unwrap();
+    into_b();
+    assert_eq!(
+        fs::read_to_string(b.join("about/index.html")).unwrap(),
+        "not ours"
+    );
+    // the index knows the last output's files alone: back in the first,
+    // the page's old file there is left as files para.site never wrote are
+    f.open(Trust::Untrusted).unwrap().build().unwrap();
+    assert!(a.join("about/index.html").exists());
+}
+
 /// DESIGN's test: one more post in a blog of 10 and of 1,000 runs the
 /// same nodes: it is read, rendered and written, and so are the front
 /// page, the archive's year, its tag's page and year, its category's page

@@ -170,7 +170,7 @@ const MATHJAX: &str = "assets/js/mathjax-config.js";
 const ROBOTS: &str = "robots.txt";
 /// The cache's layout and what a read keeps: a new one reads everything
 /// again.
-const CACHE: &str = "m3h";
+const CACHE: &str = "m3i";
 /// A folder's metadata, under each of its pages' (Quarto's).
 const FOLDER: &str = "_metadata.yml";
 /// The reader of every source but notebooks.
@@ -229,10 +229,24 @@ struct Index {
     /// The reads' settings they were made with: others, all are read again.
     settings: String,
     sources: BTreeMap<String, Source>,
-    outputs: BTreeMap<String, String>,
+    /// Each output's render key, and the file para.site left there.
+    outputs: BTreeMap<String, (String, Stamp)>,
     /// The search step's key, and the files it wrote in `pagefind/`.
     #[serde(default)]
-    search: (String, Vec<String>),
+    search: (String, Vec<(String, Stamp)>),
+}
+
+/// A file's size and modification time: the file para.site left in the
+/// output, which a build into another directory, or a file put in its
+/// place, does not match (DESIGN, "Keys").
+type Stamp = (u64, u128);
+
+/// The stamp of the file at `path`, if there is one.
+fn stamp(path: &Path) -> Option<Stamp> {
+    fs::metadata(path)
+        .ok()
+        .filter(|m| m.is_file())
+        .map(|m| (m.len(), mtime(&m)))
 }
 
 /// A profile as this build makes it: its template a file, its filters
@@ -1233,9 +1247,13 @@ impl Site {
         let done: Vec<_> = jobs
             .par_iter()
             .map(|(out, k, job)| {
-                let same = outputs.get(out) == Some(k) && (stat.is_some() || self.output.join(out).is_file());
-                if same {
-                    return (out, k, Ok(None));
+                // unchanged, and the file there the one it left (an
+                // editor's update trusts the output, as it walks nothing)
+                if let Some((old, at)) = outputs.get(out)
+                    && old == k
+                    && (stat.is_some() || stamp(&self.output.join(out)) == Some(*at))
+                {
+                    return (out, k, Ok((None, *at)));
                 }
                 let bytes = match job {
                     Job::Page(p, name, l) => self.source_page(p, name, *l, docs.get(*p)),
@@ -1250,34 +1268,29 @@ impl Site {
                         let copied = self
                             .below_output(out)
                             .and_then(|()| copy_file(src, &self.output.join(out)));
-                        return (out, k, copied.map(|()| Some((false, true))));
+                        return (out, k, copied.map(|()| (Some((false, true)), self.stamp(out))));
                     }
                 };
-                (
-                    out,
-                    k,
-                    bytes.and_then(|b| self.write(out, &b)).map(|w| Some((true, w))),
-                )
+                let wrote = bytes.and_then(|b| self.write(out, &b));
+                (out, k, wrote.map(|w| (Some((true, w)), self.stamp(out))))
             })
             .collect();
         let mut written = BTreeMap::new();
         for (out, k, r) in done {
             match r {
-                Ok(ran) => {
+                Ok((ran, at)) => {
                     if let Some((rendered, wrote)) = ran {
                         stats.render += usize::from(rendered);
                         stats.write += usize::from(wrote);
                     }
-                    written.insert(out.clone(), k.clone());
+                    written.insert(out.clone(), (k.clone(), at));
                 }
                 Err(e) => errors.push(format!("{out}: {e}")),
             }
         }
-        let gone = |o: &&String| jobs.binary_search_by(|j| j.0.as_str().cmp(o)).is_err();
-        for out in outputs.keys().filter(gone) {
-            if self.below_output(out).is_ok() {
-                let _ = fs::remove_file(self.output.join(out));
-            }
+        let gone = |o: &(&String, _)| jobs.binary_search_by(|j| j.0.as_str().cmp(o.0)).is_err();
+        for (out, (_, at)) in outputs.iter().filter(gone) {
+            self.remove_own(out, *at);
         }
         self.index.outputs = written;
         self.index.settings = self.settings.clone();
@@ -1702,7 +1715,7 @@ impl Site {
         }
         let k = key(&k);
         let (old, names) = &self.index.search;
-        let there = |f: &String| self.output.join("pagefind").join(f).is_file();
+        let there = |(f, at): &(String, Stamp)| stamp(&self.output.join("pagefind").join(f)) == Some(*at);
         if *old == k && names.iter().all(there) {
             return Ok(0);
         }
@@ -1722,12 +1735,11 @@ impl Site {
         let written = (files.par_iter())
             .map(|(f, bytes)| self.write(&format!("pagefind/{f}"), bytes))
             .collect::<Result<Vec<bool>>>()?;
-        let made: BTreeSet<String> = files.into_iter().map(|f| f.0).collect();
-        for f in names.iter().filter(|f| !made.contains(*f)) {
-            let out = format!("pagefind/{f}");
-            if self.below_output(&out).is_ok() {
-                let _ = fs::remove_file(self.output.join(out));
-            }
+        let made: BTreeMap<String, Stamp> = (files.into_iter())
+            .map(|f| (f.0.clone(), self.stamp(&format!("pagefind/{}", f.0))))
+            .collect();
+        for (f, at) in names.iter().filter(|f| !made.contains_key(&f.0)) {
+            self.remove_own(&format!("pagefind/{f}"), *at);
         }
         self.index.search = (k, made.into_iter().collect());
         Ok(written.into_iter().filter(|w| *w).count())
@@ -2226,6 +2238,22 @@ impl Site {
         }
         write_file(&path, bytes)?;
         Ok(true)
+    }
+
+    /// The stamp of `out` in the output, just written (none: zero, which
+    /// no file matches).
+    fn stamp(&self, out: &str) -> Stamp {
+        stamp(&self.output.join(out)).unwrap_or_default()
+    }
+
+    /// Remove `out`, which para.site no longer makes, if the file there is
+    /// still the one it left (`at`): a file put in its place, or another
+    /// output's, is not para.site's to remove.
+    fn remove_own(&self, out: &str, at: Stamp) {
+        let path = self.output.join(out);
+        if self.below_output(out).is_ok() && stamp(&path) == Some(at) {
+            let _ = fs::remove_file(path);
+        }
     }
 
     /// `out` is below the output's root: no `..` (a tag can name one);

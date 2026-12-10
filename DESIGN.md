@@ -197,6 +197,19 @@ Nodes, each a pure function with a key (a hash of its inputs) and a value:
   reads) and keyed by the site inputs, its URL and that document; a feed's
   or a sitemap piece's key is its bytes. A static file's copy is keyed by
   its path, size and modification time.
+- **An output is skipped** when its key is unchanged and the file there is
+  the one para.site left: the index records each written file's size and
+  modification time, and a build compares them (one `stat` per output, no
+  read). So a build into another directory (holding another generator's
+  files, or an older build's), or a file put in place of one of para.site's,
+  writes it again; recording the output directory instead would cover the
+  first case only. An output no longer made is removed only while the file
+  there is still the one para.site left: a file it did not write is never
+  removed (`another_output_is_written_whole`). On the blog of 1,000 pages
+  (2,051 outputs, 8 MB) a build with nothing changed takes 12.7 ms against
+  12.3 ms before (the `stat` was made before too, as an existence test);
+  reading and hashing every output instead would add 7 ms there, growing
+  with the output's bytes.
 
 ### Costs, as the tests count them
 
@@ -231,8 +244,9 @@ post graph (`a_blog`).
 ### Honest exceptions
 
 - The command finds what changed by walking the tree and comparing size
-  and modification time: O(N) `stat`, no reads. An editor passes the
-  changed path and skips the walk.
+  and modification time, and checks each output is the file it left: O(N)
+  `stat`, no reads. An editor passes the changed path and skips the walk
+  and the outputs' check.
 - A change to a site input (the template, the config, the bar as the
   config writes it out) renders every page: it is a change to every page.
   An entry of the bar named by a page's title (an entry without `text`)
@@ -873,6 +887,7 @@ What is not built yet, one line each, with why it waits.
 - `content-visible`/`content-hidden` spans, and matching writer names: divs and profile names suffice so far.
 - The cache's index written whole each build: split it if profiling says.
 - Directories emptied when their pages go stay in the output; so do search's and the graph's files when they are turned off.
+- Files in the output that para.site did not write, or wrote in a build into another directory, stay: there is no clean step (delete the output for a clean build).
 - Trust is recorded per directory, exactly: no parent trusting the sites below it until someone asks.
 - Search after any change indexes all pages again: measure an editor's saves on a big site before doing more.
 - `search: false` in a page's front matter; search in each language of a multilingual site (one index, in the site's language).
