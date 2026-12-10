@@ -717,6 +717,45 @@ fn notebooks_media_and_drafts() {
     );
 }
 
+/// A notebook's output in several forms, read with the default `best`:
+/// the form pandoc chooses for HTML (the HTML of a displayed table, not
+/// its plain text), though the read is one for every profile.
+#[test]
+fn a_notebook_output_by_its_best_form() {
+    let f = Fixture::blog(0);
+    let config = fs::read_to_string(f.site().join("parasite.toml")).unwrap();
+    let config = config.replace("dir = \"pages\"", "dir = \"pages\"\next = [\".md\", \".ipynb\"]");
+    fs::write(f.site().join("parasite.toml"), config).unwrap();
+    let png =
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+    let nb = serde_json::json!({
+        "nbformat": 4, "nbformat_minor": 5, "metadata": {},
+        "cells": [
+            {"cell_type": "code", "execution_count": 1, "metadata": {}, "source": "display(t)", "outputs": [
+                {"output_type": "display_data", "metadata": {},
+                 "data": {"text/html": "<table><tr><td>shown</td></tr></table>", "text/plain": "<IPython.core.display.HTML object>"}},
+                {"output_type": "execute_result", "execution_count": 1, "metadata": {},
+                 "data": {"text/html": "<table><tr><td>result</td></tr></table>", "text/plain": "plain result"}},
+                {"output_type": "display_data", "metadata": {}, "data": {"image/png": png, "text/plain": "<Figure>"}},
+                {"output_type": "stream", "name": "stdout", "text": "\u{1b}[31mred\u{1b}[0m words"}
+            ]}
+        ]
+    });
+    fs::write(f.site().join("pages/nb.ipynb"), nb.to_string()).unwrap();
+    let mut site = f.open(Trust::Untrusted).unwrap();
+    site.build().unwrap();
+    assert_eq!(site.check().unwrap().faults, vec![]);
+    let nb = f.out("nb/index.html");
+    assert!(nb.contains("<td>shown</td>") && !nb.contains("IPython"), "{nb}");
+    assert!(
+        nb.contains("<td>result</td>") && !nb.contains("plain result"),
+        "{nb}"
+    );
+    assert!(nb.contains(".png\"") && !nb.contains("Figure"), "{nb}");
+    // escapes left out, as pandoc's `best` does
+    assert!(nb.contains("red words") && !nb.contains("ansi-red"), "{nb}");
+}
+
 /// A PNG's signature and header, `w` by `h`: what a gallery reads of it.
 fn png(w: u32, h: u32) -> Vec<u8> {
     let mut b = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
@@ -834,6 +873,46 @@ fn sha1(bytes: &[u8]) -> String {
     sha1_smol::Sha1::from(bytes).digest().to_string()
 }
 
+/// A post's `subtitle` under its title wherever a listing shows a post as
+/// more than a line: the front page (its cards and its list), in both
+/// themes, and a listing in a page; absent when it has none.
+#[test]
+fn a_subtitle_in_listings() {
+    for theme in ["bootblog4", "para"] {
+        let f = Fixture::blog(3);
+        let config = fs::read_to_string(f.site().join("parasite.toml")).unwrap();
+        let with = format!("feed = true\ntheme = \"{theme}\"\ngrid = 1");
+        fs::write(
+            f.site().join("parasite.toml"),
+            config.replace("feed = true", &with),
+        )
+        .unwrap();
+        for i in [1, 2] {
+            let text = format!(
+                "---\ntitle: Post {i}\nsubtitle: The *sub* {i}\ndate: 2000-01-0{}\n---\n\nText.\n",
+                i + 1
+            );
+            fs::write(f.site().join(format!("posts/c/p{i}.md")), text).unwrap();
+        }
+        fs::write(
+            f.site().join("pages/list.md"),
+            "---\ntitle: List\nlisting:\n  contents: \"/posts/c/*.md\"\n---\n",
+        )
+        .unwrap();
+        let mut site = f.open(Trust::Untrusted).unwrap();
+        site.build().unwrap();
+        assert_eq!(site.check().unwrap().faults, vec![], "{theme}");
+        let front = f.out("index.html");
+        // the card (the newest) and the list
+        for i in [1, 2] {
+            assert!(front.contains(&format!("The sub {i}")), "{theme}: {front}");
+        }
+        assert_eq!(front.matches("The sub").count(), 2, "{theme}: {front}");
+        let list = f.out("list/index.html");
+        assert!(list.contains("The sub 2"), "{theme}: {list}");
+    }
+}
+
 /// The feed at the file its readers subscribe to, linked from every page.
 #[test]
 fn feed_file() {
@@ -846,6 +925,34 @@ fn feed_file() {
     assert!(!f.site().join("output/rss.xml").exists());
     let post = f.out("c/p1/index.html");
     assert!(post.contains(r#"href="../../index.xml""#), "{post}");
+    // in both themes, and never to a feed not written (a site of no posts)
+    for theme in ["bootblog4", "para"] {
+        let f = Fixture::blog(2);
+        let config = fs::read_to_string(f.site().join("parasite.toml")).unwrap();
+        let named = format!("feed = true\nfeed-file = \"index.xml\"\ntheme = \"{theme}\"");
+        fs::write(
+            f.site().join("parasite.toml"),
+            config.replace("feed = true", &named),
+        )
+        .unwrap();
+        f.open(Trust::Untrusted).unwrap().build().unwrap();
+        let post = f.out("c/p1/index.html");
+        assert!(post.contains(r#"href="../../index.xml""#), "{theme}: {post}");
+        assert!(!post.contains("rss.xml"), "{theme}: {post}");
+        let empty = Fixture::blog(0);
+        let config = fs::read_to_string(empty.site().join("parasite.toml")).unwrap();
+        let config = config.replace("feed = true", &format!("feed = true\ntheme = \"{theme}\""));
+        fs::write(empty.site().join("parasite.toml"), config).unwrap();
+        empty.open(Trust::Untrusted).unwrap().build().unwrap();
+        assert!(!empty.site().join("output/rss.xml").exists());
+        let about = empty.out("about/index.html");
+        assert!(!about.contains("application/rss+xml"), "{theme}: {about}");
+        // the first post writes the feed, and the page links to it
+        empty.post(0);
+        empty.open(Trust::Untrusted).unwrap().build().unwrap();
+        let about = empty.out("about/index.html");
+        assert!(about.contains(r#"href="../rss.xml""#), "{theme}: {about}");
+    }
 }
 
 /// A profile's metadata file: its keys under a page's own, in that
@@ -865,13 +972,34 @@ fn a_profile_metadata_file() {
     assert!(f.out("c/p1/index.html").contains("Changed"));
 }
 
-/// Open Graph's image: the page's `image`, or else its first, with its alt text.
+/// Open Graph's image: the page's `image`, or else its first that is a
+/// file of the site, with its alt text; its description: `description`,
+/// else `abstract`'s text; a deck's the same tags as the page's, in both
+/// themes.
 #[test]
 fn open_graph_image() {
+    for theme in ["bootblog4", "para"] {
+        open_graph(theme);
+    }
+}
+
+fn open_graph(theme: &str) {
     let f = Fixture::blog(0);
     let config = fs::read_to_string(f.site().join("parasite.toml")).unwrap();
-    let config = config.replace("feed = true", "feed = true\nopen-graph = true\ntheme = \"para\"");
-    fs::write(f.site().join("parasite.toml"), config).unwrap();
+    let with = format!("feed = true\nopen-graph = true\ndescription = \"The site\"\ntheme = \"{theme}\"");
+    let config = config.replace("feed = true", &with);
+    // (reveal.js's template is the `para` theme's)
+    let deck = match theme {
+        "para" => {
+            "[profiles.deck]\nwriter = \"revealjs\"\ntemplate = \"revealjs.html\"\nfile = \"deck.html\"\n"
+        }
+        _ => "",
+    };
+    let decks: &[&str] = match theme {
+        "para" => &["c/later/present.html", "c/later/deck.html"],
+        _ => &["c/later/present.html"],
+    };
+    fs::write(f.site().join("parasite.toml"), format!("{config}\n{deck}")).unwrap();
     fs::create_dir_all(f.site().join("static/img")).unwrap();
     for i in ["a", "b"] {
         fs::write(f.site().join(format!("static/img/{i}.png")), "PNG").unwrap();
@@ -884,22 +1012,41 @@ fn open_graph_image() {
     };
     post("first", "");
     post("chosen", "image: ../../static/img/b.png\n");
-    f.open(Trust::Untrusted).unwrap().build().unwrap();
-    let og = |name: &str| {
-        let page = f.out(&format!("c/{name}/index.html"));
-        let at = page
-            .find(r#"<meta property="og:image" content=""#)
-            .unwrap_or_else(|| panic!("{page}"));
+    // a first image that is no file of the site (a figure a filter fills)
+    let text = "---\ntitle: later\ndate: 2000-01-01\nabstract: |\n  An *abstract*, \"quoted\".\n\n  Two.\nformat: [html, slides, deck]\n---\n\n![Fig](#fig-x)\n\n![B](../../static/img/b.png)\n";
+    let text = match theme {
+        "para" => text.to_string(),
+        _ => text.replace(", deck]", "]"),
+    };
+    fs::write(f.site().join("posts/c/later.md"), text).unwrap();
+    let mut site = f.open(Trust::Untrusted).unwrap();
+    site.build().unwrap();
+    assert_eq!(site.check().unwrap().faults, vec![], "{theme}");
+    let tag = |page: &str, property: &str| {
+        let page = f.out(page);
+        let at = (page.find(&format!(r#"<meta property="{property}" content=""#)))
+            .unwrap_or_else(|| panic!("{theme}: {property}: {page}"));
         page[at..].split('"').nth(3).unwrap().to_string()
     };
+    let og = |name: &str| tag(&format!("c/{name}/index.html"), "og:image");
     assert_eq!(og("first"), "https://example.org/blog/img/a.png");
     assert_eq!(og("chosen"), "https://example.org/blog/img/b.png");
+    assert_eq!(og("later"), "https://example.org/blog/img/b.png");
     // its alt text in the attribute's quotes
     let first = f.out("c/first/index.html");
     assert!(
         first.contains(r#"<meta property="og:image:alt" content="A &quot;q&quot;" />"#),
         "{first}"
     );
+    assert_eq!(tag("c/first/index.html", "og:description"), "The site");
+    let abstract_ = "An abstract, “quoted”. Two.";
+    assert_eq!(tag("c/later/index.html", "og:description"), abstract_);
+    // the decks: the page's tags
+    for deck in decks {
+        assert_eq!(tag(deck, "og:image"), "https://example.org/blog/img/b.png");
+        assert_eq!(tag(deck, "og:description"), abstract_);
+        assert!(tag(deck, "og:title").starts_with("later"), "{deck}");
+    }
 }
 
 /// A profile whose pages are files, `{stem}.html` (a site of talks, each a file).
@@ -1190,6 +1337,9 @@ fn a_blog() {
         map.contains("<loc>https://example.org/blog/about/</loc>"),
         "{map}"
     );
+    // the front page in it, the error page not
+    assert!(map.contains("<loc>https://example.org/blog/</loc>"), "{map}");
+    assert!(!map.contains("404"), "{map}");
     assert_eq!(
         f.out("robots.txt"),
         "Sitemap: https://example.org/blog/sitemap.xml\n"
@@ -2176,6 +2326,139 @@ fn a_file_included_raw_is_a_dependency() {
         let raw = f.out("sub/raw/index.html");
         assert!(raw.contains(&format!("<p>{p} two</p>")), "{p}: {raw}");
     }
+}
+
+/// The include step's image form, a figure from a notebook
+/// (`![caption](#label){include="nb.ipynb"}`): its path from the page's
+/// directory, as a div's; the notebook a dependency of the page; its
+/// outputs' images beside the including page, as beside a notebook's own.
+#[test]
+fn a_figure_from_an_included_notebook() {
+    let f = Fixture::blog(0);
+    let config = fs::read_to_string(f.site().join("parasite.toml")).unwrap();
+    fs::write(
+        f.site().join("parasite.toml"),
+        format!("{config}\n[read]\ninclude-roots = []\n"),
+    )
+    .unwrap();
+    let png =
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+    let nb = |text: &str| {
+        serde_json::json!({
+            "nbformat": 4, "nbformat_minor": 5, "metadata": {},
+            "cells": [
+                {"cell_type": "markdown", "metadata": {}, "source": text},
+                {"cell_type": "code", "execution_count": 1, "metadata": {}, "source": "plot()", "outputs": [
+                    {"output_type": "display_data", "metadata": {}, "data": {"image/png": png, "text/plain": "<Figure>"}}
+                ]}
+            ]
+        })
+        .to_string()
+    };
+    fs::create_dir_all(f.site().join("pages/data")).unwrap();
+    fs::write(f.site().join("pages/data/nb.ipynb"), nb("One.")).unwrap();
+    let page = "---\ntitle: Fig\n---\n\n![The plot](#fig-x){include=\"data/nb.ipynb\"}\n";
+    fs::write(f.site().join("pages/fig.md"), page).unwrap();
+    let mut site = f.open(Trust::Untrusted).unwrap();
+    site.build().unwrap();
+    assert_eq!(site.check().unwrap().faults, vec![]);
+    let html = f.out("fig/index.html");
+    assert!(html.contains("One.") && !html.contains("include"), "{html}");
+    let name = format!("{}.png", sha1(&base64_png(png)));
+    assert!(html.contains(&format!(r#"src="{name}""#)), "{html}");
+    assert!(f.site().join("output/fig").join(&name).is_file(), "{name}");
+    // the notebook a dependency of the page: it, and its picture copied
+    // from the new read
+    fs::write(f.site().join("pages/data/nb.ipynb"), nb("Two.")).unwrap();
+    let s = f.open(Trust::Untrusted).unwrap().build().unwrap();
+    assert_eq!((s.read, s.render, s.write), (1, 1, 2));
+    assert!(f.out("fig/index.html").contains("Two."));
+}
+
+fn base64_png(text: &str) -> Vec<u8> {
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD.decode(text).unwrap()
+}
+
+/// `include-in-header`, `include-before-body` and `include-after-body`
+/// alike: each a file or a text (`text:`, alone or in a list), the page's
+/// or a profile's (`format: {NAME: {...}}`), in the head, before and after
+/// the content. A form not understood is the page's error.
+#[test]
+fn what_a_page_includes_by_text_and_by_file() {
+    let f = Fixture::blog(0);
+    let config = fs::read_to_string(f.site().join("parasite.toml")).unwrap();
+    fs::write(
+        f.site().join("parasite.toml"),
+        format!("{config}\n[read]\ninclude-roots = []\n"),
+    )
+    .unwrap();
+    for (name, text) in [
+        ("head", "<meta name=\"f-head\" content=\"x\" />"),
+        ("before", "<p id=\"f-before\">b</p>"),
+        ("after", "<p id=\"f-after\">a</p>"),
+        ("html-after", "<p id=\"f-html-after\">h</p>"),
+    ] {
+        fs::write(f.site().join(format!("pages/{name}.html")), text).unwrap();
+    }
+    let page = r#"---
+title: Includes
+include-in-header:
+  - text: '<meta name="t-head" content="x" />'
+  - head.html
+include-before-body:
+  - before.html
+  - text: '<script>var tBefore = 1;</script>'
+include-after-body:
+  text: |
+    <script>var tAfter = 1;</script>
+format:
+  html:
+    include-after-body:
+      - after.html
+      - text: '<script>var tHtmlAfter = 1;</script>'
+      - html-after.html
+  slides:
+    include-after-body: after.html
+---
+
+The content.
+"#;
+    fs::write(f.site().join("pages/inc.md"), page).unwrap();
+    let mut site = f.open(Trust::Untrusted).unwrap();
+    site.build().unwrap();
+    assert_eq!(site.check().unwrap().faults, vec![]);
+    let html = f.out("inc/index.html");
+    let (head, body) = html.split_once("</head>").unwrap();
+    assert!(head.contains("t-head") && head.contains("f-head"), "{html}");
+    let at = |s: &str| body.find(s).unwrap_or_else(|| panic!("{s}: {html}"));
+    let content = at("The content.");
+    assert!(at("f-before") < content && at("tBefore") < content, "{html}");
+    for after in ["tAfter", "f-after", "tHtmlAfter", "f-html-after"] {
+        assert!(at(after) > content, "{after}: {html}");
+    }
+    let slides = f.out("inc/present.html");
+    assert!(
+        slides.contains("f-after") && slides.contains("tAfter"),
+        "{slides}"
+    );
+    assert!(
+        !slides.contains("html-after") && !slides.contains("tHtml"),
+        "{slides}"
+    );
+    // a form not understood: the page's error, never silence
+    let bad = "---\ntitle: Bad\ninclude-after-body:\n  - nottext: x\n---\n";
+    fs::write(f.site().join("pages/bad.md"), bad).unwrap();
+    let e = f.open(Trust::Untrusted).unwrap().build().unwrap_err().to_string();
+    assert!(
+        e.contains("bad/index.html") && e.contains("include-after-body"),
+        "{e}"
+    );
+    fs::remove_file(f.site().join("pages/bad.md")).unwrap();
+    // a file without the include step: the page's error
+    fs::write(f.site().join("parasite.toml"), config).unwrap();
+    let e = f.open(Trust::Untrusted).unwrap().build().unwrap_err().to_string();
+    assert!(e.contains("inc/index.html") && e.contains("head.html"), "{e}");
 }
 
 /// A multilingual blog (kcic.github.io's): a post's version written by

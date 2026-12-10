@@ -13,19 +13,7 @@ $endif$
 $if(description-meta)$
 <meta name="description" content="$description-meta$" />
 $endif$
-$if(open-graph)$
-<meta property="og:title" content="$pagetitle$$if(listing)$$elseif(site-titled)$$elseif(site-title)$ – $site-title$$endif$" />
-$if(description-meta)$
-<meta property="og:description" content="$description-meta$" />
-$elseif(site-description)$
-<meta property="og:description" content="$site-description$" />
-$endif$
-$if(og-image)$
-<meta property="og:image" content="$og-image$" />
-<meta property="og:image:alt" content="$og-image-alt$" />
-$endif$
-<meta property="og:site_name" content="$site-title$" />
-$endif$
+${ og.html() }
 <title>$pagetitle$$if(listing)$$elseif(site-titled)$$elseif(site-title)$ – $site-title$$endif$</title>
 <script src="${root}assets/para.js"></script>
 <link rel="preconnect" href="https://font.kolen.dev" />
@@ -43,7 +31,7 @@ $for(css)$
 <link rel="stylesheet" href="$css$" />
 $endfor$
 $if(feed)$
-<link rel="alternate" type="application/rss+xml" title="RSS" href="${root}rss.xml" />
+<link rel="alternate" type="application/rss+xml" title="RSS" href="${root}${feed}" />
 $endif$
 $if(prev)$
 <link rel="prev" href="$prev.href$" />
@@ -109,10 +97,10 @@ $if(listing)$
 <h1 class="title">$pagetitle$</h1>
 <ul class="listing">
 $for(grid)$
-<li><a href="$it.url$">$it.title$</a>$if(it.date)$ <time>$it.date$</time>$endif$$if(it.description)$<br />$it.description$$endif$</li>
+<li><a href="$it.url$">$it.title$</a>$if(it.date)$ <time>$it.date$</time>$endif$$if(it.subtitle)$<br />$it.subtitle$$endif$$if(it.description)$<br />$it.description$$endif$</li>
 $endfor$
 $for(index)$
-<li><a href="$it.url$">$it.title$</a>$if(it.date)$ <time>$it.date$</time>$endif$$if(it.description)$<br />$it.description$$endif$</li>
+<li><a href="$it.url$">$it.title$</a>$if(it.date)$ <time>$it.date$</time>$endif$$if(it.subtitle)$<br />$it.subtitle$$endif$$if(it.description)$<br />$it.description$$endif$</li>
 $endfor$
 </ul>
 $if(older-url)$

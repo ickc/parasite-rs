@@ -275,9 +275,16 @@ pub(crate) fn includes(doc: &mut Document, dir: &Path, root: &Path) {
             {
                 *x = raw_include(file, &r.format);
             }
+            // and the step's image form: an image alone in its paragraph
+            let image =
+                matches!(x, Block::Para(p) | Block::Plain(p) if matches!(p.as_slice(), [Inline::Image(_)]));
             let attr = match x {
                 Block::Div(d) => &mut d.attr,
                 Block::CodeBlock(c) => &mut c.attr,
+                Block::Para(p) | Block::Plain(p) if image => match p.first_mut() {
+                    Some(Inline::Image(i)) => &mut i.attr,
+                    _ => return,
+                },
                 _ => return panir::walk_block(self, x),
             };
             if let Some(file) = attr.get("include").map(String::from) {
@@ -290,15 +297,45 @@ pub(crate) fn includes(doc: &mut Document, dir: &Path, root: &Path) {
             panir::walk_block(self, x);
         }
     }
-    // Quarto's `include-after-body` files: their text, raw, at the end
-    let after = match doc.meta.remove("include-after-body") {
-        Some(MetaValue::MetaList(l)) => l,
-        Some(v) => vec![v],
-        None => vec![],
-    };
-    for file in after.iter().filter(|f| !matches!(f, MetaValue::MetaMap(_))) {
-        doc.blocks.push(raw_include(&panir::stringify(file), "html"));
+    // the files of `include-in-header`, `-before-body` and `-after-body`,
+    // the page's and each profile's (`format: {NAME: {...}}`): each a raw
+    // include in a div of its key's class, which the render puts in place
+    // ([`crate::profile::includes`]), a profile's inside a div shown in
+    // that profile alone; the texts are left to the render
+    let (mut first, mut last) = (Vec::new(), Vec::new());
+    for key in crate::profile::INCLUDES {
+        let files = files(&mut doc.meta, key);
+        let to = if key == "include-after-body" {
+            &mut last
+        } else {
+            &mut first
+        };
+        to.extend(files.iter().map(|f| include_div(key, f)));
     }
+    if let Some(MetaValue::MetaMap(m)) = doc.meta.get_mut("format") {
+        for (name, p) in m.iter_mut() {
+            let MetaValue::MetaMap(p) = p else { continue };
+            for key in crate::profile::INCLUDES {
+                let files = files(p, key);
+                if files.is_empty() {
+                    continue;
+                }
+                let attr = Attr {
+                    classes: vec!["content-visible".into()],
+                    attributes: vec![("when-format".into(), name.as_str().into())],
+                    ..Attr::default()
+                };
+                let content = files.iter().map(|f| include_div(key, f)).collect();
+                let div = Block::Div(Box::new(Div { attr, content }));
+                match key == "include-after-body" {
+                    true => last.push(div),
+                    false => first.push(div),
+                }
+            }
+        }
+    }
+    doc.blocks.splice(0..0, first);
+    doc.blocks.extend(last);
     let mut i = I(dir, root, Vec::new());
     i.visit_pandoc(doc);
     if !i.2.is_empty() {
@@ -372,6 +409,42 @@ fn shortcode(text: &str) -> Option<&str> {
     Some(rest.strip_suffix(">}}")?.trim())
 }
 
+/// The files `meta`'s `key` names (an entry that is not a map), taken
+/// out; its texts (`text:`, maps) left.
+fn files(meta: &mut panir::Meta, key: &str) -> Vec<String> {
+    let entries = match meta.remove(key) {
+        Some(MetaValue::MetaList(l)) => l,
+        Some(v) => vec![v],
+        None => return vec![],
+    };
+    let (texts, files): (Vec<_>, Vec<_>) =
+        (entries.into_iter()).partition(|e| matches!(e, MetaValue::MetaMap(_)));
+    if !texts.is_empty() {
+        meta.insert(key.into(), MetaValue::MetaList(texts));
+    }
+    files.iter().map(panir::stringify).collect()
+}
+
+/// A div of `key`'s class including `file`'s text, raw in the format its
+/// extension names (`.tex` LaTeX, `.typ` Typst, else HTML), so a writer
+/// of another format leaves it out.
+fn include_div(key: &str, file: &str) -> Block {
+    let ext = file.rsplit_once('.').map(|e| e.1.to_ascii_lowercase());
+    let format = match ext.as_deref() {
+        Some("tex" | "latex") => "latex",
+        Some("typ") => "typst",
+        _ => "html",
+    };
+    let attr = Attr {
+        classes: vec![format!("para-{key}").into()],
+        ..Attr::default()
+    };
+    Block::Div(Box::new(Div {
+        attr,
+        content: vec![raw_include(file, format)],
+    }))
+}
+
 /// A code block including `file`'s text as raw `format` (panclude's).
 fn raw_include(file: &str, format: &str) -> Block {
     Block::CodeBlock(Box::new(panir::CodeBlock {
@@ -393,6 +466,9 @@ pub(crate) fn included(doc: &mut Document, dir: &Path, root: &Path) -> Vec<Strin
     struct I<'a>(&'a Path, &'a Path);
     impl VisitMut for I<'_> {
         fn visit_inline(&mut self, x: &mut Inline) {
+            if let Inline::Image(i) = x {
+                mark_off(&mut i.attr);
+            }
             let target = match x {
                 Inline::Image(i) => &mut i.target,
                 Inline::Link(l) => &mut l.target,
@@ -412,14 +488,18 @@ pub(crate) fn included(doc: &mut Document, dir: &Path, root: &Path) -> Vec<Strin
                 Block::CodeBlock(c) => &mut c.attr,
                 _ => return panir::walk_block(self, x),
             };
-            if let Some(file) = attr.get(INCLUDED).map(String::from) {
-                attr.attributes.retain(|a| a.0 != INCLUDED);
-                attr.classes.retain(|c| &**c != SHORTCODE);
-                for a in attr.attributes.iter_mut().filter(|a| a.0 == "include") {
-                    a.1 = file.as_str().into();
-                }
-            }
+            mark_off(attr);
             panir::walk_block(self, x);
+        }
+    }
+    /// The mark taken off, and an `include` that failed as written again.
+    fn mark_off(attr: &mut Attr) {
+        if let Some(file) = attr.get(INCLUDED).map(String::from) {
+            attr.attributes.retain(|a| a.0 != INCLUDED);
+            attr.classes.retain(|c| &**c != SHORTCODE);
+            for a in attr.attributes.iter_mut().filter(|a| a.0 == "include") {
+                a.1 = file.as_str().into();
+            }
         }
     }
     let mut files: Vec<String> = match doc.meta.remove(INCLUDED) {
@@ -534,7 +614,10 @@ mod tests {
         // a path from `/`: from the site's root (Quarto's)
         let Block::Div(d) = &doc.blocks[1] else { panic!() };
         assert_eq!(d.attr.get("include"), Some("/s/m/C.md"));
-        assert_eq!(raw(&doc.blocks[2]), (Some("/s/d/s.html".into()), html));
+        // in a div of its key's class, put in place at the render
+        let Block::Div(d) = &doc.blocks[2] else { panic!() };
+        assert_eq!(d.attr.classes, ["para-include-after-body"]);
+        assert_eq!(raw(&d.content[0]), (Some("/s/d/s.html".into()), html));
         assert!(!doc.meta.contains_key("include-after-body"));
         assert!(included(&mut doc, Path::new("/s/d"), Path::new("/s")).contains(&"/s/m/C.md".into()));
         // a shortcode's div, filled: its blocks in its place, its image's

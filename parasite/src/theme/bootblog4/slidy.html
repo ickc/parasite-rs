@@ -13,6 +13,7 @@ $if(date-meta)$
   <meta name="date" content="$date-meta$" />
 $endif$
   <title>$if(site-title)$$site-title$ – $endif$$pagetitle$</title>
+${ og.html() }
   <style type="text/css">
     $styles.html()$
   </style>

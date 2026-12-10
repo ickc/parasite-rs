@@ -83,10 +83,16 @@ struct Theme {
     assets: &'static [(&'static str, &'static str)],
 }
 const SLIDY: (&str, &str) = ("slidy.html", include_str!("theme/bootblog4/slidy.html"));
+/// Open Graph's tags, a partial of every page and deck of both themes.
+const OG: (&str, &str) = ("og.html", include_str!("theme/para/og.html"));
 /// bootblog4, the default: its style sheets in one file.
 const BOOTBLOG4: Theme = Theme {
     name: "bootblog4",
-    templates: &[("page.html", include_str!("theme/bootblog4/page.html")), SLIDY],
+    templates: &[
+        ("page.html", include_str!("theme/bootblog4/page.html")),
+        SLIDY,
+        OG,
+    ],
     assets: &[(
         "assets/css/all-nocdn.css",
         concat!(
@@ -110,6 +116,7 @@ const PARA: Theme = Theme {
         ("sidebar.html", include_str!("theme/para/sidebar.html")),
         ("revealjs.html", include_str!("theme/para/revealjs.html")),
         SLIDY,
+        OG,
     ],
     assets: &[
         ("assets/para.css", include_str!("theme/para/para.css")),
@@ -348,6 +355,9 @@ pub struct Site {
     /// a derived value, so what shows it renders again only when it
     /// changes.
     years: String,
+    /// Whether the feed is written (the site has a post): a derived value
+    /// too, so the pages link to it only then.
+    fed: bool,
     engine: Box<dyn Engine>,
     index: Index,
     warnings: Vec<String>,
@@ -661,6 +671,7 @@ impl Site {
             settings,
             inputs,
             years: String::new(),
+            fed: false,
             engine: Box::new(engine),
             index,
             warnings: Vec::new(),
@@ -844,11 +855,20 @@ impl Site {
         (!hidden && !skipped && ours).then_some(rel)
     }
 
+    /// Whether notebooks are read with pandoc's `best` (the default).
+    fn ipynb_best(&self) -> bool {
+        matches!(self.config.read.ipynb.output.as_deref(), None | Some("best"))
+    }
+
     /// The reader of the source `path`: a notebook's, or Markdown.
     fn reader_of(&self, path: &str) -> Reader {
         let mut reader = self.reader.clone();
         if path.ends_with(".ipynb") {
             reader.format = self.config.read.ipynb.from.clone().unwrap_or(IPYNB.into());
+            // `best` chosen for HTML after the read ([`notebook::best`])
+            if self.ipynb_best() {
+                reader.ipynb_output = Some("all".into());
+            }
         }
         let dir = self.root.join(path).parent().map(Path::to_path_buf);
         if let Some(roots) = &self.includes {
@@ -1122,6 +1142,8 @@ impl Site {
         let mut warnings = Vec::new();
         let mut derived = derive(records, &self.config.site, &self.years, &mut warnings);
         self.warnings.extend(warnings);
+        let feed = &self.config.site.feed_file;
+        self.fed = self.config.site.feed && derived.iter().any(|d| &d.0 == feed);
         let sources = &self.index.sources;
         if let Some(g) = &self.config.graph {
             let primary = |s: &(&String, &Source)| {
@@ -1219,6 +1241,7 @@ impl Site {
         }
         // where every page's local graph links to the whole graph
         let graph_url = self.graph_url();
+        let fed = [u8::from(self.fed)];
         let mut jobs: Vec<(String, String, Job)> = Vec::new();
         for (p, s) in sources.iter().filter(|s| !s.1.record.draft) {
             for (out, src) in s.record.files.values().filter(|f| !f.1.is_empty()) {
@@ -1242,6 +1265,7 @@ impl Site {
                 s.read.as_bytes(),
                 s.record.url.as_bytes(),
                 years.as_bytes(),
+                &fed,
             ];
             k.extend(outputs.iter().map(|o| o.0.as_bytes()));
             for (l, url) in self.versions.get(p).into_iter().flatten() {
@@ -1278,6 +1302,7 @@ impl Site {
                         url.as_bytes(),
                         doc.as_bytes(),
                         self.years.as_bytes(),
+                        &fed,
                     ])
                 }
                 Derived::Bytes(b) => key(&[url.as_bytes(), b]),
@@ -1500,14 +1525,14 @@ impl Site {
             reader.format = from;
             doc = self.engine.read(&text, &reader, self.trust)?;
         }
-        let mut includes: Vec<_> = match (&reader.include, &self.includes) {
+        let included: Vec<PathBuf> = match (&reader.include, &self.includes) {
             (Some((_, dir)), Some(roots)) => (quarto::included(&mut doc, dir, &roots[0]).iter())
                 .filter_map(|p| fs::canonicalize(p).ok())
                 .filter(|p| roots.iter().any(|r| p.starts_with(r)))
-                .map(|p| stat(&p.to_string_lossy()))
                 .collect(),
             _ => vec![],
         };
+        let mut includes: Vec<_> = included.iter().map(|p| stat(&p.to_string_lossy())).collect();
         // its folders' metadata, there or not (one made later is a change)
         let folders = self.folders(path);
         includes.extend(folders.iter().map(|f| stat(&f.to_string_lossy())));
@@ -1573,22 +1598,42 @@ impl Site {
             Ok(svg)
         };
         if path.ends_with(".ipynb") {
+            if self.ipynb_best() {
+                notebook::best(&mut doc);
+            }
             let read = |text: &str, from: &str| {
                 self.engine
                     .read(text.as_bytes(), &Reader::plain(from), self.trust)
             };
             notebook::pannb(&mut doc, &self.config.read.ipynb, read)?;
+        }
+        // the images of its notebook's outputs, and of the notebooks it
+        // includes, beside its page, under the names pandoc's reader gave
+        let mut notebooks = Vec::new();
+        for p in included
+            .iter()
+            .filter(|p| p.extension().is_some_and(|e| e == "ipynb"))
+        {
+            notebooks.push(fs::read(p).map_err(io(p))?);
+        }
+        if ipynb || !notebooks.is_empty() {
             let shown: BTreeSet<String> = media::named(&doc).into_iter().map(|n| n.0).collect();
             let mut names = BTreeMap::new();
-            for (name, bytes) in notebook::images(&bytes) {
-                if shown.contains(&name)
-                    && let Some((_, ext)) = name.rsplit_once('.')
-                {
-                    let ext = ext.to_string();
-                    names.insert(name, keep(bytes, &ext)?);
+            let own = ipynb.then_some(bytes.as_slice());
+            for source in own.into_iter().chain(notebooks.iter().map(Vec::as_slice)) {
+                for (name, bytes) in notebook::images(source) {
+                    if shown.contains(&name)
+                        && !names.contains_key(&name)
+                        && let Some((_, ext)) = name.rsplit_once('.')
+                    {
+                        let ext = ext.to_string();
+                        names.insert(name, keep(bytes, &ext)?);
+                    }
                 }
             }
             media::rename(&mut doc, &names);
+        }
+        if ipynb {
             notebook::ansi(&mut doc);
         }
         // under its own metadata, its folders' (the deepest first), read
@@ -1894,7 +1939,7 @@ impl Site {
             config::PdfEngine::Typst => "typst",
             _ => "latex",
         });
-        profile::header_includes(&mut doc.meta, raw);
+        profile::includes(&mut doc, raw).map_err(Error)?;
         // where its links are made from: itself, or the site's root
         let from = self.links_from(&record.url);
         let lang = self.lang_of(record, version);
@@ -1944,41 +1989,63 @@ impl Site {
         // Open Graph's image: its `image` (the one its listings show), or
         // else the first, at its URL in the output
         let base = self.config.site.url.trim_end_matches('/');
-        struct First(Option<(String, String)>);
-        impl panir::Visit for First {
+        struct Images(Vec<(String, String)>);
+        impl panir::Visit for Images {
             fn visit_inline(&mut self, x: &Inline) {
-                if let (Inline::Image(i), None) = (x, &self.0) {
+                if let Inline::Image(i) = x {
                     let alt = i.attr.get("fig-alt").map(String::from);
                     let alt = alt.unwrap_or_else(|| panir::stringify(&i.content));
-                    self.0 = Some((i.target.url.to_string(), alt));
+                    self.0.push((i.target.url.to_string(), alt));
                 }
                 panir::walk_inline_ref(self, x);
             }
         }
-        let mut first = First(None);
+        // its description, else its abstract's text (pandoc's
+        // `description-meta` is the first's)
+        if self.config.site.open_graph
+            && !doc.meta.contains_key("description")
+            && let Some(a) = doc.meta.get("abstract")
+        {
+            let text = match a {
+                MetaValue::MetaBlocks(b) => b.iter().map(panir::stringify).collect::<Vec<_>>().join(" "),
+                a => panir::stringify(a),
+            };
+            let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            // raw: a text's `"` would end the attribute
+            let text = Inline::RawInline(Box::new(panir::RawInline {
+                format: "html".into(),
+                text: callout::escape(&text).into(),
+            }));
+            doc.meta
+                .insert("og-description".into(), MetaValue::MetaInlines(vec![text]));
+        }
+        let mut images = Images(Vec::new());
         if self.config.site.open_graph && !base.is_empty() {
             match record.image.is_empty() {
-                true => panir::Visit::visit_pandoc(&mut first, &doc),
-                false => first.0 = Some((record.image.clone(), record.title.clone())),
+                true => panir::Visit::visit_pandoc(&mut images, &doc),
+                false => images.0.push((record.image.clone(), record.title.clone())),
             }
         }
-        if let Some((url, alt)) = first.0 {
+        // the first that is a file of the site's or a URL (not a figure
+        // a filter fills, an image from an embedded page)
+        let image = images.0.into_iter().find_map(|(url, alt)| {
             let image = match record.files.get(&url) {
-                Some((out, _)) => Some(format!("{base}/{out}")),
-                None if url.contains("://") => Some(url),
-                None if record.own.contains(&url) => Some(format!("{base}/{}{url}", page_dir(&record.url))),
-                None => None,
+                Some((out, _)) => format!("{base}/{out}"),
+                None if url.contains("://") => url,
+                None if record.own.contains(&url) => format!("{base}/{}{url}", page_dir(&record.url)),
+                None => return None,
             };
-            if let Some(image) = image {
-                doc.meta.insert("og-image".into(), meta(&image));
-                // raw: a text's `"` would end the attribute
-                let alt = Inline::RawInline(Box::new(panir::RawInline {
-                    format: "html".into(),
-                    text: callout::escape(&alt).into(),
-                }));
-                doc.meta
-                    .insert("og-image-alt".into(), MetaValue::MetaInlines(vec![alt]));
-            }
+            Some((image, alt))
+        });
+        if let Some((image, alt)) = image {
+            doc.meta.insert("og-image".into(), meta(&image));
+            // raw: a text's `"` would end the attribute
+            let alt = Inline::RawInline(Box::new(panir::RawInline {
+                format: "html".into(),
+                text: callout::escape(&alt).into(),
+            }));
+            doc.meta
+                .insert("og-image-alt".into(), MetaValue::MetaInlines(vec![alt]));
         }
         // a PDF's pictures: named by their place in the output, and copied
         // there in the engine's scratch directory (`pictures`)
@@ -2267,7 +2334,7 @@ impl Site {
         if !self.config.mathjax.is_empty() {
             variables.insert("mathjax-config".into(), MATHJAX.into());
         }
-        if site.feed {
+        if self.fed {
             variables.insert("feed".into(), site.feed_file.clone());
         }
         if site.open_graph {

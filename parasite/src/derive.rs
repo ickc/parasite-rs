@@ -89,7 +89,7 @@ pub(crate) fn derive<'a>(
         ));
     }
     if site.sitemap {
-        out.extend(sitemap(&records, &base));
+        out.extend(sitemap(&records, &base, !posts.is_empty()));
     }
     out.extend(aliases(&records, &site.lang));
     out
@@ -254,6 +254,7 @@ fn head(
         for (key, v) in [
             ("url", relative(url, &r.url)),
             ("title", r.title.clone()),
+            ("subtitle", r.subtitle.clone()),
             ("date", r.date.clone()),
             ("author", r.author.clone()),
             ("description", r.description.clone()),
@@ -455,10 +456,16 @@ pub(crate) fn redirect(url: &str, lang: &str) -> Vec<u8> {
 /// The sitemap: a piece a year (by the pages' own dates; `undated` for
 /// the rest) behind an index, `sitemap.xml`, so that one more page changes
 /// one piece; and `robots.txt`, naming the index. Every version of a page
-/// is in it.
-fn sitemap(records: &[&Record], base: &str) -> Vec<(String, Derived)> {
+/// is in it, and the listings' front page when `front` (the site has
+/// posts), not `404.html`.
+fn sitemap(records: &[&Record], base: &str, front: bool) -> Vec<(String, Derived)> {
     let mut pieces: BTreeMap<&str, Vec<String>> = BTreeMap::new();
-    for r in records.iter().filter(|r| !r.unlisted) {
+    // the front page the listings make, where no source is
+    if front && !records.iter().any(|r| r.url.is_empty()) {
+        pieces.entry("undated").or_default().push(String::new());
+    }
+    // not the page a server shows for a missing URL
+    for r in records.iter().filter(|r| !r.unlisted && r.url != "404.html") {
         let file = crate::record::out_file(&r.url, "index.html");
         let converted = r.converted.iter().map(|l| crate::lang::versioned(&file, l));
         pieces

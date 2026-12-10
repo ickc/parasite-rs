@@ -167,7 +167,8 @@ Nodes, each a pure function with a key (a hash of its inputs) and a value:
   one page: a post added to a term, or retitled, renders it again, one
   render whatever the site's size (its bytes are an exception below). Feeds
   carry the newest K. The sitemap's pieces are years too
-  (`sitemap-YYYY.xml`, `sitemap-undated.xml`) behind `sitemap.xml`, which
+  (`sitemap-YYYY.xml`, `sitemap-undated.xml`, which holds the front page
+  the listings make; `404.html` is in none) behind `sitemap.xml`, which
   `robots.txt` names (`Sitemap:`) unless the site has its own among its
   static files.
 - **Nothing stamped on a page comes from the clock.** One value comes from
@@ -371,6 +372,9 @@ for the trait; nothing is built for them yet.
   above the bar on every page of the `para` theme, a site input), `newest`,
   `grid`, `feed` (and `feed-file`, `rss.xml` unless named: where a moved
   site's readers subscribe, as a feed reader follows no page's redirect;
+  every page of both themes links it, none while no post makes one:
+  whether it is written is a derived value in each render's key, as the
+  years are;
   `feed_file`), `sitemap`, `copyright` (`{years}`), `logo`, `nojekyll`,
   `open-graph`, `toc`, `date-format`, `repo` (links to view, edit and
   report an issue on each page's source), `page-navigation`.
@@ -408,8 +412,9 @@ built-in themes turn pandoc's own document style off (`document-css`).
   bootblog4 (Bootstrap 4), as the Python generator carried it, for blogs.
   Its style sheets are bundled into `assets/css/all-nocdn.css`. `[site]
   grid = n` shows the first `n` of a listing's newest posts as cards (title,
-  description, the front matter's `image` as preview) before the rest as a
-  list; a profile's `show-image` shows the image at the top of the post.
+  subtitle, description, the front matter's `image` as preview) before the
+  rest as a list (each a title, its subtitle under it); the `para` theme's
+  front page is a list of title, date, subtitle and description; a profile's `show-image` shows the image at the top of the post.
   `slidy.html` is pandoc's slidy template with a bar; slidy's output is
   XHTML 1.0 and passes the check. A block that scrolls sideways is made
   focusable by a few lines of script.
@@ -434,9 +439,14 @@ built-in themes turn pandoc's own document style off (`document-css`).
   `appearance="minimal"` or `"simple"` without one), and `collapse` makes
   them a `<details>`. A code block of class `mermaid` is a `<pre
   class="mermaid">` for mermaid's script, which the site loads. A block that
-  scrolls sideways (code, a table) is focusable. With `[site] open-graph`,
-  Open Graph's `og:title`, `og:description`, `og:site_name` and `og:image`
-  (the page's `image`, else its first; `open_graph_image`).
+  scrolls sideways (code, a table) is focusable.
+
+**Open Graph.** With `[site] open-graph`, every page and deck of both
+themes (a partial, `og.html`) has Open Graph's `og:title`,
+`og:description` (the page's `description`, else its `abstract`'s text,
+else the site's), `og:site_name` and `og:image` (the page's `image`,
+else its first image that is a file of the site or a URL: not a figure
+a filter fills; `open_graph_image`).
 
 ### The navigation
 
@@ -658,12 +668,19 @@ page: its bytes in the page's read key, its size and time in the cache
 entry, so a change to it reads that page again and nothing else
 (`an_included_file_is_a_dependency`). That holds in every form, raw ones
 too (a code block with `raw`, an include inside a raw block, a page's
-`include-after-body`): the step leaves a raw include a raw block with no
+`include-after-body` and the like): the step leaves a raw include a raw block with no
 attribute, so the paths are recorded in the document's metadata before
-the step runs (`a_file_included_raw_is_a_dependency`). A file included by an included file
-is not tracked, nor the image form. Every path the step made absolute is
-made relative to the page again, so no path of the builder's disk is
-written.
+the step runs (`a_file_included_raw_is_a_dependency`). The step's image
+form, an image alone in its paragraph carrying `include` (a figure from a
+notebook, `![caption](#label){include="nb.ipynb"}`), is read as a div's;
+the images of an included notebook's outputs (pandoc's media, which a
+read to JSON does not keep) are put beside the including page as beside
+a notebook's own (`a_figure_from_an_included_notebook`). Choosing the
+cell and the output the label names is a filter's, after the step
+(pannb's `pannb-figure.lua`, a Lua filter: a trusted site's); without
+one the whole notebook follows the image. A file included by an included
+file is not tracked. Every path the step made absolute is made relative
+to the page again, so no path of the builder's disk is written.
 
 ## Collections, media, notebooks
 
@@ -702,7 +719,14 @@ Read by pandoc's ipynb reader as stored: nothing in them runs.
 `ipynb+smart+footnotes`, as pandoc's `ipynb` reader has off the two
 extensions its Markdown has on: curly quotes, and footnotes, defined in
 the cell that cites them, as the reader reads each cell alone), `output`
-(`--ipynb-output`), `keep-inputs` and `display`. Built in, after the read's
+(`--ipynb-output`), `keep-inputs` and `display`. pandoc's `best` chooses
+an output's form by the output format, and the read, one for every
+profile, is to JSON, for which an output's plain text
+(`<IPython.core.display.HTML object>`) beats its HTML: so `best` is read
+as `all` and chosen as pandoc chooses for HTML (its HTML, an image, the
+plain text; escapes left out). A LaTeX or Typst profile shows nothing of
+an output kept as HTML, as a raw block for another format; a result's
+HTML read as below is shown everywhere. Built in, after the read's
 filters: jupytext's front matter (a first raw cell) is the metadata, over
 the reader's (`metadata-file`'s keys reach a notebook); a
 code cell's result without an image is read from its Markdown, HTML or
@@ -712,7 +736,10 @@ outputs' images are decoded and put beside the page under the names
 pandoc's reader gives them. With `output = "all"`, an output's ANSI SGR
 colours (the eight and their bright forms) and bold become spans (`<pre
 class="ansi">`, classes `ansi-red`…, tested for contrast in both modes);
-every other escape is left out.
+every other escape is left out. A notebook's title is its front matter's
+`title`: pandoc makes no title of a first heading, so a notebook wanting
+it says `shift-heading-level-by: -1` (pandoc's option, "Folder
+metadata"), in its front matter or its folder's `_metadata.yml`.
 
 ### Galleries
 
@@ -793,7 +820,8 @@ default the date, newest first, then the title; `false`: in the order of
 `contents`), case-sensitive, a missing value last when ascending, first
 when descending. `type: table` is a table of `fields` (`title`, linked,
 `subtitle`, `date`, `author`, `description`, `categories`); any other type
-a list. A page without a `description` is described by the beginning of
+a list (the title, linked, and its date; under it the subtitle and the
+description). A page without a `description` is described by the beginning of
 its first paragraph, cut at a space before 175 characters with "…". It is a
 block made at the render (a `div.listing` holding a list or pandoc's
 table, so every theme and writer shows it), in the div whose id is its
@@ -808,7 +836,8 @@ A listing naming a `template` is shown by the pandoc template the config
 maps that name to, `[listing-templates] "name" = "path"` (from the site's
 root; outside it, a trusted site only): pandoc's HTML writer renders an
 empty document with the metadata `items`, each listed page's front matter
-(its text values and lists of them, kept in its record as `meta`) with its
+(its text values and lists of them, kept in its record as `meta`: `title`,
+`subtitle`, `date`, `description` and the rest as written) with its
 `path`, then the YAML file's items, sorted, and the result is the
 listing's `div`. The template is a site input; a listed page's front
 matter is in the listing page's render key
@@ -955,10 +984,18 @@ filters need belongs in pandoc or libpandoc, not here. It lives mostly in
   >}}` is an include of the step ("Filters"); a paragraph's is unwrapped
   after the step, so filters see the file's blocks among the page's as a
   textual include leaves them, their paths as the file wrote them. A page's
-  `include-after-body` (a file or a list: its text, raw HTML, at the end
-  of the content) and `include-in-header` given as text (pandoc's
-  `header-includes`; in a PDF's writer raw LaTeX or Typst, written back from
-  what pandoc read as Markdown).
+  `include-in-header`, `include-before-body` and `include-after-body`
+  (pandoc's options as front matter, in a page's or a profile's
+  `format:` metadata, a profile's after the page's; `[read] metadata-file`
+  gives them to every page), alike: each a file, a text (`text:`), or a
+  list of them; in the head (after pandoc's `header-includes`), at the
+  start and at the end of the content. A file is the include step's
+  (raw, in the format its extension names: `.tex` LaTeX, `.typ` Typst,
+  else HTML), so a dependency of the page, and needs `[read]
+  include-roots`; a text is read by pandoc as Markdown, and in a PDF's
+  writer is raw LaTeX or Typst, written back from what pandoc read. A file
+  where the step cannot read it (a profile's metadata file, a site without
+  the step), or an entry neither form, is the page's error.
 - **Cross-references to equations.** `$$…$$ {#eq-x}` numbered (`\tag{n}`
   in a span with the id) and `@eq-x` a link, "Equation n" (`[-@eq-x]`:
   "n"). Other kinds are not built; pandoc-crossref is the program for them.
@@ -999,7 +1036,7 @@ What is not built yet, one line each, with why it waits.
 - Category pages for parent categories, a tag cloud's sizes: no decision yet.
 - Folder metadata merges top-level keys only (a page's `format` replaces the folder's whole).
 - ANSI background colours, 256 and RGB colours, italics and underline: left out until an output uses them.
-- An include inside an included file, and the include step's image form: not dependencies of the page.
+- An include inside an included file: not a dependency of the page.
 - `content-visible`/`content-hidden` spans, and matching writer names: divs and profile names suffice so far.
 - The cache's index written whole each build: split it if profiling says.
 - Directories emptied when their pages go stay in the output; so do search's and the graph's files when they are turned off.
@@ -1011,7 +1048,6 @@ What is not built yet, one line each, with why it waits.
 - OpenCC's dictionaries are `ferrous-opencc`'s, a little older than the C library's (3 characters in 141,000 differ on one site's text).
 - The `para` theme: a listing's grid and its images, its sort and filter controls, `max-items`, a category box; `auto` by glob; collapse levels; breadcrumbs; a margin column (shown inline); callouts' `icon`; the bar's right side; a page's own date format.
 - reveal.js beyond pandoc's writer: Quarto's menu, chalkboard, footer and logo; a deck's own theme (a profile's `css` instead).
-- `include-in-header` as a file: the text form suffices so far.
 - A page's bibliography heading: pandoc's list has none (a pandoc default kept).
 - paragraphic's local graph card fails axe (`nested-interactive`, `target-size`, contrast in the dark): paragraphic's markup, to be fixed there.
 - Windows: untried (paths are `/`-separated in the site; the link tests are Unix only).

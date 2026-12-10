@@ -97,6 +97,43 @@ pub(crate) fn pannb(
     Ok(())
 }
 
+/// pandoc's `--ipynb-output=best` as pandoc chooses for HTML, on a
+/// notebook read with `all`: each output keeps its first form of the best
+/// rank (its HTML, then an image, then any other but raw: the plain text;
+/// LaTeX and Markdown last), its escapes left out. pandoc chooses by the
+/// output format, and a read to JSON would be told `json`, for which the
+/// plain text wins over the HTML; the read is one for every profile, and
+/// the HTML ones are the site's.
+pub(crate) fn best(doc: &mut Document) {
+    struct B;
+    impl panir::VisitMut for B {
+        fn visit_block(&mut self, x: &mut Block) {
+            let Block::Div(d) = x else {
+                return panir::walk_block(self, x);
+            };
+            if d.attr.classes.first().is_none_or(|c| c != "output") {
+                return panir::walk_block(self, x);
+            }
+            let rank = |b: &Block| match b {
+                Block::RawBlock(r) if r.format == "html" => 1,
+                Block::Para(i) if matches!(i.as_slice(), [panir::Inline::Image(_)]) => 2,
+                Block::RawBlock(_) => 4,
+                _ => 3,
+            };
+            let best = (0..d.content.len()).min_by_key(|&i| (rank(&d.content[i]), i));
+            if let Some(i) = best {
+                let mut kept = d.content.swap_remove(i);
+                if let Block::CodeBlock(c) = &mut kept {
+                    let text = crate::quarto::controls(c.text.as_bytes().into());
+                    c.text = String::from_utf8_lossy(&text).into_owned().into();
+                }
+                d.content = vec![kept];
+            }
+        }
+    }
+    panir::VisitMut::visit_pandoc(&mut B, doc);
+}
+
 /// An output's text holding ANSI escapes (a program's colours, as a
 /// terminal shows them; pandoc's reader keeps them with `output = "all"`,
 /// else drops them): its colours and bold as spans of classes `ansi-red`…

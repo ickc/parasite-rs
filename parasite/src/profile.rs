@@ -14,6 +14,7 @@ use crate::Document;
 /// (Quarto's: `pdf-engine`, `documentclass`, `toc`). `format` itself is
 /// then gone: the other profiles' metadata is not this output's (a PDF's
 /// raw header, read as Markdown, would be a citation to citeproc here).
+/// What it includes ([`INCLUDES`]) comes after the page's own.
 pub(crate) fn for_profile(doc: &mut Document, name: &str) {
     struct Keep<'a>(&'a str);
     impl VisitMut for Keep<'_> {
@@ -43,55 +44,120 @@ pub(crate) fn for_profile(doc: &mut Document, name: &str) {
         if let Some(MetaValue::MetaMap(f)) = fields.remove("metadata") {
             fields.extend(f);
         }
+        // what it includes after the page's, as pandoc's options add up
+        for key in INCLUDES {
+            let list = |v: MetaValue| match v {
+                MetaValue::MetaList(l) => l,
+                v => vec![v],
+            };
+            if let Some(own) = fields.remove(key) {
+                let mut all = doc.meta.remove(key).map(list).unwrap_or_default();
+                all.extend(list(own));
+                doc.meta.insert(key.into(), MetaValue::MetaList(all));
+            }
+        }
         doc.meta.extend(fields);
     }
 }
 
-/// Quarto's `include-in-header` given as text (`- text: |`), the page's
-/// or its profile's: pandoc's `header-includes`, after its own. For a
-/// writer of `raw` (`typst`, `latex`: a PDF's), the text is raw in it, as
-/// Quarto gave it: the text pandoc read as Markdown, written back
-/// ([`plain`]).
-pub(crate) fn header_includes(meta: &mut panir::Meta, raw: Option<&str>) {
-    let texts: Vec<MetaValue> = match meta.remove("include-in-header") {
-        Some(MetaValue::MetaList(l)) => l,
-        Some(v) => vec![v],
-        None => return,
+/// pandoc's options naming what a page includes, given in its front
+/// matter as Quarto does: each a file, a text (`text:`), or a list of them.
+pub(crate) const INCLUDES: [&str; 3] = ["include-in-header", "include-before-body", "include-after-body"];
+
+/// What the page's or its profile's [`INCLUDES`] give, put in place: in
+/// pandoc's `header-includes` after its own, or at the start or the end of
+/// the content. The files the read's include step made raw (a div of the
+/// key's class, see `quarto::includes`), then the texts. A text is read by
+/// pandoc as Markdown (raw HTML a raw block, not in a `<p>`); for a writer
+/// of `raw` (`typst`, `latex`: a PDF's), it is raw in it, as Quarto gives
+/// it: the text pandoc read as Markdown, written back ([`plain`]). A file
+/// left here (not read by the include step: no `[read] include-roots`, or
+/// a profile's metadata file) or an entry that is neither is an error.
+pub(crate) fn includes(doc: &mut Document, raw: Option<&str>) -> Result<(), String> {
+    let class = |d: &panir::Div| {
+        INCLUDES
+            .into_iter()
+            .find(|k| d.attr.classes.iter().any(|c| c.strip_prefix("para-") == Some(*k)))
     };
-    // (raw HTML pandoc read as a paragraph is put in the head as it is,
-    // not in a `<p>`, which would end the head)
-    let texts = texts.into_iter().filter_map(|t| match (t, raw) {
-        (MetaValue::MetaMap(mut m), Some(format)) => m.remove("text").map(|t| {
-            let text = match t {
-                MetaValue::MetaBlocks(b) => b.iter().map(plain).collect::<Vec<_>>().join("\n\n"),
-                MetaValue::MetaInlines(i) => plain_inlines(&i),
-                t => panir::stringify(&t),
+    let mut header = Vec::new();
+    for b in std::mem::take(&mut doc.blocks) {
+        match b {
+            Block::Div(d) if class(&d) == Some("include-in-header") => {
+                header.extend(d.content.into_iter().map(|b| MetaValue::MetaBlocks(vec![b])));
+            }
+            Block::Div(d) if class(&d).is_some() => doc.blocks.extend(d.content),
+            b => doc.blocks.push(b),
+        }
+    }
+    for key in INCLUDES {
+        let entries = match doc.meta.remove(key) {
+            Some(MetaValue::MetaList(l)) => l,
+            Some(v) => vec![v],
+            None => continue,
+        };
+        let mut blocks = Vec::new();
+        for e in entries {
+            let text = match e {
+                MetaValue::MetaMap(mut m) => m.remove("text"),
+                MetaValue::MetaInlines(_) | MetaValue::MetaString(_) => {
+                    return Err(format!(
+                        "`{key}` names a file, `{}`: files are read by the include step \
+                         (`[read] include-roots`), from a page's front matter or `[read] metadata-file`",
+                        panir::stringify(&e)
+                    ));
+                }
+                _ => None,
             };
-            let raw = panir::RawBlock {
-                format: format.into(),
-                text: text.into(),
+            let Some(text) = text else {
+                return Err(format!("`{key}`: an entry neither a file nor `text:`"));
             };
-            MetaValue::MetaBlocks(vec![Block::RawBlock(Box::new(raw))])
-        }),
-        (MetaValue::MetaMap(mut m), None) => match m.remove("text") {
-            Some(MetaValue::MetaBlocks(b)) => match <[Block; 1]>::try_from(b) {
-                Ok([Block::Para(i) | Block::Plain(i)]) => Some(MetaValue::MetaInlines(i)),
-                Ok([b]) => Some(MetaValue::MetaBlocks(vec![b])),
-                Err(b) => Some(MetaValue::MetaBlocks(b)),
-            },
-            t => t,
-        },
-        _ => None,
-    });
-    let mut all = match meta.remove("header-includes") {
+            blocks.push(match (text, raw) {
+                (t, Some(format)) => {
+                    let text = match t {
+                        MetaValue::MetaBlocks(b) => b.iter().map(plain).collect::<Vec<_>>().join("\n\n"),
+                        MetaValue::MetaInlines(i) => plain_inlines(&i),
+                        t => panir::stringify(&t),
+                    };
+                    let raw = panir::RawBlock {
+                        format: format.into(),
+                        text: text.into(),
+                    };
+                    vec![Block::RawBlock(Box::new(raw))]
+                }
+                (MetaValue::MetaBlocks(b), None) => match <[Block; 1]>::try_from(b) {
+                    Ok([Block::Para(i) | Block::Plain(i)]) => vec![Block::Plain(i)],
+                    Ok([b]) => vec![b],
+                    Err(b) => b,
+                },
+                (MetaValue::MetaInlines(i), None) => vec![Block::Plain(i)],
+                (t, None) => vec![Block::Plain(vec![panir::Inline::Str(
+                    panir::stringify(&t).into(),
+                )])],
+            });
+        }
+        match key {
+            "include-in-header" => {
+                header.extend(blocks.into_iter().map(|b| match <[Block; 1]>::try_from(b) {
+                    Ok([Block::Plain(i)]) => MetaValue::MetaInlines(i),
+                    Ok(b) => MetaValue::MetaBlocks(b.into()),
+                    Err(b) => MetaValue::MetaBlocks(b),
+                }))
+            }
+            "include-before-body" => drop(doc.blocks.splice(0..0, blocks.into_iter().flatten())),
+            _ => doc.blocks.extend(blocks.into_iter().flatten()),
+        }
+    }
+    let mut all = match doc.meta.remove("header-includes") {
         Some(MetaValue::MetaList(l)) => l,
         Some(v) => vec![v],
         None => vec![],
     };
-    all.extend(texts);
+    all.extend(header);
     if !all.is_empty() {
-        meta.insert("header-includes".into(), MetaValue::MetaList(all));
+        doc.meta
+            .insert("header-includes".into(), MetaValue::MetaList(all));
     }
+    Ok(())
 }
 
 /// A block's text as written, near enough, from what pandoc read: a
@@ -180,7 +246,7 @@ mod tests {
         .unwrap();
         for_profile(&mut doc, "html");
         let mut typst = doc.clone();
-        header_includes(&mut doc.meta, None);
+        includes(&mut doc, None).unwrap();
         let Some(MetaValue::MetaList(l)) = doc.meta.get("header-includes") else {
             panic!()
         };
@@ -196,7 +262,7 @@ mod tests {
         typst
             .meta
             .insert("include-in-header".into(), MetaValue::MetaMap(m));
-        header_includes(&mut typst.meta, Some("typst"));
+        includes(&mut typst, Some("typst")).unwrap();
         let Some(MetaValue::MetaList(l)) = typst.meta.get("header-includes") else {
             panic!()
         };
