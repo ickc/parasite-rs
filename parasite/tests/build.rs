@@ -252,6 +252,61 @@ fn another_output_is_written_whole() {
     assert!(a.join("about/index.html").exists());
 }
 
+/// The post graph's page as a page of the site (`[graph] page = "x.md"`):
+/// rendered as any page, the viewer after its content, the page every
+/// local graph links to, and not itself a node. Named but missing: a
+/// warning, and no page.
+#[test]
+fn the_graph_page_is_a_page_of_the_site() {
+    let f = Fixture::blog(3);
+    let config = fs::read_to_string(f.site().join("parasite.toml")).unwrap();
+    let config = config.replace(
+        "[graph]\n",
+        "[graph]\npage = \"pages/graph.md\"\ndirectories = 1\n",
+    );
+    fs::write(f.site().join("parasite.toml"), &config).unwrap();
+    fs::write(
+        f.site().join("pages/graph.md"),
+        "# The graph\n\nHow the posts link.\n",
+    )
+    .unwrap();
+    let mut site = f.open(Trust::Untrusted).unwrap();
+    site.build().unwrap();
+    assert!(warned(&site).is_empty(), "{:?}", warned(&site));
+    assert_eq!(site.check().unwrap(), vec![]);
+    let page = f.out("graph/index.html");
+    let words = page.find("How the posts link.").unwrap();
+    let viewer = page
+        .find(r#"<div class="paragraphic" data-src="../graph.json"></div>"#)
+        .unwrap();
+    assert!(words < viewer, "{page}");
+    assert!(
+        page.contains(r#"<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js"></script>"#)
+    );
+    assert!(
+        page.contains(r#"<script src="../paragraphic.js"></script>"#),
+        "{page}"
+    );
+    let post = f.out("c/p1/index.html");
+    assert!(post.contains(r#"data-page="../../graph/""#), "{post}");
+    let graph = f.out("graph.json");
+    assert!(graph.contains(r#""about/index.html""#), "{graph}");
+    assert!(!graph.contains(r#""graph/index.html""#), "{graph}");
+    assert_eq!(
+        f.open(Trust::Untrusted).unwrap().build().unwrap(),
+        Stats::default()
+    );
+
+    // a page named that the site has not: no graph page, and why
+    fs::remove_file(f.site().join("pages/graph.md")).unwrap();
+    let mut site = f.open(Trust::Untrusted).unwrap();
+    site.build().unwrap();
+    let want = "[graph] page `pages/graph.md`: no such page: the graph has none";
+    assert_eq!(warned(&site), vec![want.to_string()]);
+    assert!(!f.site().join("output/graph/index.html").exists());
+    assert!(!f.out("c/p1/index.html").contains("data-page="));
+}
+
 /// DESIGN's test: one more post in a blog of 10 and of 1,000 runs the
 /// same nodes: it is read, rendered and written, and so are the front
 /// page, the archive's year, its tag's page and year, its category's page

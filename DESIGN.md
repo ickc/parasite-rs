@@ -187,10 +187,10 @@ Nodes, each a pure function with a key (a hash of its inputs) and a value:
   their size and time in its cache entry).
 - **The site inputs:** those versions and mode, the config's bytes, and
   every file of the theme (its partials among them).
-- **A render:** the site inputs, the read key, the profile, the page's URL
-  and its other profiles' URLs, and for each source it links to, that
-  source's URL; what its listings show of each page they list; which
-  sidebar it shows and its previous and next.
+- **A render:** the site inputs, the graph page's URL, the read key, the
+  profile, the page's URL and its other profiles' URLs, and for each source
+  it links to, that source's URL; what its listings show of each page they
+  list; which sidebar it shows and its previous and next.
 - A page's URL, category and whether it is a post come from its path and
   its collection, set again each build from the records (no read). A
   derived page is built from the records each build (O(N) in memory, no
@@ -754,11 +754,16 @@ matter is in the listing page's render key
   names pages never nodes.
 - **Its page.** paragraphic's viewer (`paragraphic.js`,
   `paragraphic-local.js`, `paragraphic.css`) is copied unchanged as data
-  (`theme/paragraphic/`). `[graph] page` (default `graph/`; `""`: none) is
-  the built-in graph page, drawing the whole graph (d3 from cdnjs). A site
-  with its own `graph.md` uses it as the graph's page (`page = ""`): words,
-  then a raw HTML block loading the viewer. Every page of the built-in
-  themes loads its local graph.
+  (`theme/paragraphic/`). `[graph] page` is where the whole graph is drawn
+  (d3 from cdnjs): a URL (default `graph/`; `graph.html`) is para.site's
+  own page there, holding the viewer alone; a source of the site's (a path
+  with a collection's extension, `graph.md`) is rendered as any page, with
+  the viewer after its content (after, not in a div the page marks: one
+  place, nothing to learn), and is not itself a node; `""` is none. Every
+  page of the built-in themes loads its local graph, whose "whole graph"
+  links to that page (its URL is in every render's key). A source named
+  that the site lacks (or a draft) is one warning, and no page
+  (`the_graph_page_is_a_page_of_the_site`).
 - **Search.** `[search]` (`page`, default `search/`) indexes every page
   that is built, at its first output's URL, with Pagefind linked in (its
   indexing API returns the files in memory, which go through the write
@@ -936,8 +941,9 @@ Not built, or built one way, by decision; each a rule with its reason.
 - **A site's hooks are the site's own step, run before `para`** (for
   instance a pixi task of the site), never by `para`: they start programs
   para.site did not choose, and what is on disk is what is built.
-- **A site with its own `graph.md` uses it as the graph's page**: one
-  convention, the page a page like any other.
+- **The graph's page may be a page of the site** (`[graph] page =
+  "graph.md"`), para.site placing the viewer after its words: a site writes
+  only its words, and how the viewer is loaded stays para.site's.
 - **What `auto` fills in the navigation is a fetched file; what the config
   writes out stays in the page.** A sidebar is one file, not in every page:
   a page carries a fold, closed by default to hide the latency, with a

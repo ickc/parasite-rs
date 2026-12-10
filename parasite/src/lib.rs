@@ -901,6 +901,28 @@ impl Site {
     }
 
     /// The collection of a source (there is one: sources are found in one).
+    /// The post graph's page if it is a source of the site's (`graph.md`:
+    /// its extension one a collection reads), rather than para.site's own.
+    fn graph_source(&self) -> Option<&str> {
+        let page = &self.config.graph.as_ref()?.page;
+        let ext = self.config.collections.iter().flat_map(|c| &c.ext);
+        ext.clone().any(|e| page.ends_with(e.as_str())).then_some(page)
+    }
+
+    /// The post graph's page's URL (none: empty): its source's page, or
+    /// para.site's own.
+    fn graph_url(&self) -> String {
+        let Some(g) = &self.config.graph else {
+            return String::new();
+        };
+        match self.graph_source() {
+            Some(p) => (self.index.sources.get(p))
+                .filter(|s| !s.record.draft)
+                .map_or(String::new(), |s| s.record.url.clone()),
+            None => g.page.clone(),
+        }
+    }
+
     fn collection(&self, path: &str) -> &Collection {
         collection(&self.config.collections, path).expect("a source is in a collection")
     }
@@ -1051,7 +1073,9 @@ impl Site {
                 false => &self.references,
             };
             let mut pages = Vec::new();
-            for (path, s) in sources.iter().filter(primary) {
+            // (its own page, a source of the site's, is not a node)
+            let node = |s: &(&String, &Source)| Some(s.0.as_str()) != self.graph_source();
+            for (path, s) in sources.iter().filter(primary).filter(node) {
                 let outputs = self.outputs(&s.record);
                 let outs: Vec<_> = outputs.iter().map(|o| s.record.output(o.0, &o.1.file)).collect();
                 let field = s.record.meta.get("bibliography");
@@ -1082,13 +1106,14 @@ impl Site {
             for (name, text) in VIEWER {
                 derived.push((name.into(), Derived::Bytes(text.into())));
             }
-            let d3 = "https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js";
-            let root = relative(&g.page, "");
-            let html = format!(
-                "<div class=\"paragraphic\" data-src=\"{root}graph.json\"></div>\n<script src=\"{d3}\"></script>\n<script src=\"{root}paragraphic.js\"></script>"
-            );
-            if !g.page.is_empty() {
-                derived.push(raw_page(&g.page, "Graph", html, None));
+            match self.graph_source() {
+                Some(p) if !sources.get(p).is_some_and(|s| !s.record.draft) => {
+                    let why = "no such page: the graph has none";
+                    self.warnings.push(format!("[graph] page `{p}`: {why}"));
+                }
+                Some(_) => {}
+                None if g.page.is_empty() => {}
+                None => derived.push(raw_page(&g.page, "Graph", viewer(&relative(&g.page, "")), None)),
             }
         }
         // no front page: the root sends the reader to the sidebar's first
@@ -1108,6 +1133,8 @@ impl Site {
             let css = format!("{root}pagefind/pagefind-ui.css");
             derived.push(raw_page(&s.page, "Search", search::page(&root), Some(css)));
         }
+        // where every page's local graph links to the whole graph
+        let graph_url = self.graph_url();
         let mut jobs: Vec<(String, String, Job)> = Vec::new();
         for (p, s) in sources.iter().filter(|s| !s.1.record.draft) {
             for (out, src) in s.record.files.values().filter(|f| !f.1.is_empty()) {
@@ -1125,6 +1152,7 @@ impl Site {
             let near = self.nav.key_of(&self.links_from(&s.record.url));
             let mut k = vec![
                 self.inputs.as_bytes(),
+                graph_url.as_bytes(),
                 self.nav.key.as_bytes(),
                 near.as_bytes(),
                 s.read.as_bytes(),
@@ -1160,6 +1188,7 @@ impl Site {
                     let doc = panir::to_string(doc);
                     key(&[
                         self.inputs.as_bytes(),
+                        graph_url.as_bytes(),
                         self.nav.key.as_bytes(),
                         self.nav.key_of(&url).as_bytes(),
                         url.as_bytes(),
@@ -1905,6 +1934,15 @@ impl Site {
             };
             listing::place(&mut doc.blocks, &l.id, block);
         }
+        // the post graph's page: the viewer after its content
+        if self.graph_source() == Some(path) {
+            let text = viewer(&relative(&from, ""));
+            let raw = panir::RawBlock {
+                format: "html".into(),
+                text: text.into(),
+            };
+            doc.blocks.push(panir::Block::RawBlock(Box::new(raw)));
+        }
         // a post's tags, linking to their pages
         if record.listed {
             let tag = |t: &String| {
@@ -2138,9 +2176,9 @@ impl Site {
             variables.insert("open-graph".into(), "true".into());
             variables.insert("site-description".into(), site.description.clone());
         }
-        if let Some(g) = &self.config.graph {
+        if self.config.graph.is_some() {
             variables.insert("graph".into(), "true".into());
-            variables.insert("graph-page".into(), g.page.clone());
+            variables.insert("graph-page".into(), self.graph_url());
         }
         if let Some(s) = &self.config.search {
             variables.insert("search".into(), s.page.clone());
@@ -2420,6 +2458,15 @@ enum Job<'a> {
     Sidebar(&'a Path, String, MetaValue),
     /// A static file, from there.
     Copy(PathBuf),
+}
+
+/// paragraphic's viewer drawing the whole graph, on a page whose way to
+/// the site's root is `root` (d3 from cdnjs).
+fn viewer(root: &str) -> String {
+    let d3 = "https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js";
+    format!(
+        "<div class=\"paragraphic\" data-src=\"{root}graph.json\"></div>\n<script src=\"{d3}\"></script>\n<script src=\"{root}paragraphic.js\"></script>"
+    )
 }
 
 /// A derived page of raw HTML (the graph's, the search's), with a style
