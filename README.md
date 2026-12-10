@@ -29,7 +29,9 @@ site. It succeeds the Python generator
   table, or a pandoc template of the site's); a bar and sidebars, filled
   from a directory and fetched once rather than written into every page;
   previous and next links; aliases; folder metadata; translations, written
-  by hand or converted by OpenCC; notebooks, read as stored.
+  by hand or converted by OpenCC; notebooks, read as stored; galleries,
+  a folder's pictures as a grid of links, opened in a lightbox with
+  script.
 - **Search and a post graph**: Pagefind linked in as a library, and a
   graph of the posts' links and shared sources drawn by paragraphic's
   viewer.
@@ -192,7 +194,9 @@ kept as data and written into the sites that use them:
   site with the post graph) is AGPL-3.0-or-later, as each file's header
   states;
 - reveal.js 6.0.2 (`parasite/src/theme/revealjs/`, written into a site with
-  a reveal.js deck) is MIT, as its `LICENSE` and its files' headers state.
+  a reveal.js deck) is MIT, as its `LICENSE` and its files' headers state;
+- PhotoSwipe 5.4.4 (`parasite/src/theme/photoswipe/`, written into a site
+  with a gallery) is MIT, as its `LICENSE` and its files' headers state.
 
 The built-in themes' templates derive from pandoc's (BSD-3-Clause), and
 bootblog4's style sheets from Bootstrap, Nikola (MIT) and docutils

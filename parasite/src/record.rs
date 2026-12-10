@@ -105,6 +105,10 @@ pub struct Record {
     /// notebook's images, an image from outside the media directories):
     /// kept with its document in the cache.
     pub own: Vec<String>,
+    /// It shows a gallery (a folder's pictures): the lightbox's script
+    /// is written into the site and loaded on its page.
+    #[serde(default)]
+    pub gallery: bool,
 }
 
 /// What a page tells others from its document: its title, date, author,

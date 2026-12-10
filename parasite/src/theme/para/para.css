@@ -259,6 +259,13 @@ figcaption { color: var(--muted); font-size: 0.9rem; }
   --paragraphic-border: var(--line);
 }
 
+/* a gallery (src/gallery.rs): its pictures in a grid of squares, each a
+   link to the picture (PhotoSwipe's lightbox when the script runs) */
+div.gallery > ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); gap: 0.5rem; list-style: none; padding: 0; margin: 1rem 0; }
+div.gallery > ul > li { margin: 0; }
+div.gallery > ul a { display: block; }
+div.gallery > ul img { display: block; width: 100%; height: auto; aspect-ratio: 1; object-fit: cover; }
+
 @media print {
   .bar, .side, .aside, .pager, .copy { display: none; }
 }

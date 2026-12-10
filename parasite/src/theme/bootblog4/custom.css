@@ -201,3 +201,10 @@ code span.al, code span.er, code span.wa { color: #ad1f17; }
 /* a post's tags: white on a darker grey (4.5:1 at least; theme.css's #868e96 is 3.3:1) */
 .tags > li a { background-color: #5a6268; }
 .tags > li a:hover { background-color: #454d55; }
+
+/* a gallery (src/gallery.rs): its pictures in a grid of squares, each a
+   link to the picture (PhotoSwipe's lightbox when the script runs) */
+div.gallery > ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); gap: 0.5rem; list-style: none; padding: 0; margin: 1rem 0; }
+div.gallery > ul > li { margin: 0; }
+div.gallery > ul a { display: block; }
+div.gallery > ul img { display: block; width: 100%; height: auto; aspect-ratio: 1; object-fit: cover; }

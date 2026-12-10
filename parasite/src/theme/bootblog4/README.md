@@ -22,4 +22,4 @@ it. Embedded in the binary.
   - `rst_base.css`: docutils' base style sheet, by Günter Milde (BSD-2-Clause);
   - `nikola_rst.css`, `code.css`, `theme.css`, `bootblog.css`: Nikola's (MIT);
   - `custom.css`: the Python generator's additions, and para.site's for
-    contrast and focus (the accessibility test).
+    contrast and focus (the accessibility test) and a gallery's grid.

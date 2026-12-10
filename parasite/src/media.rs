@@ -92,15 +92,21 @@ pub(crate) fn named(doc: &Document) -> Vec<(String, bool)> {
     named.0
 }
 
-/// Each image of `doc` whose URL is a key of `names` given its value.
+/// Each image of `doc` whose URL is a key of `names` given its value, and
+/// each link to it (a gallery's picture linking to itself).
 pub(crate) fn rename(doc: &mut Document, names: &BTreeMap<String, String>) {
     struct Rename<'a>(&'a BTreeMap<String, String>);
     impl VisitMut for Rename<'_> {
         fn visit_inline(&mut self, x: &mut Inline) {
-            if let Inline::Image(i) = x
-                && let Some(n) = self.0.get(i.target.url.as_str())
+            let url = match x {
+                Inline::Image(i) => Some(&mut i.target.url),
+                Inline::Link(l) => Some(&mut l.target.url),
+                _ => None,
+            };
+            if let Some(url) = url
+                && let Some(n) = self.0.get(url.as_str())
             {
-                i.target.url = n.as_str().into();
+                *url = n.as_str().into();
             }
             panir::walk_inline(self, x);
         }
@@ -176,7 +182,7 @@ pub(crate) fn decode(s: &str) -> String {
 
 /// `path` from the directory `dir` (both from the site's root), `.` and
 /// `..` resolved; none if it leaves the root.
-fn normal(dir: &str, path: &str) -> Option<String> {
+pub(crate) fn normal(dir: &str, path: &str) -> Option<String> {
     let mut parts: Vec<&str> = dir.split('/').filter(|p| !p.is_empty()).collect();
     for c in path.split('/') {
         match c {

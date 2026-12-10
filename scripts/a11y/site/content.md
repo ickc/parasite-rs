@@ -134,6 +134,13 @@ flowchart LR
   a["A box with text"] --> b["Another"]
 ```
 
+## A gallery
+
+A folder's pictures, each linking to itself (a lightbox with script):
+
+::: {gallery=/img/gallery}
+:::
+
 ## Code
 
 ```python
