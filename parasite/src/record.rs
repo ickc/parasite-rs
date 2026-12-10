@@ -381,9 +381,8 @@ pub(crate) fn names_page(path: &str) -> bool {
 /// fragment (`#x` or empty): a link to a page ([`names_page`]), from the
 /// source's directory or, starting with `/`, from the site's root.
 pub(crate) fn local_page(from: &str, url: &str) -> Option<(String, String)> {
-    // a URL (a scheme before any `/`), or another host's
-    let head = url.split(['#', '?']).next().unwrap_or_default();
-    if head.find(':').is_some_and(|i| !head[..i].contains('/')) || url.starts_with("//") {
+    // a URL, or another host's
+    if scheme(url) || url.starts_with("//") {
         return None;
     }
     let (path, fragment) = match url.split_once('#') {
@@ -419,13 +418,48 @@ pub(crate) fn relative(from: &str, to: &str) -> String {
     if from.starts_with('/')
         && let Some((dir, _)) = from.rsplit_once('/')
     {
-        return format!("{dir}/{to}");
+        return format!("{dir}/{}", encode(to));
     }
-    let up = "../".repeat(from.matches('/').count());
-    match format!("{up}{to}") {
-        s if s.is_empty() => "./".into(),
-        s => s,
+    match from.matches('/').count() {
+        0 if to.is_empty() => "./".into(),
+        0 => href(to),
+        n => format!("{}{}", "../".repeat(n), encode(to)),
     }
+}
+
+/// A path as a relative URL: [`encode`]d, and `./` before it when its first
+/// segment holds a `:`, which a browser would read as a scheme (`AB:CD/`
+/// is scheme `ab`). Every relative URL para.site writes is made by this
+/// (or by [`relative`], which uses it).
+pub(crate) fn href(path: &str) -> String {
+    match scheme(path) {
+        true => format!("./{}", encode(path)),
+        false => encode(path),
+    }
+}
+
+/// Whether `url` has a scheme, as para.site reads one: a `:` in its first
+/// segment (before any `/`, `?` or `#`). Wider than a browser's rule (a
+/// letter, then letters, digits, `+-.`), and the rule [`href`] writes by.
+pub(crate) fn scheme(url: &str) -> bool {
+    let first = url.split(['/', '?', '#']).next().unwrap_or_default();
+    first.contains(':')
+}
+
+/// A path with the characters a URL cannot hold raw percent-encoded: a
+/// space, a control character, `"<>\^`{|}` (a page or a term named `a b`
+/// is at `a%20b/`). `%`, `?` and `#` are kept, so a URL already encoded, or
+/// with a query or a fragment, is written as it is.
+pub(crate) fn encode(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    for c in path.chars() {
+        match c {
+            ' ' | '"' | '<' | '>' | '\\' | '^' | '`' | '{' | '|' | '}' => out += &format!("%{:02X}", c as u8),
+            c if c.is_ascii_control() => out += &format!("%{:02X}", c as u8),
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -456,6 +490,17 @@ mod tests {
         assert_eq!(relative("404.html", ""), "./");
         assert_eq!(relative("/a/404.html", "c/"), "/a/c/");
         assert_eq!(relative("/404.html", ""), "/");
+        // a first segment holding `:` is no scheme; a space is encoded
+        assert_eq!(relative("", "AB:CD/"), "./AB:CD/");
+        assert_eq!(relative("a/", "AB:CD/"), "../AB:CD/");
+        assert_eq!(relative("", "a/b:c/"), "a/b:c/");
+        assert_eq!(relative("t/", "t/a b/"), "../t/a%20b/");
+        assert_eq!(href("x:y.html"), "./x:y.html");
+        assert_eq!(href("a/?q=b:c#d:e"), "a/?q=b:c#d:e");
+        assert_eq!(
+            encode("a b/%20/\"<>`{|}^\\\u{7f}é"),
+            "a%20b/%20/%22%3C%3E%60%7B%7C%7D%5E%5C%7Fé"
+        );
     }
 
     #[test]

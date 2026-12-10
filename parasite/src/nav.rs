@@ -200,7 +200,9 @@ fn item(i: &NavItem, pages: &Pages) -> Item {
     let mut text = i.text.clone();
     let href = match i.href.as_deref() {
         None => None,
-        Some(href) if href.contains(':') || href.starts_with(['/', '#']) => Some((href.into(), false)),
+        Some(href) if crate::record::scheme(href) || href.starts_with(['/', '#']) => {
+            Some((href.into(), false))
+        }
         Some(href) => {
             let (path, fragment) = href.split_at(href.find('#').unwrap_or(href.len()));
             let path = path.trim_start_matches("./");

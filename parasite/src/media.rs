@@ -155,7 +155,7 @@ impl Named {
 /// without its query and fragment.
 pub(crate) fn local(url: &str) -> Option<&str> {
     let path = url.split(['#', '?']).next().unwrap_or_default();
-    let scheme = path.find(':').is_some_and(|i| !path[..i].contains('/'));
+    let scheme = crate::record::scheme(path);
     (!path.is_empty() && !scheme && !path.starts_with("//")).then_some(path)
 }
 

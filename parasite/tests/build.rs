@@ -269,6 +269,56 @@ fn a_read_setting_changed_reads_every_page() {
     assert_eq!(build("[read]\nmetadata-file = \"m.yml\"").read, 3);
 }
 
+/// A relative link whose first segment holds a `:` would be read by a
+/// browser as a URL of that scheme (`AB:CD/` is scheme `ab`): every
+/// relative link para.site writes starts `./` then. A term, a category and
+/// a page named so are linked from the overviews, the front page and the
+/// archive; a name with a space is linked percent-encoded, as pandoc's
+/// reader writes a link holding one.
+#[test]
+fn a_name_holding_a_colon_is_no_scheme() {
+    let f = Fixture::blog(2);
+    let site = f.site();
+    fs::create_dir(site.join("posts/x:y")).unwrap();
+    fs::write(
+        site.join("posts/x:y/p.md"),
+        "---\ntitle: P\ndate: 2001-01-01\ntags: [\"AB:CD\", \"a b\"]\n---\n\nText.\n",
+    )
+    .unwrap();
+    fs::write(
+        site.join("parasite.toml"),
+        BLOG.replace("dir = \"pages\"", "dir = \"pages\"\nout = \"\"")
+            .replace(
+                "[files]",
+                "[[nav]]\ntext = \"N\"\nhref = \"pages/n:m.md\"\n\n[files]",
+            ),
+    )
+    .unwrap();
+    fs::write(site.join("pages/n:m.md"), "# N\n").unwrap();
+    let mut s = f.open(Trust::Untrusted).unwrap();
+    s.build().unwrap();
+    let has = |page: &str, all: &[&str]| {
+        let text = f.out(page);
+        for a in all {
+            assert!(text.contains(a), "{page}: {a}\n{text}");
+        }
+        assert!(!text.contains("a b/"), "{page}\n{text}");
+    };
+    has(
+        "tags/index.html",
+        &[r#"href="./AB:CD/""#, r#"href="a%20b/""#, r#"href="../x:y/p/""#],
+    );
+    has("categories/index.html", &[r#"href="./x:y/""#]);
+    has("index.html", &[r#"href="./x:y/p/""#, r#"href="./n:m/""#]);
+    has(
+        "x:y/p/index.html",
+        &[r#"href="../../tags/AB:CD/""#, r#"href="../../tags/a%20b/""#],
+    );
+    assert!(f.site().join("output/tags/a b/index.html").is_file());
+    assert!(f.out("sitemap-2001.xml").contains("/blog/x:y/p/"));
+    assert_eq!(s.check().unwrap(), vec![]);
+}
+
 /// Every file under `dir`, from it, sorted.
 fn files_under(dir: &Path) -> Vec<String> {
     let mut found = Vec::new();

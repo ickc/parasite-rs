@@ -9,7 +9,7 @@ use panir::{Attr, Block, Header, Inline, Link, MetaValue, Target};
 use quick_xml::escape::escape;
 
 use crate::config::SiteConfig;
-use crate::record::{out_file, page_dir, relative};
+use crate::record::{encode, href, out_file, page_dir, relative};
 use crate::{Document, Record};
 
 /// A derived output: a page rendered with the site's template, or bytes.
@@ -327,7 +327,7 @@ fn overview(url: &str, title: &str, groups: &BTreeMap<&str, Vec<&Record>>) -> (S
             attr: Attr::default(),
             content: vec![Inline::Str((*g).into())],
             target: Target {
-                url: format!("{g}/").into(),
+                url: href(&format!("{g}/")).into(),
                 title: "".into(),
             },
         };
@@ -414,7 +414,7 @@ fn feed(posts: &[&Record], site: &SiteConfig, years: &str, base: &str) -> Vec<u8
         x += &format!("<copyright>{}</copyright>\n", escape(&c));
     }
     for p in posts {
-        let link = escape(format!("{base}{}", p.url)).into_owned();
+        let link = escape(format!("{base}{}", encode(&p.url))).into_owned();
         x += &format!(
             "<item>\n<title>{}</title>\n<link>{link}</link>\n<guid>{link}</guid>\n",
             escape(&p.title)
@@ -481,7 +481,10 @@ fn sitemap(records: &[&Record], base: &str) -> Vec<(String, Derived)> {
             "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n",
         );
         for u in urls {
-            x += &format!("<url><loc>{}</loc></url>\n", escape(format!("{base}{u}")));
+            x += &format!(
+                "<url><loc>{}</loc></url>\n",
+                escape(format!("{base}{}", encode(&u)))
+            );
         }
         x += "</urlset>\n";
         out.push((name, Derived::Bytes(x.into_bytes())));

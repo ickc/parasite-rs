@@ -53,7 +53,7 @@ pub use engine::{
 use files::{confined, copy_file, io, output_dir, walk, write_file};
 pub use listing::Listing;
 pub use record::Record;
-use record::{collection, flag, is_dir, local_page, out_file, page_dir, place, record, relative};
+use record::{collection, flag, href, is_dir, local_page, out_file, page_dir, place, record, relative};
 
 /// What went wrong, said for a person.
 #[derive(Debug)]
@@ -1903,14 +1903,14 @@ impl Site {
         };
         let file = |url: &str| match url.rsplit('/').next() {
             Some("" | "index.html") | None => "./".to_string(),
-            Some(f) => f.to_string(),
+            Some(f) => href(f),
         };
         if let Some(versions) = self.versions.get(path) {
             let base = self.config.site.url.trim_end_matches('/');
             let link = |(l, url): &(String, String)| {
                 let mut m = BTreeMap::from([("lang", meta(l)), ("name", meta(&lang::name(l)))]);
                 m.insert("href", meta(&file(url)));
-                m.insert("url", meta(&format!("{base}/{url}")));
+                m.insert("url", meta(&format!("{base}/{}", record::encode(url))));
                 m.insert("current", MetaValue::MetaBool(*url == here));
                 MetaValue::MetaMap(m.into_iter().map(|(k, v)| (k.into(), v)).collect())
             };
@@ -2046,11 +2046,11 @@ impl Site {
         let link = |(n, p): &(&str, &Profile)| {
             let out = record.output(n, &p.file);
             let href = if p.file == "index.html" && !record.output_files.contains_key(*n) {
-                "./"
+                "./".into()
             } else {
-                out.rsplit('/').next().unwrap_or_default()
+                href(out.rsplit('/').next().unwrap_or_default())
             };
-            let m = [("href", meta(href)), ("label", meta(&p.label))];
+            let m = [("href", meta(&href)), ("label", meta(&p.label))];
             MetaValue::MetaMap(m.into_iter().map(|(k, v)| (k.into(), v)).collect())
         };
         let others: Vec<_> = outputs.iter().filter(|o| o.0 != name).map(link).collect();
@@ -2232,7 +2232,7 @@ impl Site {
             profile
                 .css
                 .iter()
-                .map(|c| match c.contains(':') || c.starts_with('/') {
+                .map(|c| match record::scheme(c) || c.starts_with('/') {
                     true => meta(c),
                     false => meta(&format!("{root}{c}")),
                 }),

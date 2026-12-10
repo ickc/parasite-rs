@@ -346,6 +346,14 @@ for the trait; nothing is built for them yet.
   a file's URL (`404.html`) has its `index.html` profile only; `404.html`,
   which a server shows at any depth, makes its links from the site's path
   (`/`, or `url`'s path), where every other page's links are relative.
+- **Writing a URL.** One rule for every URL para.site writes from a path
+  (a page's, a term's, a file's): a space, a control character and
+  `"<>\^`{|}` are percent-encoded (a tag `a b` is at `tags/a%20b/`; `%`,
+  `?` and `#` are kept, so a URL the config writes keeps its query and
+  fragment), and a relative one whose first segment holds a `:` starts
+  `./`, else a browser reads `AB:CD/` as a URL of scheme `ab`
+  (`a_name_holding_a_colon_is_no_scheme`). Read back, a URL has a scheme
+  when its first segment holds a `:`: the same rule.
 - **Aliases.** A page's `aliases` (from its directory, or from the root
   with `/`) are derived pages that send the reader to it (a refresh and a
   line of script keeping the query and fragment), where no page is. A site
@@ -983,6 +991,8 @@ What is not built yet, one line each, with why it waits.
 - The files a copied HTML, SVG or CSS file names in turn: no site's media names a local one.
 - A file copied beside its page by its hash and changed alone keeps its old name until the page is read again: the read hashed it.
 - A link to a draft is left pointing where the page would be; links to sources with percent-encoded names are left as written.
+- A page or a term whose name holds `#`, `?` or `%` gets a link that cuts it there (those are kept as written, for the config's URLs): no site has one.
+- paragraphic's viewer makes a post's link by `new URL(id, graph.json)`, so a post whose path starts with a segment holding `:` is read as a URL of that scheme: to be fixed there, as its markup.
 - A PDF's files other than pictures (an included file the engine reads): the scratch directory holds the document and its pictures alone.
 - A feed of full posts: the feed is derived from records, as every derived output is; the full text would make it depend on documents.
 - Category pages for parent categories, a tag cloud's sizes: no decision yet.
