@@ -2,8 +2,11 @@
 
 para.site in Rust: a static site generator on libpandoc. See `DESIGN.md`.
 
+M3g (hpc-guide and site-09 on `para`: a page's
+`output-file`, aliases as redirect pages, an announcement, reveal.js
+decks by pandoc's writer and template, a site's date format) adds to
 M3f (site-10 and site-12 on `para`: listings in a page, as a
-list or a table; several sidebars, each on the pages it names) adds to
+list or a table; several sidebars, each on the pages it names), which adds to
 M3e (four more sites on `para`: folder metadata, filters a page names,
 PDF profiles typeset by LaTeX or Typst, repository links, tabsets,
 notebooks' ANSI colours, `sitemap.xml` and `robots.txt`) adds to M3d
@@ -57,6 +60,8 @@ for `pixi.toml`. Building and testing para.site needs none of them.
 
 The source is BSD-3-Clause (`LICENSE`), but for paragraphic's viewer
 (`parasite/src/theme/paragraphic/`, copied as data and written into sites
-with the post graph), which is AGPL-3.0-or-later. A binary linked with libpandoc
+with the post graph), which is AGPL-3.0-or-later, and reveal.js
+(`parasite/src/theme/revealjs/`, copied as data and written into sites
+with a deck), which is MIT. A binary linked with libpandoc
 (GPL-2.0-or-later, as pandoc is) is distributed under the GPL; a build on
 another engine (the planned "lite" one) need not be.
