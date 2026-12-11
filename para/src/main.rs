@@ -67,6 +67,7 @@ fn run(args: Vec<String>) -> Result<ExitCode, String> {
             output: output.clone().filter(|_| command != "preview"),
             cache: None,
             config: config.clone(),
+            ..Options::default()
         };
         let site = Site::open(&dir, trust, options).map_err(|e| e.to_string())?;
         Ok::<_, String>((site, trust))

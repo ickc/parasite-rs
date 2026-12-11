@@ -497,3 +497,77 @@ fn a_link_out_of_an_untrusted_site_is_not_served() {
     // a folder reached through a link is not walked, trusted or not
     assert_eq!(trusted.resource("up/secret.txt"), None);
 }
+
+/// A made-up environment's `bin` (as a pixi or conda environment's):
+/// `envfilter`, a JSON filter that runs `helper` (found on the `PATH` it
+/// is given) to put `Env-$MARK` in place of `Text`; and `pdf2svg`, which
+/// writes an SVG naming `$MARK`.
+#[cfg(all(unix, feature = "subprocess"))]
+fn environment(at: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = at.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let scripts = [
+        ("envfilter", "#!/bin/sh\nexec helper\n"),
+        (
+            "helper",
+            "#!/bin/sh\nexec sed \"s/\\\"Text\\\"/\\\"Env-$MARK\\\"/\"\n",
+        ),
+        (
+            "pdf2svg",
+            "#!/bin/sh\nprintf '<svg xmlns=\"http://www.w3.org/2000/svg\"><title>%s</title></svg>' \"$MARK\" > \"$2\"\n",
+        ),
+    ];
+    for (name, text) in scripts {
+        fs::write(bin.join(name), text).unwrap();
+        fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    bin
+}
+
+/// The builder's `Options::programs`: a program named by the site is
+/// found in its directories first, and every program the build starts (an
+/// external filter, what it starts in turn, pdf2svg) is given its `PATH`
+/// and variables; per site, so two sites in one process each have their
+/// own; and without it the process's `PATH` alone, where the made-up
+/// filter is not.
+#[cfg(all(unix, feature = "subprocess"))]
+#[test]
+fn the_builders_programs_are_found_and_given_their_environment() {
+    use parasite::Programs;
+    let made = Made::new();
+    let site = made.site();
+    let filters = "[read]\nfilters = [{ external = \"envfilter\" }]\n";
+    fs::write(site.join("parasite.toml"), format!("{CONFIG}\n{filters}")).unwrap();
+    fs::write(site.join("posts/p.pdf"), b"%PDF-1.4\n").unwrap();
+    let note = site.join("posts/note.md");
+    let text = "Text\n\n![a PDF](p.pdf)\n";
+    let open = |mark: &str, n: &str| {
+        let programs = Programs {
+            path: vec![environment(&made.tmp.path().join(n))],
+            env: vec![("MARK".into(), mark.into())],
+        };
+        let options = Options {
+            cache: Some(made.tmp.path().join(format!("cache-{n}"))),
+            programs,
+            ..Options::default()
+        };
+        Site::open(&site, Trust::Trusted, options).unwrap()
+    };
+    let (one, two) = (open("one", "env-one"), open("two", "env-two"));
+    for (s, mark) in [(&one, "one"), (&two, "two")] {
+        let page = String::from_utf8(s.preview(&note, text).unwrap()).unwrap();
+        assert!(page.contains(&format!("Env-{mark}")), "{page}");
+        // the picture: pdf2svg's SVG, by its hash, in the preview's folder
+        let svg = page.split('"').find(|a| a.ends_with(".svg")).unwrap();
+        let svg = made
+            .tmp
+            .path()
+            .join(format!("cache-env-{mark}/preview"))
+            .join(Path::new(svg).file_name().unwrap());
+        assert!(fs::read_to_string(&svg).unwrap().contains(mark), "{svg:?}");
+    }
+    // without: the filter is not on this process's `PATH`
+    let e = made.open(Trust::Trusted).preview(&note, text).unwrap_err();
+    assert!(e.to_string().contains("envfilter"), "{e}");
+}

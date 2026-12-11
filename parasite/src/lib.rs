@@ -49,7 +49,7 @@ use serde::{Deserialize, Serialize};
 use config::{Collection, Config};
 use derive::{Derived, derive, segment, year, years};
 pub use engine::{
-    Cwd, Document, Engine, Filter, Libpandoc, Program, Reader, Trust, Writer, may_run, programs,
+    Cwd, Document, Engine, Filter, Libpandoc, Program, Programs, Reader, Trust, Writer, may_run, programs,
 };
 use files::{confined, copy_file, io, output_dir, walk, write_file};
 pub use listing::Listing;
@@ -281,6 +281,11 @@ pub struct Options {
     /// The config, instead of the site's `parasite.toml`: the builder's
     /// choice, read wherever it is.
     pub config: Option<PathBuf>,
+    /// Where the programs this site's build starts are found first, and
+    /// the environment they are given (an editor's: a site's own
+    /// environment, found by it): the builder's choice, never the site's.
+    /// The default: the process's `PATH` and environment.
+    pub programs: Programs,
 }
 
 /// The nodes that ran.
@@ -412,6 +417,8 @@ pub struct Site {
     /// too, so the pages link to it only then.
     fed: bool,
     engine: Box<dyn Engine>,
+    /// Where the programs the build starts are found (the builder's).
+    programs: Programs,
     index: Index,
     warnings: Vec<String>,
 }
@@ -627,7 +634,7 @@ impl Site {
         let all = (reader.filters.iter())
             .chain(profiles.values().flat_map(|p| &p.filters))
             .chain(named.values());
-        let engine = Libpandoc::new(vec![root.clone(), theme.clone()], all)?;
+        let engine = Libpandoc::new(vec![root.clone(), theme.clone()], all, options.programs.clone())?;
         // the reads' settings: the versions, the mode, the files the
         // settings name (filters, citeproc's, the metadata file), and every
         // setting the read consults: `[read]` whole, and `[media]` and
@@ -731,6 +738,7 @@ impl Site {
             years: String::new(),
             fed: false,
             engine: Box::new(engine),
+            programs: options.programs,
             index,
             warnings: Vec::new(),
         };
@@ -1870,7 +1878,7 @@ impl Site {
             let svg = dir.join(format!("{stem}.svg"));
             if !svg.is_file() {
                 let tmp = files::beside(&svg);
-                engine::pdf2svg(&dir.join(&name), &tmp, &self.cache.join("empty"))?;
+                engine::pdf2svg(&dir.join(&name), &tmp, &self.cache.join("empty"), &self.programs)?;
                 fs::rename(&tmp, &svg).map_err(io(&svg))?;
             }
             own.insert(format!("{stem}.svg"));
@@ -2711,7 +2719,14 @@ impl Site {
         match pdf {
             Some(e) => {
                 let scratch = self.cache.join("pdf").join(key(&[url]));
-                engine::typeset(&bytes, e, &profile.engine_opts, &pictures, &scratch)
+                engine::typeset(
+                    &bytes,
+                    e,
+                    &profile.engine_opts,
+                    &pictures,
+                    &scratch,
+                    &self.programs,
+                )
             }
             None => Ok(bytes),
         }

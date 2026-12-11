@@ -63,7 +63,7 @@ impl Fixture {
             Options {
                 output,
                 cache,
-                config: None,
+                ..Options::default()
             },
         )
     }

@@ -126,6 +126,23 @@ can write one can write the others.
   `engine::may_run(filter, trust)` "may it run this filter" (wasm always,
   Lua trusted, external a steered program). `Site::open` asks them once and
   keeps only what may run, so nothing later decides again.
+- **Where programs are found** (`Options::programs`, a `Programs`: `path`,
+  directories searched first, and `env`, variables set). Every program a
+  build starts (an external filter, pdf2svg, a PDF engine) is started
+  through `Programs::command`: a name without `/` is looked for in `path`
+  first, then on the process's `PATH`; `path` is put first on the `PATH`
+  the program is given (so what it starts in turn, a script's
+  `#!/usr/bin/env python3` or a filter running `pandoc`, is found there
+  too), and `env` is set over the process's environment. It is the
+  builder's choice, as `--config` and `-o` are, never read from the site,
+  and per `Site`: two sites opened in one process (an editor's worker)
+  each have their own, with no process-wide `PATH` changed. `para` passes
+  none, so it finds programs on its own `PATH`, as inside `pixi run`. An
+  editor passes a site's own environment (Panda: the pixi environment
+  beside a trusted site, found by reading files). The library knows
+  nothing of pixi. What `Programs` changes is not in the build's keys (as
+  the `PATH` never was): a build after another environment rebuilds only
+  what changed.
 - **Search is not a program.** Pagefind is linked in as a Rust library: it
   reads no file of the site's and starts no process, so search is built
   untrusted and without `subprocess` too ("Search and the post graph"). It
@@ -957,8 +974,10 @@ site.resource(url);               // what a URL the page names is, with no build
 `open` reads the config and the theme: after a change to either, open the
 site again. The config is the site's `parasite.toml`, or a file the
 builder names (`--config`, `Options::config`), read wherever it is, as
-`-o` is written wherever it is: the builder's choice. Opening makes no
-output directory (a build does). `update` pays the search step after
+`-o` is written wherever it is: the builder's choice; so is
+`Options::programs`, where the programs the build starts are found
+first and what environment they are given ("Trust", "Where programs are
+found"). Opening makes no output directory (a build does). `update` pays the search step after
 each save.
 
 **An editor's preview** builds nothing and writes nothing into the site

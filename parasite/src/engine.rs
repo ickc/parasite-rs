@@ -38,6 +38,71 @@ pub enum Program {
     Steered,
 }
 
+/// Where the programs a build starts are found, and what they are given
+/// (DESIGN, "Trust": programs): the builder's choice
+/// ([`Options::programs`](crate::Options), as `--config` and `-o` are),
+/// never read from the site. Used for every program a build starts: the
+/// external filters, pdf2svg and the PDF engines. The default is the
+/// process's own `PATH` and environment, as `para` runs inside `pixi run`.
+/// Per site: two sites opened in one process may each have their own.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Programs {
+    /// Directories searched first, in order, for a program named without
+    /// a `/` (`pandoc-crossref`, `pdf2svg`), then the process's `PATH`; and
+    /// put first on the `PATH` each program is given, so that what it
+    /// starts in turn (a script's `#!/usr/bin/env python3`, a filter
+    /// running `pandoc`) is found there too.
+    pub path: Vec<PathBuf>,
+    /// Variables set for every program the build starts (an environment's
+    /// `CONDA_PREFIX`), over the process's own.
+    pub env: Vec<(std::ffi::OsString, std::ffi::OsString)>,
+}
+
+impl Programs {
+    /// The command that starts `program` (a name without `/` found in
+    /// [`Programs::path`] first, else as given), with this environment.
+    pub fn command(&self, program: &Path) -> std::process::Command {
+        let found = (program.components().count() == 1)
+            .then(|| self.path.iter().find_map(|d| executable(&d.join(program))))
+            .flatten();
+        let mut c = std::process::Command::new(found.as_deref().unwrap_or(program));
+        c.envs(self.env.iter().map(|(k, v)| (k, v)));
+        if !self.path.is_empty() {
+            let base = (self.env.iter().rev().find(|(k, _)| k == "PATH"))
+                .map(|(_, v)| v.clone())
+                .or_else(|| std::env::var_os("PATH"))
+                .unwrap_or_default();
+            let dirs = self.path.iter().cloned().chain(std::env::split_paths(&base));
+            if let Ok(joined) = std::env::join_paths(dirs) {
+                c.env("PATH", joined);
+            }
+        }
+        c
+    }
+}
+
+/// `p` if it is a program that can be started (a file; on Unix, one with
+/// an execute bit; on Windows, also with `.exe`, `.cmd` or `.bat` added).
+fn executable(p: &Path) -> Option<PathBuf> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let m = std::fs::metadata(p).ok()?;
+        (m.is_file() && m.permissions().mode() & 0o111 != 0).then(|| p.to_path_buf())
+    }
+    #[cfg(not(unix))]
+    {
+        ["", "exe", "cmd", "bat"].iter().find_map(|ext| {
+            let q = if ext.is_empty() {
+                p.to_path_buf()
+            } else {
+                p.with_extension(ext)
+            };
+            q.is_file().then_some(q)
+        })
+    }
+}
+
 /// Whether this build may start a program of the class `p`, and if not,
 /// why: the one place that decides, for an untrusted site and for a build
 /// without the `subprocess` feature (which runs none).
@@ -209,12 +274,19 @@ pub struct Libpandoc {
     dirs: Vec<PathBuf>,
     /// The wasm filters, compiled once.
     wasm: HashMap<PathBuf, WasmFilter>,
+    /// Where the external filters are found, and what they are given.
+    programs: Programs,
 }
 
 impl Libpandoc {
     /// pandoc seeing `dirs` (the site first) when untrusted, with the wasm
-    /// filters among `filters` compiled.
-    pub fn new<'a>(dirs: Vec<PathBuf>, filters: impl Iterator<Item = &'a Filter>) -> Result<Self> {
+    /// filters among `filters` compiled, and the external ones started as
+    /// `programs` says.
+    pub fn new<'a>(
+        dirs: Vec<PathBuf>,
+        filters: impl Iterator<Item = &'a Filter>,
+        programs: Programs,
+    ) -> Result<Self> {
         let mut wasm = HashMap::new();
         for f in filters {
             if let Filter::Wasm(p) = f
@@ -224,7 +296,7 @@ impl Libpandoc {
                 wasm.insert(p.clone(), w.no_files().no_env());
             }
         }
-        Ok(Libpandoc { dirs, wasm })
+        Ok(Libpandoc { dirs, wasm, programs })
     }
 
     /// Every pandoc call passes here, so the trust mode holds by
@@ -252,8 +324,8 @@ impl Libpandoc {
                 // (a Quarto filter is its shim, a Lua filter, by now)
                 Filter::Lua(p) | Filter::Quarto(p) => libpandoc::Filter::lua(&p.to_string_lossy()),
                 Filter::External(p, cwd) => match cwd.unwrap_or(default) {
-                    Cwd::Page => external(p, page.unwrap_or(site))?,
-                    Cwd::Site => external(p, site)?,
+                    Cwd::Page => external(p, page.unwrap_or(site), &self.programs)?,
+                    Cwd::Site => external(p, site, &self.programs)?,
                 },
             });
         }
@@ -272,15 +344,17 @@ impl Libpandoc {
 
 /// A JSON filter: the program, run in `dir` (pandoc would run it in the
 /// working directory, which a library does not choose), given the
-/// document on its standard input and the output format as its argument.
+/// document on its standard input and the output format as its argument;
+/// found and given its environment as `programs` says.
 #[cfg(feature = "subprocess")]
-fn external<'a>(program: &Path, dir: &Path) -> Result<libpandoc::Filter<'a>> {
+fn external<'a>(program: &Path, dir: &Path, programs: &Programs) -> Result<libpandoc::Filter<'a>> {
     use std::io::Write as _;
-    use std::process::{Command, Stdio};
-    let (program, dir) = (program.to_path_buf(), dir.to_path_buf());
+    use std::process::Stdio;
+    let (program, dir, programs) = (program.to_path_buf(), dir.to_path_buf(), programs.clone());
     Ok(libpandoc::Filter::raw(move |json, conversion| {
         let name = program.display();
-        let mut child = Command::new(&program)
+        let mut child = programs
+            .command(&program)
             .arg(conversion.format.as_deref().unwrap_or_default())
             .current_dir(&dir)
             .env("PANDOC_VERSION", libpandoc::pandoc_version()?)
@@ -303,7 +377,7 @@ fn external<'a>(program: &Path, dir: &Path) -> Result<libpandoc::Filter<'a>> {
 }
 
 #[cfg(not(feature = "subprocess"))]
-fn external<'a>(_: &Path, _: &Path) -> Result<libpandoc::Filter<'a>> {
+fn external<'a>(_: &Path, _: &Path, _: &Programs) -> Result<libpandoc::Filter<'a>> {
     Err(Error(
         programs(Program::Steered, Trust::Trusted).unwrap_err().into(),
     ))
@@ -312,11 +386,13 @@ fn external<'a>(_: &Path, _: &Path) -> Result<libpandoc::Filter<'a>> {
 /// A PDF as SVG, by pdf2svg (a [`Program::Tool`]): what a page shows of a
 /// PDF image, as browsers show no PDF in `<img>`. `pdf` is a file para.site
 /// wrote (the bytes of a confined file of the site's), given by its
-/// resolved path; pdf2svg runs in `empty`, an empty directory.
+/// resolved path; pdf2svg runs in `empty`, an empty directory, found and
+/// given its environment as `programs` says.
 #[cfg(feature = "subprocess")]
-pub(crate) fn pdf2svg(pdf: &Path, svg: &Path, empty: &Path) -> Result<()> {
+pub(crate) fn pdf2svg(pdf: &Path, svg: &Path, empty: &Path, programs: &Programs) -> Result<()> {
     let pdf = pdf.canonicalize().map_err(crate::files::io(pdf))?;
-    let out = std::process::Command::new("pdf2svg")
+    let out = programs
+        .command(Path::new("pdf2svg"))
         .arg(&pdf)
         .arg(svg)
         .current_dir(empty)
@@ -329,7 +405,7 @@ pub(crate) fn pdf2svg(pdf: &Path, svg: &Path, empty: &Path) -> Result<()> {
 }
 
 #[cfg(not(feature = "subprocess"))]
-pub(crate) fn pdf2svg(_: &Path, _: &Path, _: &Path) -> Result<()> {
+pub(crate) fn pdf2svg(_: &Path, _: &Path, _: &Path, _: &Programs) -> Result<()> {
     Err(Error(programs(Program::Tool, Trust::Trusted).unwrap_err().into()))
 }
 
@@ -345,8 +421,8 @@ pub(crate) fn typeset(
     opts: &[String],
     pictures: &[(PathBuf, String)],
     dir: &Path,
+    programs: &Programs,
 ) -> Result<Vec<u8>> {
-    use std::process::Command;
     let io = crate::files::io;
     let _ = std::fs::remove_dir_all(dir);
     std::fs::create_dir_all(dir).map_err(io(dir))?;
@@ -366,7 +442,7 @@ pub(crate) fn typeset(
         std::fs::copy(from, &to).map_err(io(from))?;
     }
     for _ in 0..3 {
-        let mut c = Command::new(name);
+        let mut c = programs.command(Path::new(name));
         match engine {
             PdfEngine::Typst => c.args(["compile"]).args(opts).args([input, "doc.pdf"]),
             _ => c
@@ -400,6 +476,7 @@ pub(crate) fn typeset(
     _: &[String],
     _: &[(PathBuf, String)],
     _: &Path,
+    _: &Programs,
 ) -> Result<Vec<u8>> {
     Err(Error(
         programs(Program::Steered, Trust::Trusted).unwrap_err().into(),
@@ -536,7 +613,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let lua = dir.path().join("identity.lua");
         std::fs::write(&lua, "return {}\n").unwrap();
-        let engine = Libpandoc::new(vec![dir.path().to_path_buf()], std::iter::empty()).unwrap();
+        let engine = Libpandoc::new(
+            vec![dir.path().to_path_buf()],
+            std::iter::empty(),
+            Programs::default(),
+        )
+        .unwrap();
         let doc = engine
             .read(b"*hello*", &Reader::plain("markdown"), Trust::Trusted)
             .unwrap();
