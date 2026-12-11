@@ -16,10 +16,10 @@ authors = ["Kolen Cheung <christian.kolen@gmail.com>"]
 parasite = { path = "parasite", default-features = false }
 # libpandoc-rs (libpandoc 1.17; the sandbox's compiled module mapped from the cache, compiled by one process at a time); `wasm` for the
 # directory sandbox, which untrusted sites build in
-libpandoc = { git = "https://github.com/ickc/libpandoc-rs", rev = "78b2fd5c0bfd7fce02549c854c82e1c7a6b2fc57", features = ["wasm"] }
+libpandoc = { git = "https://github.com/ickc/libpandoc-rs", rev = "27ad016955883771f4f402b55b7d1d08efb72396", features = ["wasm"] }
 # for DEP_PANDOC_RPATH in the build scripts (Cargo passes it only to a
 # package depending on the `links` crate itself)
-libpandoc-sys = { git = "https://github.com/ickc/libpandoc-rs", rev = "78b2fd5c0bfd7fce02549c854c82e1c7a6b2fc57" }
+libpandoc-sys = { git = "https://github.com/ickc/libpandoc-rs", rev = "27ad016955883771f4f402b55b7d1d08efb72396" }
 # the same panir as libpandoc-rs's
 panir = { git = "https://github.com/ickc/panir", rev = "e79c69b37cd4e7cd4eb49b0c0459d628b2f5f4a5" }
 
