@@ -1,10 +1,15 @@
 //! The engine: what reads a source into a document and writes a document
 //! into an output. A trait, so that the core does not name pandoc's binding;
-//! [`Libpandoc`] is the one there is.
+//! [`Libpandoc`] (pandoc in this process) and, with the `webview` feature,
+//! [`crate::webview::WebView`] (pandoc in a page, libpandoc.wasm).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
+#[cfg(feature = "libpandoc")]
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+#[cfg(feature = "libpandoc")]
 use libpandoc::wasm::WasmFilter;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -266,9 +271,25 @@ pub trait Engine: Send + Sync {
     fn version(&self) -> String;
 }
 
+/// What makes a site's engine when it is opened (`Options::engine`): given
+/// the directories pandoc may read in an untrusted site (the site first,
+/// then the theme) and every filter the site names (those that may run).
+#[derive(Clone)]
+pub struct MakeEngine(pub Arc<MakeEngineFn>);
+
+/// [`MakeEngine`]'s function.
+pub type MakeEngineFn = dyn Fn(Vec<PathBuf>, &[&Filter]) -> Result<Box<dyn Engine>> + Send + Sync;
+
+impl std::fmt::Debug for MakeEngine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("MakeEngine")
+    }
+}
+
 /// pandoc in this process, through libpandoc-rs. Untrusted, every call runs
 /// in libpandoc's directory sandbox (pandoc whole in libpandoc.wasm), which
 /// sees only `dirs`, read-only: the site and the theme.
+#[cfg(feature = "libpandoc")]
 pub struct Libpandoc {
     /// The site (where external filters run), then the theme.
     dirs: Vec<PathBuf>,
@@ -278,6 +299,7 @@ pub struct Libpandoc {
     programs: Programs,
 }
 
+#[cfg(feature = "libpandoc")]
 impl Libpandoc {
     /// pandoc seeing `dirs` (the site first) when untrusted, with the wasm
     /// filters among `filters` compiled, and the external ones started as
@@ -346,7 +368,7 @@ impl Libpandoc {
 /// working directory, which a library does not choose), given the
 /// document on its standard input and the output format as its argument;
 /// found and given its environment as `programs` says.
-#[cfg(feature = "subprocess")]
+#[cfg(all(feature = "subprocess", feature = "libpandoc"))]
 fn external<'a>(program: &Path, dir: &Path, programs: &Programs) -> Result<libpandoc::Filter<'a>> {
     use std::io::Write as _;
     use std::process::Stdio;
@@ -376,7 +398,7 @@ fn external<'a>(program: &Path, dir: &Path, programs: &Programs) -> Result<libpa
     }))
 }
 
-#[cfg(not(feature = "subprocess"))]
+#[cfg(all(not(feature = "subprocess"), feature = "libpandoc"))]
 fn external<'a>(_: &Path, _: &Path, _: &Programs) -> Result<libpandoc::Filter<'a>> {
     Err(Error(
         programs(Program::Steered, Trust::Trusted).unwrap_err().into(),
@@ -483,23 +505,71 @@ pub(crate) fn typeset(
     ))
 }
 
+/// pandoc's options for reading as `from` says, to pandoc's JSON (the
+/// filters apart): the same for every engine.
+pub(crate) fn read_options(from: &Reader) -> Value {
+    let mut options = json!({"from": from.format, "to": "json"});
+    if let Some(e) = &from.default_image_extension {
+        options["default-image-extension"] = json!(e);
+    }
+    if let Some(o) = &from.ipynb_output {
+        // (pandoc's options as JSON name it by its constructor)
+        let (first, rest) = o.split_at(o.len().min(1));
+        options["ipynb-output"] = json!(format!("IpynbOutput{}{rest}", first.to_uppercase()));
+    }
+    if let Some(f) = &from.metadata_file {
+        options["metadata-files"] = json!([f]);
+    }
+    if let Some(i) = &from.input {
+        options["metadata"] = json!({ "para-input-file": i });
+    }
+    options
+}
+
+/// pandoc's options for writing as `to` says (the filters and `post`
+/// apart): the same for every engine.
+pub(crate) fn write_options(to: &Writer) -> Value {
+    let mut options = json!({
+        "from": "json",
+        "to": to.format,
+        "standalone": true,
+        "wrap": "none",
+        // TeX in the page, typeset by MathJax (DESIGN, "Maths")
+        "html-math-method": {"method": "mathjax"},
+        "variables": to.variables,
+        "number-sections": to.number_sections,
+    });
+    if let Some(t) = &to.template {
+        options["template"] = json!(t);
+    }
+    if let Some(d) = &to.top_level_division {
+        options["top-level-division"] = json!(d);
+    }
+    if let Some(l) = to.slide_level {
+        options["slide-level"] = json!(l);
+    }
+    if !to.bibliography.is_empty() {
+        options["bibliography"] = json!(to.bibliography);
+    }
+    if let Some(c) = &to.csl {
+        options["csl"] = json!(c);
+    }
+    options["email-obfuscation"] = json!(match to.email_obfuscation {
+        EmailObfuscation::None => "none",
+        EmailObfuscation::References => "references",
+        EmailObfuscation::Javascript => "javascript",
+    });
+    if let Some(depth) = to.toc {
+        options["table-of-contents"] = json!(true);
+        options["toc-depth"] = json!(depth);
+    }
+    options
+}
+
+#[cfg(feature = "libpandoc")]
 impl Engine for Libpandoc {
     fn read(&self, source: &[u8], from: &Reader, trust: Trust) -> Result<Document> {
-        let mut options = json!({"from": from.format, "to": "json"});
-        if let Some(e) = &from.default_image_extension {
-            options["default-image-extension"] = json!(e);
-        }
-        if let Some(o) = &from.ipynb_output {
-            // (pandoc's options as JSON name it by its constructor)
-            let (first, rest) = o.split_at(o.len().min(1));
-            options["ipynb-output"] = json!(format!("IpynbOutput{}{rest}", first.to_uppercase()));
-        }
-        if let Some(f) = &from.metadata_file {
-            options["metadata-files"] = json!([f]);
-        }
-        if let Some(i) = &from.input {
-            options["metadata"] = json!({ "para-input-file": i });
-        }
+        let options = read_options(from);
         let mut first = Vec::new();
         if let Some((roots, dir)) = &from.include {
             first.push(libpandoc::Filter::func(move |doc, _| {
@@ -519,40 +589,7 @@ impl Engine for Libpandoc {
     }
 
     fn write(&self, doc: &Document, to: &Writer, trust: Trust) -> Result<Vec<u8>> {
-        let mut options = json!({
-            "from": "json",
-            "to": to.format,
-            "standalone": true,
-            "wrap": "none",
-            // TeX in the page, typeset by MathJax (DESIGN, "Maths")
-            "html-math-method": {"method": "mathjax"},
-            "variables": to.variables,
-            "number-sections": to.number_sections,
-        });
-        if let Some(t) = &to.template {
-            options["template"] = json!(t);
-        }
-        if let Some(d) = &to.top_level_division {
-            options["top-level-division"] = json!(d);
-        }
-        if let Some(l) = to.slide_level {
-            options["slide-level"] = json!(l);
-        }
-        if !to.bibliography.is_empty() {
-            options["bibliography"] = json!(to.bibliography);
-        }
-        if let Some(c) = &to.csl {
-            options["csl"] = json!(c);
-        }
-        options["email-obfuscation"] = json!(match to.email_obfuscation {
-            EmailObfuscation::None => "none",
-            EmailObfuscation::References => "references",
-            EmailObfuscation::Javascript => "javascript",
-        });
-        if let Some(depth) = to.toc {
-            options["table-of-contents"] = json!(true);
-            options["toc-depth"] = json!(depth);
-        }
+        let options = write_options(to);
         // With no filter before it, `post` runs here, on the document before
         // it goes in, not as a filter inside the call: the same document,
         // without pandoc writing it out and reading it back (on 1.4 MB of
@@ -583,7 +620,7 @@ impl Engine for Libpandoc {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "libpandoc"))]
 mod tests {
     use super::*;
 

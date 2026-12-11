@@ -34,6 +34,8 @@ mod quarto;
 mod record;
 #[cfg(feature = "search")]
 mod search;
+#[cfg(feature = "webview")]
+pub mod webview;
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -48,8 +50,10 @@ use serde::{Deserialize, Serialize};
 
 use config::{Collection, Config};
 use derive::{Derived, derive, segment, year, years};
+#[cfg(feature = "libpandoc")]
+pub use engine::Libpandoc;
 pub use engine::{
-    Cwd, Document, Engine, Filter, Libpandoc, Program, Programs, Reader, Trust, Writer, may_run, programs,
+    Cwd, Document, Engine, Filter, MakeEngine, Program, Programs, Reader, Trust, Writer, may_run, programs,
 };
 use files::{confined, copy_file, io, output_dir, walk, write_file};
 pub use listing::Listing;
@@ -68,6 +72,7 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+#[cfg(feature = "libpandoc")]
 impl From<libpandoc::Error> for Error {
     fn from(e: libpandoc::Error) -> Self {
         Error(e.to_string())
@@ -286,6 +291,9 @@ pub struct Options {
     /// environment, found by it): the builder's choice, never the site's.
     /// The default: the process's `PATH` and environment.
     pub programs: Programs,
+    /// What runs pandoc (DESIGN, "Engine"): by default libpandoc in this
+    /// process (the `libpandoc` feature; a build without it must give one).
+    pub engine: Option<MakeEngine>,
 }
 
 /// The nodes that ran.
@@ -634,7 +642,22 @@ impl Site {
         let all = (reader.filters.iter())
             .chain(profiles.values().flat_map(|p| &p.filters))
             .chain(named.values());
-        let engine = Libpandoc::new(vec![root.clone(), theme.clone()], all, options.programs.clone())?;
+        let engine: Box<dyn Engine> = match &options.engine {
+            Some(make) => (make.0)(vec![root.clone(), theme.clone()], &all.collect::<Vec<_>>())?,
+            #[cfg(feature = "libpandoc")]
+            None => Box::new(Libpandoc::new(
+                vec![root.clone(), theme.clone()],
+                all,
+                options.programs.clone(),
+            )?),
+            #[cfg(not(feature = "libpandoc"))]
+            None => {
+                drop(all);
+                return Err(Error(
+                    "this build has no pandoc of its own: give it an engine".into(),
+                ));
+            }
+        };
         // the reads' settings: the versions, the mode, the files the
         // settings name (filters, citeproc's, the metadata file), and every
         // setting the read consults: `[read]` whole, and `[media]` and
@@ -737,7 +760,7 @@ impl Site {
             inputs,
             years: String::new(),
             fed: false,
-            engine: Box::new(engine),
+            engine,
             programs: options.programs,
             index,
             warnings: Vec::new(),

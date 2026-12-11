@@ -9,7 +9,16 @@ repository.workspace = true
 authors.workspace = true
 
 [features]
-default = ["subprocess", "search", "opencc"]
+default = ["libpandoc", "subprocess", "search", "opencc"]
+# pandoc in this process, through libpandoc-rs (DESIGN, "Engine"): the
+# engine there is unless the builder gives its own (`Options::engine`); off
+# for a build that must not carry pandoc (an App Store application, whose
+# pandoc is libpandoc.wasm in a web view: the `webview` engine)
+libpandoc = ["dep:libpandoc", "dep:libpandoc-sys"]
+# the engine that sends each pandoc call to a page running libpandoc.wasm
+# (DESIGN, "Engine", "libpandoc.wasm in a web view"): its bridge is the
+# host's to fill
+webview = []
 # what starts a process: external JSON filters (DESIGN, "Trust"); off for a
 # restricted build (the editor on iOS)
 subprocess = []
@@ -21,8 +30,8 @@ search = ["dep:pagefind", "dep:tokio"]
 opencc = ["dep:ferrous-opencc"]
 
 [dependencies]
-libpandoc.workspace = true
-libpandoc-sys.workspace = true
+libpandoc = { workspace = true, optional = true }
+libpandoc-sys = { workspace = true, optional = true }
 panir.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
