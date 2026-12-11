@@ -37,11 +37,16 @@ fi
 
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
-# the build without `subprocess` (the editor on iOS) keeps compiling
-cargo clippy --workspace --all-targets --no-default-features -- -D warnings
+# the build without `subprocess` (the editor on iOS) keeps compiling, and the
+# one without libpandoc whose pandoc is a web view's (an App Store build)
+cargo clippy --workspace --all-targets --no-default-features --features parasite/libpandoc -- -D warnings
+cargo clippy -p parasite --all-targets --no-default-features --features webview -- -D warnings
 cargo test --workspace
+# the web view's engine gives the pages libpandoc gives (its page played by
+# libpandoc itself)
+cargo test -p parasite --features webview --test webview
 # and its tests (no search, no OpenCC, no programs)
-cargo test --workspace --no-default-features
+cargo test --workspace --no-default-features --features parasite/libpandoc
 # the licences of the crates the release links are all accepted (about.toml);
 # the notices themselves are made by scripts/notices (CI, "package")
 if command -v cargo-about > /dev/null; then
