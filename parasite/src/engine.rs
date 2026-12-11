@@ -476,7 +476,18 @@ impl Engine for Libpandoc {
             options["table-of-contents"] = json!(true);
             options["toc-depth"] = json!(depth);
         }
-        let input = panir::to_string(doc);
+        // With no filter before it, `post` runs here, on the document before
+        // it goes in, not as a filter inside the call: the same document,
+        // without pandoc writing it out and reading it back (on 1.4 MB of
+        // JSON, 0.16 s of a 0.73 s call in the sandbox, 0.06 s natively).
+        let (post, input) = match to.post {
+            Some(f) if to.page_filters.is_empty() && to.filters.is_empty() => {
+                let mut doc = doc.clone();
+                f(&mut doc);
+                (None, panir::to_string(&doc))
+            }
+            post => (post, panir::to_string(doc)),
+        };
         let filters =
             (to.page_filters.iter().map(|f| (f, Cwd::Page))).chain(to.filters.iter().map(|f| (f, Cwd::Site)));
         self.pandoc(
@@ -485,12 +496,57 @@ impl Engine for Libpandoc {
             vec![],
             filters,
             to.dir.as_deref(),
-            to.post,
+            post,
             trust,
         )
     }
 
     fn version(&self) -> String {
         libpandoc::pandoc_version().unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn writer(filters: Vec<Filter>) -> Writer {
+        Writer {
+            format: "html5".into(),
+            template: None,
+            variables: BTreeMap::new(),
+            page_filters: vec![],
+            filters,
+            toc: None,
+            bibliography: vec![],
+            csl: None,
+            email_obfuscation: Default::default(),
+            number_sections: false,
+            top_level_division: None,
+            slide_level: None,
+            dir: None,
+            post: Some(|doc| doc.blocks.push(panir::Block::HorizontalRule)),
+        }
+    }
+
+    /// `post` run before the call (no filter) or inside it (after a
+    /// filter): the same page.
+    #[test]
+    fn post_before_the_call_is_post_inside_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let lua = dir.path().join("identity.lua");
+        std::fs::write(&lua, "return {}\n").unwrap();
+        let engine = Libpandoc::new(vec![dir.path().to_path_buf()], std::iter::empty()).unwrap();
+        let doc = engine
+            .read(b"*hello*", &Reader::plain("markdown"), Trust::Trusted)
+            .unwrap();
+        let inside = engine
+            .write(&doc, &writer(vec![Filter::Lua(lua)]), Trust::Trusted)
+            .unwrap();
+        assert!(String::from_utf8_lossy(&inside).contains("<hr />"));
+        for trust in [Trust::Trusted, Trust::Untrusted] {
+            assert_eq!(engine.write(&doc, &writer(vec![]), trust).unwrap(), inside);
+        }
+        assert_eq!(doc.blocks.len(), 1, "the caller's document is left as it was");
     }
 }

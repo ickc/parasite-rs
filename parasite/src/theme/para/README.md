@@ -50,6 +50,13 @@ decks, in light and dark. No framework. Embedded in the binary.
   `item.html`: in pandoc's templates, iterating `it.menu` sets the
   entry's own `menu` to the entry, so a section in a section needs the
   two to take turns (the entries' lists are `menu` and `items` by turns).
+  They are written into the build's theme as one partial a level,
+  `item.html`, `item2.html`, `item3.html`, ... `item8.html`, each calling
+  the next and the last none (`nav_levels` in `lib.rs`): pandoc expands
+  a partial when the template is compiled, at every page, so two that
+  call each other would be expanded to its limit, 50 levels, each read
+  and parsed again. Edit `item.html` and `item2.html` here; the levels
+  follow. A navigation deeper than 8 levels is an error.
 - `para.css` (written to `assets/para.css`): the colours are custom
   properties, light and dark in one `light-dark()` each; a site's style
   sheet (`[profiles.html] css`) comes after it and may set them, and

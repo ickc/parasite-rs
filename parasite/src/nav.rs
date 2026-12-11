@@ -166,6 +166,19 @@ impl Nav {
         self.menus.iter().map(one).collect()
     }
 
+    /// How deep its deepest list of entries is (1: entries with no
+    /// sections), in the bar, its fetched menus and the sidebars.
+    pub fn depth(&self) -> usize {
+        let menus = self.menus.iter().map(|m| &m.2);
+        let sides = self.sides.iter().map(|s| &s.0);
+        std::iter::once(&self.bar)
+            .chain(menus)
+            .chain(sides)
+            .map(|l| depth(l))
+            .max()
+            .unwrap_or(0)
+    }
+
     /// The first page of the sidebar on every page, else of the first
     /// sidebar, from the root.
     pub fn first(&self) -> Option<&str> {
@@ -331,7 +344,8 @@ fn pages<'a>(items: &'a [Item], out: &mut Vec<(&'a str, &'a str)>) {
 /// The entries `items` for the template, their own entries under `key`:
 /// `menu`, and in those `items`, and so on by turns (pandoc's templates,
 /// iterating `it.menu`, set the entry's own `menu` to the entry: so the
-/// theme's partials, `item.html` and `item2.html`, take turns).
+/// theme's partials, `item.html` and `item2.html`, take turns; one a level:
+/// `nav_levels`).
 fn list(items: &[Item], url: &str, open: bool, key: &str) -> MetaValue {
     let next = if key == "menu" { "items" } else { "menu" };
     let one = |i: &Item| {
@@ -355,6 +369,11 @@ fn list(items: &[Item], url: &str, open: bool, key: &str) -> MetaValue {
         MetaValue::MetaMap(m.into_iter().map(|(k, v)| (k.into(), v)).collect())
     };
     MetaValue::MetaList(items.iter().map(one).collect())
+}
+
+/// How deep `items` go: 0 for none, 1 for entries without sections.
+fn depth(items: &[Item]) -> usize {
+    items.iter().map(|i| 1 + depth(&i.menu)).max().unwrap_or(0)
 }
 
 fn map<const N: usize>(fields: [(&str, MetaValue); N]) -> MetaValue {

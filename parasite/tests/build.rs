@@ -2807,3 +2807,37 @@ fn folder_metadata_and_page_filters() {
         assert_eq!(build(Trust::Trusted), stats(sub, 2 * sub, 2 * sub));
     }
 }
+
+/// The para theme's navigation: eight levels of sections shown, each
+/// level's entry partial naming the next (none naming itself, which pandoc
+/// would expand fifty levels deep at every page); nine an error at open
+/// that says how deep, never a navigation cut short.
+#[test]
+fn the_navigation_eight_levels_deep() {
+    let nested = |n: usize| {
+        let mut entry = String::from("{ text = \"L1\", href = \"index.md\" }");
+        for level in (1..n).rev() {
+            entry = format!("{{ text = \"S{level}\", menu = [{entry}] }}");
+        }
+        format!("[site]\ntheme = \"para\"\n\n[[nav]]\ntext = \"Top\"\nmenu = [{entry}]\n")
+    };
+    let f = Fixture::new();
+    // the bar's entry is a level of its own: 8 in all
+    fs::write(f.site().join("parasite.toml"), nested(7)).unwrap();
+    f.open(Trust::Untrusted).unwrap().build().unwrap();
+    let page = f.out("index.html");
+    assert!(page.contains(">L1</a>"), "{page}");
+    for level in 1..7 {
+        assert!(
+            page.contains(&format!("<summary>S{level}</summary>")),
+            "S{level}: {page}"
+        );
+    }
+    fs::write(f.site().join("parasite.toml"), nested(8)).unwrap();
+    let e = f
+        .open(Trust::Untrusted)
+        .err()
+        .expect("nine levels: an error")
+        .to_string();
+    assert!(e.contains("9 levels deep") && e.contains("8 at most"), "{e}");
+}

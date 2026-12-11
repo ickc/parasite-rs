@@ -481,6 +481,18 @@ own.
   `menu`, and `item2.html`, key `items`: in pandoc's templates, iterating
   `it.menu` binds the entry's own `menu` to the entry, so one partial would
   recurse forever). Entries are resolved once a build from the records.
+- **No partial calls itself.** pandoc expands a template's partials when
+  it compiles the template, at every page, a partial calling itself (or
+  two calling each other) up to its limit of 50 levels, each read from
+  its file and parsed again, however shallow the navigation: that was
+  about 20 ms of every page natively and 70 to 80 ms in the directory
+  sandbox, most of a small page's time. So the build's theme has one
+  entry partial a level, made from the two above, each calling the next
+  (`item.html`, `item2.html`, ... `item8.html`), the last calling none;
+  a navigation deeper than 8 levels (`NAV_DEPTH`; the deepest of the
+  sites cut over is 5 levels) is an error at `open` and at a build, which says
+  how deep: never cut short. Every page is the same as before, byte for
+  byte.
 - `[[sidebars]]`, each with its `contents`, is shown on the pages it names,
   a page showing the first naming it; `sidebar`, if set, on the others; a
   page neither names has none. A sidebar's `file` (from the site's root,
