@@ -15,7 +15,9 @@ search = ["parasite/search"]
 opencc = ["parasite/opencc"]
 
 [dependencies]
-parasite.workspace = true
+# libpandoc always: `para` has no other engine (the web view's is an
+# application's)
+parasite = { workspace = true, features = ["libpandoc"] }
 # for DEP_PANDOC_RPATH in build.rs
 libpandoc-sys.workspace = true
 # the system's config directory, for the trust record

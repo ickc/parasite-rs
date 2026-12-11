@@ -41,6 +41,12 @@ cargo clippy --workspace --all-targets -- -D warnings
 # one without libpandoc whose pandoc is a web view's (an App Store build)
 cargo clippy --workspace --all-targets --no-default-features --features parasite/libpandoc -- -D warnings
 cargo clippy -p parasite --all-targets --no-default-features --features webview -- -D warnings
+# `para` alone, as CI's package job builds it: a dependency's features are
+# then only what this package asks for (pagefind's tokio once failed so)
+cargo build --locked -p para
+# ...and with its engine (a build without libpandoc compiles, and fails at
+# its first page)
+cargo tree --locked -p para -e normal -i libpandoc >/dev/null
 cargo test --workspace
 # the web view's engine gives the pages libpandoc gives (its page played by
 # libpandoc itself)

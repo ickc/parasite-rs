@@ -48,7 +48,8 @@ sha1_smol = "1"
 imagesize = "0.15"
 # search: Pagefind's indexer, linked in (DESIGN, "Search"); its API is async
 pagefind = { version = "1.6", default-features = false, optional = true }
-tokio = { version = "1", features = ["rt"], optional = true }
+# fs and io-util: pagefind uses them without asking for them (built alone, `-p para`, it failed)
+tokio = { version = "1", features = ["rt", "fs", "io-util"], optional = true }
 # OpenCC in Rust, its dictionaries embedded (Traditional to Simplified only)
 ferrous-opencc = { version = "0.4", default-features = false, features = ["t2s-conversion"], optional = true }
 
